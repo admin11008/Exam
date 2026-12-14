@@ -401,77 +401,94 @@ export function ScoreboardView({ exams, zions, isAdmin, initialExamId }: Scorebo
           <p className="text-xs text-slate-500">Try clearing search or switching the date filter to All Dates.</p>
         </div>
       ) : viewMode === 'sheet' ? (
-        <div className="rounded-2xl border border-slate-300 bg-white shadow-xs overflow-hidden">
-          <div className="overflow-x-auto sheet-scroll">
-            <table className="w-full border-collapse text-xs">
+        <div className="rounded-2xl border border-slate-300 bg-white shadow-xs">
+          <div className="overflow-x-auto sheet-scroll rounded-2xl">
+            <table className="min-w-full border-collapse text-xs">
               <thead>
                 {/* Spreadsheet Column Index Bar (A, B, C...) */}
                 <tr className="bg-slate-100 border-b border-slate-300 text-[10px] font-mono-num text-slate-500 text-center">
-                  <th className="sticky left-0 z-20 bg-slate-100 border-r border-slate-300 py-1 px-2 w-12">A</th>
-                  <th className="sticky left-12 z-20 bg-slate-100 border-r border-slate-300 py-1 px-3 min-w-[170px]">
+                  <th className="bg-slate-100 border-r border-slate-300 py-1.5 px-3 min-w-[44px] whitespace-nowrap">
+                    A
+                  </th>
+                  <th className="bg-slate-100 border-r border-slate-300 py-1.5 px-3.5 min-w-[150px] whitespace-nowrap">
                     B
                   </th>
-                  <th className="border-r border-slate-300 py-1 px-3 min-w-[120px]">C</th>
-                  {matrix.columns.map((col, i) => (
-                    <th key={col.examId} className="border-r border-slate-300 py-1 px-3 min-w-[130px]">
-                      {String.fromCharCode(68 + (i % 23))}
-                      {i >= 23 ? Math.floor(i / 23) : ''}
-                    </th>
-                  ))}
-                  <th className="border-r border-slate-300 py-1 px-2.5 bg-slate-100">ATT</th>
-                  <th className="border-r border-slate-300 py-1 px-3 bg-emerald-100/70 text-emerald-900 font-bold">
+                  <th className="border-r border-slate-300 py-1.5 px-3.5 min-w-[115px] whitespace-nowrap">C</th>
+                  {matrix.columns.length === 0 ? (
+                    <th className="border-r border-slate-300 py-1.5 px-3.5 min-w-[170px] whitespace-nowrap">D</th>
+                  ) : (
+                    matrix.columns.map((col, i) => (
+                      <th
+                        key={col.examId}
+                        className="border-r border-slate-300 py-1.5 px-3.5 min-w-[140px] whitespace-nowrap"
+                      >
+                        {String.fromCharCode(68 + (i % 23))}
+                        {i >= 23 ? Math.floor(i / 23) : ''}
+                      </th>
+                    ))
+                  )}
+                  <th className="border-r border-slate-300 py-1.5 px-3 bg-slate-100 min-w-[88px] whitespace-nowrap">
+                    ATT
+                  </th>
+                  <th className="border-r border-slate-300 py-1.5 px-3.5 bg-emerald-100/70 text-emerald-900 font-bold min-w-[110px] whitespace-nowrap">
                     TOTAL
                   </th>
-                  <th className="py-1 px-3 bg-indigo-100/60 text-indigo-900 font-bold">AVG %</th>
+                  <th className="py-1.5 px-3.5 bg-indigo-100/60 text-indigo-900 font-bold min-w-[80px] whitespace-nowrap">
+                    AVG %
+                  </th>
                 </tr>
 
                 {/* Actual Column Headers */}
                 <tr className="bg-slate-50 border-b-2 border-slate-300 text-left">
-                  <th className="sticky left-0 z-20 bg-slate-50 border-r border-slate-300 py-2.5 px-2.5 font-bold text-slate-600 text-center">
+                  <th className="bg-slate-50 border-r border-slate-300 py-2.5 px-3 font-bold text-slate-600 text-center min-w-[44px] whitespace-nowrap">
                     #
                   </th>
-                  <th className="sticky left-12 z-20 bg-slate-50 border-r border-slate-300 py-2.5 px-3 font-bold text-slate-800 shadow-[2px_0_4px_-2px_rgba(0,0,0,0.08)]">
+                  <th className="bg-slate-50 border-r border-slate-300 py-2.5 px-3.5 font-bold text-slate-800 min-w-[150px] whitespace-nowrap">
                     Full Name
                   </th>
-                  <th className="border-r border-slate-300 py-2.5 px-3 font-bold text-slate-700">Zion</th>
+                  <th className="border-r border-slate-300 py-2.5 px-3.5 font-bold text-slate-700 min-w-[115px] whitespace-nowrap">
+                    Zion
+                  </th>
 
                   {matrix.columns.length === 0 ? (
-                    <th className="border-r border-slate-300 py-2.5 px-4 text-slate-400 italic font-normal">
+                    <th className="border-r border-slate-300 py-2.5 px-4 text-slate-400 italic font-normal min-w-[170px] whitespace-nowrap">
                       No exams in selected date range
                     </th>
                   ) : (
                     matrix.columns.map((col) => (
                       <th
                         key={col.examId}
-                        className="border-r border-slate-300 py-2 px-3 align-top bg-white min-w-[135px]"
+                        className="border-r border-slate-300 py-2 px-3.5 align-top bg-white min-w-[140px]"
                       >
-                        <div className="inline-flex items-center gap-1 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800 font-mono-num">
+                        <div className="inline-flex items-center gap-1 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800 font-mono-num whitespace-nowrap">
                           {formatCompactDate(col.examDate)}
                         </div>
                         <div className="mt-1 font-bold text-slate-900 line-clamp-1" title={col.title}>
                           {col.title}
                         </div>
-                        <div className="text-[10px] font-medium text-slate-500 font-mono-num">
+                        <div className="text-[10px] font-medium text-slate-500 font-mono-num whitespace-nowrap">
                           Max: {col.maxPoints} pts ({col.questionCount} Qs)
                         </div>
                       </th>
                     ))
                   )}
 
-                  <th className="border-r border-slate-300 py-2.5 px-2.5 font-bold text-slate-700 text-center bg-slate-50">
+                  <th className="border-r border-slate-300 py-2.5 px-3 font-bold text-slate-700 text-center bg-slate-50 min-w-[88px] whitespace-nowrap">
                     Attended
                   </th>
-                  <th className="border-r border-slate-300 py-2.5 px-3 font-bold text-emerald-900 text-right bg-emerald-50/70">
+                  <th className="border-r border-slate-300 py-2.5 px-3.5 font-bold text-emerald-900 text-right bg-emerald-50/70 min-w-[110px] whitespace-nowrap">
                     Total Score
                   </th>
-                  <th className="py-2.5 px-3 font-bold text-indigo-900 text-right bg-indigo-50/60">Avg %</th>
+                  <th className="py-2.5 px-3.5 font-bold text-indigo-900 text-right bg-indigo-50/60 min-w-[80px] whitespace-nowrap">
+                    Avg %
+                  </th>
                 </tr>
               </thead>
 
               <tbody className="divide-y divide-slate-200">
                 {sortedRows.map((row) => (
                   <tr key={row.participant.id} className="group hover:bg-indigo-50/30 transition-colors">
-                    <td className="sticky left-0 z-10 bg-white group-hover:bg-indigo-50/40 border-r border-slate-200 py-2.5 px-2 text-center font-mono-num font-bold text-slate-500">
+                    <td className="bg-white group-hover:bg-indigo-50/40 border-r border-slate-200 py-2.5 px-3 text-center font-mono-num font-bold text-slate-500 min-w-[44px] whitespace-nowrap">
                       {row.examsAttended > 0 ? (
                         row.rank <= 3 ? (
                           <span
@@ -493,16 +510,18 @@ export function ScoreboardView({ exams, zions, isAdmin, initialExamId }: Scorebo
                       )}
                     </td>
 
-                    <td className="sticky left-12 z-10 bg-white group-hover:bg-indigo-50/40 border-r border-slate-300 py-2.5 px-3 font-semibold text-slate-900 whitespace-nowrap shadow-[2px_0_4px_-2px_rgba(0,0,0,0.06)]">
+                    <td className="bg-white group-hover:bg-indigo-50/40 border-r border-slate-300 py-2.5 px-3.5 font-semibold text-slate-900 min-w-[150px] whitespace-nowrap">
                       {row.participant.fullName}
                     </td>
 
-                    <td className="border-r border-slate-200 py-2.5 px-3 whitespace-nowrap">
+                    <td className="border-r border-slate-200 py-2.5 px-3.5 min-w-[115px] whitespace-nowrap">
                       <ZionBadge zion={row.participant.zion} />
                     </td>
 
                     {matrix.columns.length === 0 ? (
-                      <td className="border-r border-slate-200 py-2.5 px-4 text-slate-400">—</td>
+                      <td className="border-r border-slate-200 py-2.5 px-4 text-slate-400 min-w-[170px] whitespace-nowrap">
+                        —
+                      </td>
                     ) : (
                       matrix.columns.map((col) => {
                         const cell = row.cells[col.examId];
@@ -510,7 +529,7 @@ export function ScoreboardView({ exams, zions, isAdmin, initialExamId }: Scorebo
                           return (
                             <td
                               key={col.examId}
-                              className="border-r border-slate-200 py-2 px-3 text-center text-slate-300 font-mono-num"
+                              className="border-r border-slate-200 py-2 px-3.5 text-center text-slate-300 font-mono-num min-w-[140px] whitespace-nowrap"
                               title="Not attempted"
                             >
                               —
@@ -519,9 +538,9 @@ export function ScoreboardView({ exams, zions, isAdmin, initialExamId }: Scorebo
                         }
                         if (cell.resultsLocked) {
                           return (
-                            <td key={col.examId} className="border-r border-slate-200 p-1.5 text-center">
+                            <td key={col.examId} className="border-r border-slate-200 p-1.5 text-center min-w-[140px]">
                               <div
-                                className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-800"
+                                className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-800 whitespace-nowrap"
                                 title={`Results scheduled for ${formatDateTime(col.resultDateTime || '')}`}
                               >
                                 Submitted
@@ -531,7 +550,7 @@ export function ScoreboardView({ exams, zions, isAdmin, initialExamId }: Scorebo
                           );
                         }
                         return (
-                          <td key={col.examId} className="border-r border-slate-200 p-1.5 text-center">
+                          <td key={col.examId} className="border-r border-slate-200 p-1.5 text-center min-w-[140px]">
                             <button
                               type="button"
                               onClick={() => openCellDetail(cell.submissionId)}
@@ -541,27 +560,29 @@ export function ScoreboardView({ exams, zions, isAdmin, initialExamId }: Scorebo
                               )}`}
                               title={`Click to view detailed answers (${cell.score}/${cell.maxScore})`}
                             >
-                              <div className="font-mono-num font-bold text-xs">
+                              <div className="font-mono-num font-bold text-xs whitespace-nowrap">
                                 {cell.score}
                                 <span className="text-[10px] font-normal opacity-75">/{cell.maxScore}</span>
                               </div>
-                              <div className="text-[10px] font-mono-num opacity-80">{cell.percentage}%</div>
+                              <div className="text-[10px] font-mono-num opacity-80 whitespace-nowrap">
+                                {cell.percentage}%
+                              </div>
                             </button>
                           </td>
                         );
                       })
                     )}
 
-                    <td className="border-r border-slate-200 py-2.5 px-2.5 text-center font-mono-num font-semibold text-slate-700 bg-slate-50/40">
+                    <td className="border-r border-slate-200 py-2.5 px-3 text-center font-mono-num font-semibold text-slate-700 bg-slate-50/40 min-w-[88px] whitespace-nowrap">
                       {row.examsAttended}/{matrix.columns.length}
                     </td>
-                    <td className="border-r border-slate-200 py-2.5 px-3 text-right font-mono-num font-extrabold text-emerald-900 bg-emerald-50/40 whitespace-nowrap">
+                    <td className="border-r border-slate-200 py-2.5 px-3.5 text-right font-mono-num font-extrabold text-emerald-900 bg-emerald-50/40 min-w-[110px] whitespace-nowrap">
                       {row.totalScore}
                       <span className="text-[10px] font-normal text-emerald-700">
                         /{row.totalPossibleOnAttempted}
                       </span>
                     </td>
-                    <td className="py-2.5 px-3 text-right font-mono-num font-bold text-indigo-800 bg-indigo-50/30">
+                    <td className="py-2.5 px-3.5 text-right font-mono-num font-bold text-indigo-800 bg-indigo-50/30 min-w-[80px] whitespace-nowrap">
                       {row.examsAttended > 0 ? `${row.averagePercent}%` : '—'}
                     </td>
                   </tr>
@@ -572,15 +593,20 @@ export function ScoreboardView({ exams, zions, isAdmin, initialExamId }: Scorebo
               {matrix.columns.length > 0 && (
                 <tfoot>
                   <tr className="border-t-2 border-slate-300 bg-slate-100/90 font-semibold text-slate-700">
-                    <td className="sticky left-0 z-10 bg-slate-100 border-r border-slate-300 py-2.5 px-2 text-center">
+                    <td className="bg-slate-100 border-r border-slate-300 py-2.5 px-3 text-center min-w-[44px] whitespace-nowrap">
                       Σ
                     </td>
-                    <td className="sticky left-12 z-10 bg-slate-100 border-r border-slate-300 py-2.5 px-3">
+                    <td className="bg-slate-100 border-r border-slate-300 py-2.5 px-3.5 min-w-[150px] whitespace-nowrap">
                       Column Average
                     </td>
-                    <td className="border-r border-slate-300 py-2.5 px-3 text-slate-500">All Zions</td>
+                    <td className="border-r border-slate-300 py-2.5 px-3.5 text-slate-500 min-w-[115px] whitespace-nowrap">
+                      All Zions
+                    </td>
                     {matrix.columns.map((col) => (
-                      <td key={col.examId} className="border-r border-slate-300 py-2 px-3 text-center font-mono-num">
+                      <td
+                        key={col.examId}
+                        className="border-r border-slate-300 py-2 px-3.5 text-center font-mono-num min-w-[140px] whitespace-nowrap"
+                      >
                         <div className="text-slate-900 font-bold">
                           {col.averageScore} <span className="font-normal text-slate-500">/ {col.maxPoints}</span>
                         </div>
@@ -589,13 +615,13 @@ export function ScoreboardView({ exams, zions, isAdmin, initialExamId }: Scorebo
                         </div>
                       </td>
                     ))}
-                    <td className="border-r border-slate-300 py-2.5 px-2.5 text-center font-mono-num">
+                    <td className="border-r border-slate-300 py-2.5 px-3 text-center font-mono-num min-w-[88px] whitespace-nowrap">
                       {matrix.summary.totalSubmissions}
                     </td>
-                    <td className="border-r border-slate-300 py-2.5 px-3 text-right font-mono-num text-emerald-900">
+                    <td className="border-r border-slate-300 py-2.5 px-3.5 text-right font-mono-num text-emerald-900 min-w-[110px] whitespace-nowrap">
                       Top: {matrix.summary.highestTotalScore}
                     </td>
-                    <td className="py-2.5 px-3 text-right font-mono-num text-indigo-900">
+                    <td className="py-2.5 px-3.5 text-right font-mono-num text-indigo-900 min-w-[80px] whitespace-nowrap">
                       {matrix.summary.overallAveragePercent}%
                     </td>
                   </tr>

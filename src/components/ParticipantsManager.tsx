@@ -615,9 +615,9 @@ export function ParticipantsManager({
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-sm">
+            <table className="min-w-full text-left border-collapse text-sm">
               <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500 whitespace-nowrap">
                   <th className="py-3 px-4">#</th>
                   <th className="py-3 px-4">Full Name (Dropdown Value)</th>
                   <th className="py-3 px-4">Zion</th>

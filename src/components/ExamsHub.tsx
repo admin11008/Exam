@@ -187,11 +187,11 @@ export function ExamsHub({
           )}
         </div>
       ) : viewMode === 'table' ? (
-        <div className="rounded-xl border border-slate-200 bg-white shadow-xs overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-sm">
+        <div className="rounded-xl border border-slate-200 bg-white shadow-xs">
+          <div className="overflow-x-auto rounded-xl">
+            <table className="min-w-full text-left border-collapse text-sm">
               <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500 whitespace-nowrap">
                   <th className="py-3 px-4">Exam Title</th>
                   <th className="py-3 px-4">Status</th>
                   <th className="py-3 px-4">Start Date & Time</th>
