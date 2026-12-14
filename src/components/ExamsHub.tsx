@@ -16,13 +16,17 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
-import type { Exam } from '../../shared/types';
+import type { Exam, ExamNotice, ZionGroup } from '../../shared/types';
 import { formatDateTime, getExamWindowState } from '../lib/format';
 import { ExamStateBadge } from './Badge';
+import { ExamNoticesSection } from './ExamNoticesSection';
 
 interface ExamsHubProps {
   exams: Exam[];
+  notices: ExamNotice[];
+  zions: ZionGroup[];
   isAdmin: boolean;
+  onRefresh: () => Promise<void>;
   onCreateNew: () => void;
   onEditExam: (exam: Exam) => void;
   onDeleteExam: (exam: Exam) => void;
@@ -34,7 +38,10 @@ type ViewMode = 'grid' | 'list' | 'table';
 
 export function ExamsHub({
   exams,
+  notices,
+  zions,
   isAdmin,
+  onRefresh,
   onCreateNew,
   onEditExam,
   onDeleteExam,
@@ -73,6 +80,15 @@ export function ExamsHub({
 
   return (
     <div className="space-y-5">
+      <ExamNoticesSection
+        exams={exams}
+        notices={notices}
+        zions={zions}
+        isAdmin={isAdmin}
+        onRefresh={onRefresh}
+        onOpenExam={onTakeExam}
+      />
+
       {/* Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
         <div className="flex flex-wrap items-center gap-2.5">

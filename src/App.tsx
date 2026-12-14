@@ -15,7 +15,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { AppSettings, Exam, Participant, ZionGroup } from '../shared/types';
+import type { AppSettings, Exam, ExamNotice, Participant, ZionGroup } from '../shared/types';
 import { api } from './lib/api';
 import { ExamsHub } from './components/ExamsHub';
 import { ExamBuilder } from './components/ExamBuilder';
@@ -41,6 +41,7 @@ export function App() {
     requireMemberApproval: true,
   });
   const [exams, setExams] = useState<Exam[]>([]);
+  const [notices, setNotices] = useState<ExamNotice[]>([]);
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [zions, setZions] = useState<ZionGroup[]>([]);
   const [loading, setLoading] = useState(true);
@@ -93,14 +94,16 @@ export function App() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [s, ex, parts, zs] = await Promise.all([
+      const [s, ex, nts, parts, zs] = await Promise.all([
         api.getSettings(),
         api.getExams(),
+        api.getNotices(false),
         api.getParticipants(false),
         api.getZions(),
       ]);
       setSettings(s);
       setExams(ex);
+      setNotices(nts);
       setParticipants(parts);
       setZions(zs);
     } finally {
@@ -465,7 +468,10 @@ export function App() {
         ) : tab === 'exams' ? (
           <ExamsHub
             exams={exams}
+            notices={notices}
+            zions={zions}
             isAdmin={isAdmin}
+            onRefresh={loadAll}
             onCreateNew={handleOpenNewExam}
             onEditExam={handleEditExam}
             onDeleteExam={handleDeleteExam}

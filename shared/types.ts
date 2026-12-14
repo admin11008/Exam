@@ -65,6 +65,18 @@ export interface ZionGroup {
   createdAt: string;
 }
 
+export interface ExamNotice {
+  id: string;
+  title: string;
+  message: string;
+  examDateTime?: string;
+  zion: string; // 'ALL' or specific Zion name
+  priority: 'normal' | 'important';
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface SubmissionAnswerDetail {
   questionId: string;
   questionText: string;

@@ -98,6 +98,18 @@ db.exec(`
     FOREIGN KEY (participantId) REFERENCES participants(id) ON DELETE CASCADE
   );
 
+  CREATE TABLE IF NOT EXISTS notices (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    message TEXT NOT NULL DEFAULT '',
+    examDateTime TEXT DEFAULT '',
+    zion TEXT NOT NULL DEFAULT 'ALL',
+    priority TEXT NOT NULL DEFAULT 'normal',
+    active INTEGER NOT NULL DEFAULT 1,
+    createdAt TEXT NOT NULL,
+    updatedAt TEXT NOT NULL
+  );
+
   CREATE INDEX IF NOT EXISTS idx_questions_exam ON questions(examId, orderIndex);
   CREATE INDEX IF NOT EXISTS idx_submissions_exam ON submissions(examId);
   CREATE INDEX IF NOT EXISTS idx_submissions_participant ON submissions(participantId);

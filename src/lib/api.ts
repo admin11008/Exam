@@ -1,6 +1,7 @@
 import type {
   AppSettings,
   Exam,
+  ExamNotice,
   Participant,
   ScoreMatrixResponse,
   Submission,
@@ -121,4 +122,12 @@ export const api = {
     request<ScoreMatrixResponse>(`/api/scoreboard${toQueryString(query as Record<string, string | boolean | undefined>)}`),
   getScoreboardExportUrl: (query: ScoreboardQuery = {}) =>
     `/api/scoreboard/export${toQueryString(query as Record<string, string | boolean | undefined>)}`,
+
+  getNotices: (activeOnly = false) =>
+    request<ExamNotice[]>(`/api/notices${activeOnly ? '?activeOnly=true' : ''}`),
+  createNotice: (payload: Omit<ExamNotice, 'id' | 'createdAt' | 'updatedAt'>) =>
+    request<ExamNotice>('/api/notices', { method: 'POST', body: JSON.stringify(payload) }),
+  updateNotice: (id: string, payload: Partial<ExamNotice>) =>
+    request<ExamNotice>(`/api/notices/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  deleteNotice: (id: string) => request<{ deleted: boolean }>(`/api/notices/${id}`, { method: 'DELETE' }),
 };

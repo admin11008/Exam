@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import { db, deriveZionPrefix, getNextMemberCode, getSettings, updateSettings } from './db.js';
 import type {
   Exam,
+  ExamNotice,
   Participant,
   Question,
   QuestionOption,
@@ -1369,6 +1370,119 @@ app.get('/api/scoreboard/export', (req, res) => {
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename="zion-exam-score-matrix.csv"');
   res.send('\uFEFF' + lines.join('\r\n'));
+});
+
+// Exam Notices
+function rowToNotice(r: Record<string, unknown>): ExamNotice {
+  return {
+    id: String(r.id),
+    title: String(r.title),
+    message: r.message ? String(r.message) : '',
+    examDateTime: r.examDateTime ? String(r.examDateTime) : '',
+    zion: r.zion ? String(r.zion) : 'ALL',
+    priority: r.priority === 'important' ? 'important' : 'normal',
+    active: Boolean(r.active),
+    createdAt: String(r.createdAt),
+    updatedAt: String(r.updatedAt),
+  };
+}
+
+app.get('/api/notices', (req, res) => {
+  const activeOnly = req.query.activeOnly === 'true';
+  const sql = activeOnly
+    ? 'SELECT * FROM notices WHERE active = 1 ORDER BY priority DESC, createdAt DESC'
+    : 'SELECT * FROM notices ORDER BY active DESC, priority DESC, createdAt DESC';
+  const rows = db.prepare(sql).all() as Record<string, unknown>[];
+  res.json(rows.map(rowToNotice));
+});
+
+app.post('/api/notices', (req, res) => {
+  const title = String(req.body?.title ?? '').trim();
+  const message = String(req.body?.message ?? '').trim();
+  const examDateTime = String(req.body?.examDateTime ?? '').trim();
+  const zion = String(req.body?.zion ?? 'ALL').trim() || 'ALL';
+  const priority = req.body?.priority === 'important' ? 'important' : 'normal';
+  const active = req.body?.active !== false;
+
+  if (!title) {
+    res.status(400).json({ error: 'Notice title is required' });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  const notice: ExamNotice = {
+    id: crypto.randomUUID(),
+    title,
+    message,
+    examDateTime,
+    zion,
+    priority,
+    active,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  db.prepare(
+    'INSERT INTO notices (id, title, message, examDateTime, zion, priority, active, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  ).run(
+    notice.id,
+    notice.title,
+    notice.message,
+    notice.examDateTime ?? '',
+    notice.zion,
+    notice.priority,
+    notice.active ? 1 : 0,
+    notice.createdAt,
+    notice.updatedAt
+  );
+
+  res.status(201).json(notice);
+});
+
+app.put('/api/notices/:id', (req, res) => {
+  const existing = db.prepare('SELECT * FROM notices WHERE id = ?').get(req.params.id) as
+    | Record<string, unknown>
+    | undefined;
+  if (!existing) {
+    res.status(404).json({ error: 'Notice not found' });
+    return;
+  }
+
+  const title = String(req.body?.title ?? existing.title).trim();
+  if (!title) {
+    res.status(400).json({ error: 'Notice title is required' });
+    return;
+  }
+
+  const message =
+    req.body?.message !== undefined ? String(req.body.message ?? '').trim() : String(existing.message ?? '');
+  const examDateTime =
+    req.body?.examDateTime !== undefined
+      ? String(req.body.examDateTime ?? '').trim()
+      : String(existing.examDateTime ?? '');
+  const zion = req.body?.zion !== undefined ? String(req.body.zion ?? 'ALL').trim() || 'ALL' : String(existing.zion);
+  const priority =
+    req.body?.priority !== undefined
+      ? req.body.priority === 'important'
+        ? 'important'
+        : 'normal'
+      : existing.priority === 'important'
+        ? 'important'
+        : 'normal';
+  const active = req.body?.active !== undefined ? Boolean(req.body.active) : Boolean(existing.active);
+  const now = new Date().toISOString();
+
+  db.prepare(
+    'UPDATE notices SET title = ?, message = ?, examDateTime = ?, zion = ?, priority = ?, active = ?, updatedAt = ? WHERE id = ?'
+  ).run(title, message, examDateTime, zion, priority, active ? 1 : 0, now, req.params.id);
+
+  const updated = db.prepare('SELECT * FROM notices WHERE id = ?').get(req.params.id) as Record<string, unknown>;
+  res.json(rowToNotice(updated));
+});
+
+app.delete('/api/notices/:id', (req, res) => {
+  db.prepare('DELETE FROM notices WHERE id = ?').run(req.params.id);
+  res.json({ deleted: true });
 });
 
 // Serve built frontend in production
