@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, KeyRound, Save, Settings } from 'lucide-react';
+import { Check, Eye, EyeOff, KeyRound, Save, Settings } from 'lucide-react';
 import type { AppSettings } from '../../shared/types';
 import { api } from '../lib/api';
 
@@ -11,25 +11,37 @@ interface SettingsViewProps {
 export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
   const [organizationName, setOrganizationName] = useState(settings.organizationName);
   const [defaultQuestionPoints, setDefaultQuestionPoints] = useState(settings.defaultQuestionPoints);
-  const [adminPin, setAdminPin] = useState(settings.adminPin);
+  const [adminUsername, setAdminUsername] = useState(settings.adminUsername || 'surya11008');
+  const [newPassword, setNewPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [requireMemberApproval, setRequireMemberApproval] = useState(settings.requireMemberApproval);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [error, setError] = useState('');
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
+    setError('');
+    if (!adminUsername.trim()) {
+      setError('Admin ID cannot be empty.');
+      return;
+    }
     setSaving(true);
     setSaved(false);
     try {
       const res = await api.updateSettings({
         organizationName: organizationName.trim() || 'Exam',
         defaultQuestionPoints: Math.max(1, Number(defaultQuestionPoints) || 5),
-        adminPin: adminPin.trim(),
+        adminUsername: adminUsername.trim(),
+        ...(newPassword ? { adminPassword: newPassword } : {}),
         requireMemberApproval,
       });
       onUpdated(res);
+      setNewPassword('');
       setSaved(true);
       setTimeout(() => setSaved(false), 2500);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save settings');
     } finally {
       setSaving(false);
     }
@@ -44,9 +56,15 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
           </div>
           <div>
             <h2 className="text-base font-bold text-slate-900">Platform Settings</h2>
-            <p className="text-xs text-slate-500">Configure default quiz points, branding, and optional Admin PIN lock.</p>
+            <p className="text-xs text-slate-500">Configure site name, default points, and Admin credentials.</p>
           </div>
         </div>
+
+        {error && (
+          <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-700">
+            {error}
+          </div>
+        )}
 
         <div>
           <label className="block text-xs font-semibold text-slate-700 mb-1.5">Organization / Site Name</label>
@@ -70,26 +88,43 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
             onChange={(e) => setDefaultQuestionPoints(Math.max(1, Number(e.target.value) || 5))}
             className="w-36 rounded-xl border border-slate-300 px-3.5 py-2 text-sm font-bold font-mono-num focus:border-indigo-500 focus:outline-none"
           />
-          <p className="mt-1 text-xs text-slate-500">
-            New exams automatically start with this point value per question (can still be customized per exam or per question).
-          </p>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2">
+        <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
           <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
             <KeyRound className="h-4 w-4 text-indigo-600" />
-            Optional Admin PIN Lock
+            Admin Login Credentials
           </div>
-          <input
-            type="password"
-            value={adminPin}
-            onChange={(e) => setAdminPin(e.target.value)}
-            placeholder="Leave blank for open access (or set a 4-digit PIN)"
-            className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm focus:border-indigo-500 focus:outline-none"
-          />
-          <p className="text-xs text-slate-500">
-            When a PIN is set, switching from Student Portal back to Admin Mode requires entering this PIN.
-          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">Admin ID</label>
+              <input
+                type="text"
+                value={adminUsername}
+                onChange={(e) => setAdminUsername(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">New Password (Optional)</label>
+              <div className="relative">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="Leave blank to keep current"
+                  className="w-full rounded-xl border border-slate-300 bg-white pl-3.5 pr-9 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((s) => !s)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                >
+                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
 
         <label className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-4 cursor-pointer">
@@ -102,7 +137,7 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
           <div>
             <div className="text-xs font-bold text-slate-800">Require Admin Approval for Member Apply Link</div>
             <div className="text-xs text-slate-500 mt-0.5">
-              When checked, members who register via the public apply link wait in Pending Applications until approved by Admin. Uncheck to auto-approve immediately.
+              When checked, members who register via the apply link wait in Pending Applications until approved by Admin.
             </div>
           </div>
         </label>

@@ -3,7 +3,16 @@ import cors from 'cors';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs';
-import { db, deriveZionPrefix, getNextMemberCode, getSettings, updateSettings } from './db.js';
+import {
+  createAdminToken,
+  db,
+  deriveZionPrefix,
+  getNextMemberCode,
+  getSettings,
+  updateSettings,
+  verifyAdminCredentials,
+  verifyAdminToken,
+} from './db.js';
 import type {
   Exam,
   ExamNotice,
@@ -150,17 +159,61 @@ function ensureZionExists(zionName: string) {
   }
 }
 
+function extractAdminToken(req: express.Request): string | undefined {
+  const headerToken = req.headers['x-admin-token'];
+  if (typeof headerToken === 'string' && headerToken.trim()) {
+    return headerToken.trim();
+  }
+  const auth = req.headers.authorization;
+  if (typeof auth === 'string' && auth.startsWith('Bearer ')) {
+    return auth.slice(7).trim();
+  }
+  return undefined;
+}
+
+function isRequestAdmin(req: express.Request): boolean {
+  return Boolean(verifyAdminToken(extractAdminToken(req)));
+}
+
+function requireAdmin(req: express.Request, res: express.Response, next: express.NextFunction) {
+  if (!isRequestAdmin(req)) {
+    res.status(401).json({ error: 'Admin login required' });
+    return;
+  }
+  next();
+}
+
 // --- Routes ---
 
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, time: new Date().toISOString() });
 });
 
+app.post('/api/admin/login', (req, res) => {
+  const username = String(req.body?.username ?? '').trim();
+  const password = String(req.body?.password ?? '');
+  if (!username || !password) {
+    res.status(400).json({ error: 'Admin ID and Password are required' });
+    return;
+  }
+  if (!verifyAdminCredentials(username, password)) {
+    res.status(401).json({ error: 'Invalid Admin ID or Password' });
+    return;
+  }
+  const token = createAdminToken(username);
+  res.json({ ok: true, token, username });
+});
+
+app.get('/api/admin/session', (req, res) => {
+  const verified = verifyAdminToken(extractAdminToken(req));
+  res.json({ authenticated: Boolean(verified), username: verified?.username ?? null });
+});
+
 app.get('/api/settings', (_req, res) => {
   res.json(getSettings());
 });
 
-app.put('/api/settings', (req, res) => {
+app.put('/api/settings', requireAdmin, (req, res) => {
   const updated = updateSettings(req.body ?? {});
   res.json(updated);
 });
@@ -178,7 +231,7 @@ app.get('/api/zions', (_req, res) => {
   res.json(zions);
 });
 
-app.post('/api/zions', (req, res) => {
+app.post('/api/zions', requireAdmin, (req, res) => {
   const name = String(req.body?.name ?? '').trim();
   const description = String(req.body?.description ?? '').trim();
   const rawPrefix = String(req.body?.codePrefix ?? '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -209,7 +262,7 @@ app.post('/api/zions', (req, res) => {
   res.status(201).json(item);
 });
 
-app.delete('/api/zions/:id', (req, res) => {
+app.delete('/api/zions/:id', requireAdmin, (req, res) => {
   db.prepare('DELETE FROM zions WHERE id = ?').run(req.params.id);
   res.json({ deleted: true });
 });
@@ -233,7 +286,7 @@ app.get('/api/participants', (req, res) => {
   res.json(rows.map(rowToParticipant));
 });
 
-app.post('/api/participants', (req, res) => {
+app.post('/api/participants', requireAdmin, (req, res) => {
   const fullName = String(req.body?.fullName ?? '').trim();
   const zion = String(req.body?.zion ?? '').trim();
   const rawMemberCode = String(req.body?.memberCode ?? '').trim();
@@ -351,14 +404,14 @@ app.post('/api/participants/apply', (req, res) => {
   res.status(201).json({ participant, requireApproval });
 });
 
-app.post('/api/participants/approve-all', (_req, res) => {
+app.post('/api/participants/approve-all', requireAdmin, (_req, res) => {
   const info = db
     .prepare("UPDATE participants SET approvalStatus = 'approved', active = 1 WHERE approvalStatus = 'pending'")
     .run();
   res.json({ approvedCount: Number(info.changes) });
 });
 
-app.post('/api/participants/:id/approve', (req, res) => {
+app.post('/api/participants/:id/approve', requireAdmin, (req, res) => {
   const existing = db.prepare('SELECT * FROM participants WHERE id = ?').get(req.params.id);
   if (!existing) {
     res.status(404).json({ error: 'Participant not found' });
@@ -369,7 +422,7 @@ app.post('/api/participants/:id/approve', (req, res) => {
   res.json(rowToParticipant(updated));
 });
 
-app.post('/api/participants/:id/reject', (req, res) => {
+app.post('/api/participants/:id/reject', requireAdmin, (req, res) => {
   const existing = db.prepare('SELECT * FROM participants WHERE id = ?').get(req.params.id);
   if (!existing) {
     res.status(404).json({ error: 'Participant not found' });
@@ -379,7 +432,7 @@ app.post('/api/participants/:id/reject', (req, res) => {
   res.json({ deleted: true });
 });
 
-app.post('/api/participants/bulk', (req, res) => {
+app.post('/api/participants/bulk', requireAdmin, (req, res) => {
   const entries = Array.isArray(req.body?.entries) ? req.body.entries : [];
   const defaultZion = String(req.body?.defaultZion ?? 'Zion Central').trim() || 'Zion Central';
   const added: Participant[] = [];
@@ -420,7 +473,7 @@ app.post('/api/participants/bulk', (req, res) => {
   res.status(201).json({ added, skipped });
 });
 
-app.put('/api/participants/:id', (req, res) => {
+app.put('/api/participants/:id', requireAdmin, (req, res) => {
   const existing = db.prepare('SELECT * FROM participants WHERE id = ?').get(req.params.id) as
     | Record<string, unknown>
     | undefined;
@@ -465,7 +518,7 @@ app.put('/api/participants/:id', (req, res) => {
   res.json(rowToParticipant(updated));
 });
 
-app.delete('/api/participants/:id', (req, res) => {
+app.delete('/api/participants/:id', requireAdmin, (req, res) => {
   db.prepare('DELETE FROM participants WHERE id = ?').run(req.params.id);
   res.json({ deleted: true });
 });
@@ -505,7 +558,7 @@ app.get('/api/exams/:id', (req, res) => {
     return;
   }
 
-  const hideCorrect = req.query.forStudent === 'true';
+  const hideCorrect = req.query.forStudent === 'true' || !isRequestAdmin(req);
   const qRows = db
     .prepare('SELECT * FROM questions WHERE examId = ? ORDER BY orderIndex ASC')
     .all(req.params.id) as Record<string, unknown>[];
@@ -527,7 +580,7 @@ app.get('/api/exams/:id', (req, res) => {
   });
 });
 
-app.post('/api/exams', (req, res) => {
+app.post('/api/exams', requireAdmin, (req, res) => {
   const body = req.body ?? {};
   const title = String(body.title ?? '').trim();
   const subtitle = String(body.subtitle ?? '').trim();
@@ -641,7 +694,7 @@ app.post('/api/exams', (req, res) => {
   });
 });
 
-app.put('/api/exams/:id', (req, res) => {
+app.put('/api/exams/:id', requireAdmin, (req, res) => {
   const existing = db.prepare('SELECT * FROM exams WHERE id = ?').get(req.params.id) as
     | Record<string, unknown>
     | undefined;
@@ -763,7 +816,7 @@ app.put('/api/exams/:id', (req, res) => {
   });
 });
 
-app.delete('/api/exams/:id', (req, res) => {
+app.delete('/api/exams/:id', requireAdmin, (req, res) => {
   db.prepare('DELETE FROM exams WHERE id = ?').run(req.params.id);
   res.json({ deleted: true });
 });
@@ -804,7 +857,7 @@ app.post('/api/exams/:id/submit', (req, res) => {
   }
 
   // Enforce window unless adminOverride is explicitly passed from Admin preview
-  const isAdminPreview = Boolean(req.body?.adminOverride);
+  const isAdminPreview = Boolean(req.body?.adminOverride) && isRequestAdmin(req);
   if (!isAdminPreview) {
     const now = new Date();
     const start = new Date(exam.startDateTime);
@@ -1078,7 +1131,7 @@ app.get('/api/submissions/:id', (req, res) => {
   res.json(full);
 });
 
-app.delete('/api/submissions/:id', (req, res) => {
+app.delete('/api/submissions/:id', requireAdmin, (req, res) => {
   db.prepare('DELETE FROM submissions WHERE id = ?').run(req.params.id);
   res.json({ deleted: true });
 });
@@ -1306,7 +1359,7 @@ app.get('/api/scoreboard', (req, res) => {
     search: req.query.search ? String(req.query.search) : undefined,
     examId: req.query.examId ? String(req.query.examId) : undefined,
     includeInactive: req.query.includeInactive ? String(req.query.includeInactive) : undefined,
-    isAdmin: req.query.isAdmin !== 'false',
+    isAdmin: req.query.isAdmin === 'true' && isRequestAdmin(req),
   });
   res.json(matrix);
 });
@@ -1396,7 +1449,7 @@ app.get('/api/notices', (req, res) => {
   res.json(rows.map(rowToNotice));
 });
 
-app.post('/api/notices', (req, res) => {
+app.post('/api/notices', requireAdmin, (req, res) => {
   const title = String(req.body?.title ?? '').trim();
   const message = String(req.body?.message ?? '').trim();
   const examDateTime = String(req.body?.examDateTime ?? '').trim();
@@ -1439,7 +1492,7 @@ app.post('/api/notices', (req, res) => {
   res.status(201).json(notice);
 });
 
-app.put('/api/notices/:id', (req, res) => {
+app.put('/api/notices/:id', requireAdmin, (req, res) => {
   const existing = db.prepare('SELECT * FROM notices WHERE id = ?').get(req.params.id) as
     | Record<string, unknown>
     | undefined;
@@ -1480,7 +1533,7 @@ app.put('/api/notices/:id', (req, res) => {
   res.json(rowToNotice(updated));
 });
 
-app.delete('/api/notices/:id', (req, res) => {
+app.delete('/api/notices/:id', requireAdmin, (req, res) => {
   db.prepare('DELETE FROM notices WHERE id = ?').run(req.params.id);
   res.json({ deleted: true });
 });

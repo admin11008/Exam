@@ -9,12 +9,42 @@ import type {
   ZionGroup,
 } from '../../shared/types';
 
+const ADMIN_TOKEN_KEY = 'exam_admin_token';
+
+export function getAdminToken(): string | null {
+  try {
+    return localStorage.getItem(ADMIN_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setAdminToken(token: string | null) {
+  try {
+    if (token) {
+      localStorage.setItem(ADMIN_TOKEN_KEY, token);
+    } else {
+      localStorage.removeItem(ADMIN_TOKEN_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
+  const token = getAdminToken();
   const res = await fetch(url, {
-    headers: { 'Content-Type': 'application/json', ...(options?.headers || {}) },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { 'x-admin-token': token } : {}),
+      ...(options?.headers || {}),
+    },
     ...options,
   });
   if (!res.ok) {
+    if (res.status === 401 && token && !url.includes('/api/admin/login')) {
+      setAdminToken(null);
+    }
     const data = await res.json().catch(() => ({}));
     throw new Error(data.error || `Request failed (${res.status})`);
   }
@@ -47,6 +77,19 @@ function toQueryString(params: Record<string, string | boolean | undefined>) {
 }
 
 export const api = {
+  adminLogin: async (username: string, password: string) => {
+    const res = await request<{ ok: boolean; token: string; username: string }>('/api/admin/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    });
+    setAdminToken(res.token);
+    return res;
+  },
+  adminLogout: () => {
+    setAdminToken(null);
+  },
+  checkAdminSession: () => request<{ authenticated: boolean; username: string | null }>('/api/admin/session'),
+
   getSettings: () => request<AppSettings>('/api/settings'),
   updateSettings: (patch: Partial<AppSettings>) =>
     request<AppSettings>('/api/settings', { method: 'PUT', body: JSON.stringify(patch) }),

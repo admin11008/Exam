@@ -172,7 +172,8 @@ export interface ScoreMatrixResponse {
 
 export interface AppSettings {
   organizationName: string;
-  adminPin: string; // empty string = no PIN lock
+  adminUsername: string;
+  adminPassword?: string;
   defaultQuestionPoints: number;
   requireMemberApproval: boolean;
 }

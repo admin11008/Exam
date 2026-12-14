@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Download,
+  Eye,
+  EyeOff,
   FileSpreadsheet,
   FileText,
   GraduationCap,
@@ -30,13 +32,16 @@ type ActiveTab = 'exams' | 'scoreboard' | 'participants' | 'settings';
 export function App() {
   const [tab, setTab] = useState<ActiveTab>('exams');
   const [isAdmin, setIsAdmin] = useState<boolean>(false);
-  const [pinModalOpen, setPinModalOpen] = useState(false);
-  const [pinInput, setPinInput] = useState('');
-  const [pinError, setPinError] = useState('');
+  const [loginModalOpen, setLoginModalOpen] = useState(false);
+  const [loginUsername, setLoginUsername] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [showLoginPassword, setShowLoginPassword] = useState(false);
+  const [loginSubmitting, setLoginSubmitting] = useState(false);
+  const [loginError, setLoginError] = useState('');
 
   const [settings, setSettings] = useState<AppSettings>({
     organizationName: 'Exam',
-    adminPin: '',
+    adminUsername: 'surya11008',
     defaultQuestionPoints: 5,
     requireMemberApproval: true,
   });
@@ -161,6 +166,7 @@ export function App() {
 
   function switchMode() {
     if (isAdmin) {
+      api.adminLogout();
       setIsAdmin(false);
       setBuildingExam(null);
       if (tab === 'participants' || tab === 'settings') {
@@ -168,22 +174,30 @@ export function App() {
       }
       return;
     }
-    if (!settings.adminPin) {
-      setIsAdmin(true);
-      return;
-    }
-    setPinInput('');
-    setPinError('');
-    setPinModalOpen(true);
+    setLoginUsername('');
+    setLoginPassword('');
+    setShowLoginPassword(false);
+    setLoginError('');
+    setLoginModalOpen(true);
   }
 
-  function submitPin(e: React.FormEvent) {
+  async function submitAdminLogin(e: React.FormEvent) {
     e.preventDefault();
-    if (pinInput === settings.adminPin) {
+    setLoginError('');
+    if (!loginUsername.trim() || !loginPassword) {
+      setLoginError('Please enter Admin ID and Password');
+      return;
+    }
+    setLoginSubmitting(true);
+    try {
+      await api.adminLogin(loginUsername.trim(), loginPassword);
       setIsAdmin(true);
-      setPinModalOpen(false);
-    } else {
-      setPinError('Incorrect Admin PIN');
+      setLoginModalOpen(false);
+      await loadAll();
+    } catch (err) {
+      setLoginError(err instanceof Error ? err.message : 'Invalid Admin ID or Password');
+    } finally {
+      setLoginSubmitting(false);
     }
   }
 
@@ -552,41 +566,75 @@ export function App() {
         </div>
       )}
 
-      {/* Admin PIN Modal */}
-      {pinModalOpen && (
+      {/* Admin Login Modal */}
+      {loginModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
-          <form onSubmit={submitPin} className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl space-y-4">
+          <form onSubmit={submitAdminLogin} className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 font-bold text-slate-900 text-sm">
                 <Unlock className="h-4 w-4 text-indigo-600" />
-                Enter Admin PIN
+                Admin Login
               </div>
-              <button type="button" onClick={() => setPinModalOpen(false)} className="text-slate-400 cursor-pointer">
+              <button
+                type="button"
+                onClick={() => setLoginModalOpen(false)}
+                className="text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
                 <X className="h-4 w-4" />
               </button>
             </div>
-            {pinError && <p className="text-xs text-red-600 bg-red-50 p-2 rounded-lg">{pinError}</p>}
-            <input
-              type="password"
-              value={pinInput}
-              onChange={(e) => setPinInput(e.target.value)}
-              placeholder="Admin PIN"
-              autoFocus
-              className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm"
-            />
-            <div className="flex justify-end gap-2">
+
+            {loginError && <p className="text-xs text-red-600 bg-red-50 p-2.5 rounded-lg">{loginError}</p>}
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Admin ID</label>
+              <input
+                type="text"
+                value={loginUsername}
+                onChange={(e) => setLoginUsername(e.target.value)}
+                placeholder="Enter Admin ID"
+                autoFocus
+                autoComplete="username"
+                className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Password</label>
+              <div className="relative">
+                <input
+                  type={showLoginPassword ? 'text' : 'password'}
+                  value={loginPassword}
+                  onChange={(e) => setLoginPassword(e.target.value)}
+                  placeholder="Enter Password"
+                  autoComplete="current-password"
+                  className="w-full rounded-xl border border-slate-300 pl-3.5 pr-9 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowLoginPassword((s) => !s)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                  aria-label={showLoginPassword ? 'Hide password' : 'Show password'}
+                >
+                  {showLoginPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => setPinModalOpen(false)}
-                className="rounded-lg border border-slate-300 px-3.5 py-1.5 text-xs font-semibold text-slate-700 cursor-pointer"
+                onClick={() => setLoginModalOpen(false)}
+                className="rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-semibold text-slate-700 cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="rounded-lg bg-indigo-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 cursor-pointer"
+                disabled={loginSubmitting}
+                className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
               >
-                Unlock
+                {loginSubmitting ? 'Logging in...' : 'Login'}
               </button>
             </div>
           </form>

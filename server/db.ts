@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs';
 import type { AppSettings } from '../shared/types.js';
@@ -163,12 +164,84 @@ export function getNextMemberCode(zionName: string): { prefix: string; memberCod
   };
 }
 
+export function hashPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+export function verifyPassword(password: string, storedHash: string): boolean {
+  const [salt, keyHex] = storedHash.split(':');
+  if (!salt || !keyHex) return false;
+  const derived = crypto.scryptSync(password, salt, 64);
+  const storedBuf = Buffer.from(keyHex, 'hex');
+  if (derived.length !== storedBuf.length) return false;
+  return crypto.timingSafeEqual(derived, storedBuf);
+}
+
+function ensureAuthDefaults() {
+  const upsertIfMissing = db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');
+  upsertIfMissing.run('adminUsername', 'surya11008');
+  upsertIfMissing.run('adminPasswordHash', hashPassword('Suri742766.'));
+  upsertIfMissing.run('authSecret', crypto.randomBytes(32).toString('hex'));
+}
+
+ensureAuthDefaults();
+
+function getSettingValue(key: string): string | undefined {
+  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined;
+  return row?.value;
+}
+
+export function verifyAdminCredentials(username: string, password: string): boolean {
+  const expectedUser = getSettingValue('adminUsername') ?? 'surya11008';
+  const storedHash = getSettingValue('adminPasswordHash');
+  if (!storedHash) return false;
+  if (username.trim() !== expectedUser) return false;
+  return verifyPassword(password, storedHash);
+}
+
+export function createAdminToken(username: string): string {
+  const secret = getSettingValue('authSecret') || 'fallback-secret';
+  const payload = Buffer.from(
+    JSON.stringify({ u: username, exp: Date.now() + 7 * 24 * 60 * 60 * 1000 })
+  ).toString('base64url');
+  const sig = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+export function verifyAdminToken(token: string | undefined | null): { username: string } | null {
+  if (!token) return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [payloadB64, sig] = parts;
+  const secret = getSettingValue('authSecret') || 'fallback-secret';
+  const expectedSig = crypto.createHmac('sha256', secret).update(payloadB64).digest('base64url');
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as {
+      u?: string;
+      exp?: number;
+    };
+    if (!parsed.u || !parsed.exp || Date.now() > parsed.exp) return null;
+    const currentAdmin = getSettingValue('adminUsername') ?? 'surya11008';
+    if (parsed.u !== currentAdmin) return null;
+    return { username: parsed.u };
+  } catch {
+    return null;
+  }
+}
+
 export function getSettings(): AppSettings {
   const rows = db.prepare('SELECT key, value FROM settings').all() as { key: string; value: string }[];
   const map = new Map(rows.map((r) => [r.key, r.value]));
   return {
     organizationName: map.get('organizationName') ?? 'Exam',
-    adminPin: map.get('adminPin') ?? '',
+    adminUsername: map.get('adminUsername') ?? 'surya11008',
     defaultQuestionPoints: Number(map.get('defaultQuestionPoints') ?? 5),
     requireMemberApproval: map.get('requireMemberApproval') !== 'false',
   };
@@ -181,8 +254,11 @@ export function updateSettings(patch: Partial<AppSettings>): AppSettings {
   if (patch.organizationName !== undefined) {
     upsert.run('organizationName', patch.organizationName.trim() || 'Exam');
   }
-  if (patch.adminPin !== undefined) {
-    upsert.run('adminPin', patch.adminPin);
+  if (patch.adminUsername !== undefined && patch.adminUsername.trim()) {
+    upsert.run('adminUsername', patch.adminUsername.trim());
+  }
+  if (patch.adminPassword !== undefined && patch.adminPassword.length > 0) {
+    upsert.run('adminPasswordHash', hashPassword(patch.adminPassword));
   }
   if (patch.defaultQuestionPoints !== undefined) {
     const pts = Math.max(1, Math.round(Number(patch.defaultQuestionPoints) || 5));
