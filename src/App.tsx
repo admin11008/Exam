@@ -29,7 +29,7 @@ type ActiveTab = 'exams' | 'scoreboard' | 'participants' | 'settings';
 
 export function App() {
   const [tab, setTab] = useState<ActiveTab>('exams');
-  const [isAdmin, setIsAdmin] = useState<boolean>(true);
+  const [isAdmin, setIsAdmin] = useState<boolean>(false);
   const [pinModalOpen, setPinModalOpen] = useState(false);
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState('');
