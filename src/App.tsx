@@ -1,12 +1,15 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  Download,
   FileSpreadsheet,
   FileText,
   GraduationCap,
   Lock,
   Plus,
   Settings,
+  Share,
   Shield,
+  Smartphone,
   Unlock,
   UserPlus,
   Users,
@@ -47,6 +50,46 @@ export function App() {
   const [runningExamId, setRunningExamId] = useState<string | null>(null);
   const [applyViewOpen, setApplyViewOpen] = useState<boolean>(false);
   const [scoreboardExamFilter, setScoreboardExamFilter] = useState<string | undefined>(undefined);
+
+  // PWA Install state
+  const [installPromptReady, setInstallPromptReady] = useState<boolean>(() => Boolean(window.__deferredInstallPrompt));
+  const [isStandalone, setIsStandalone] = useState<boolean>(() => {
+    const nav = window.navigator as Navigator & { standalone?: boolean };
+    return window.matchMedia('(display-mode: standalone)').matches || Boolean(nav.standalone);
+  });
+  const [installHelpOpen, setInstallHelpOpen] = useState(false);
+
+  const isIos = /iphone|ipad|ipod/i.test(window.navigator.userAgent);
+
+  useEffect(() => {
+    const onAvailable = () => setInstallPromptReady(true);
+    const onInstalled = () => {
+      setIsStandalone(true);
+      setInstallPromptReady(false);
+      setInstallHelpOpen(false);
+      window.__deferredInstallPrompt = null;
+    };
+    window.addEventListener('pwa-install-available', onAvailable);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('pwa-install-available', onAvailable);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, []);
+
+  async function handleInstallApp() {
+    const promptEvent = window.__deferredInstallPrompt;
+    if (promptEvent) {
+      await promptEvent.prompt();
+      const choice = await promptEvent.userChoice;
+      if (choice.outcome === 'accepted') {
+        window.__deferredInstallPrompt = null;
+        setInstallPromptReady(false);
+      }
+      return;
+    }
+    setInstallHelpOpen(true);
+  }
 
   const loadAll = useCallback(async () => {
     try {
@@ -252,7 +295,19 @@ export function App() {
             </nav>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2">
+            {!isStandalone && (
+              <button
+                type="button"
+                onClick={handleInstallApp}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50/80 px-3 py-2 text-xs font-bold text-indigo-700 hover:bg-indigo-100 cursor-pointer transition"
+                title={installPromptReady ? 'Install Exam App' : 'Install App on your phone or device'}
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Install App</span>
+              </button>
+            )}
+
             {!isAdmin && !applyViewOpen && !runningExamId && (
               <button
                 type="button"
@@ -437,6 +492,59 @@ export function App() {
           <SettingsView settings={settings} onUpdated={(s) => setSettings(s)} />
         ) : null}
       </main>
+
+      {/* Install App Instructions Modal (iOS / Fallback) */}
+      {installHelpOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 font-bold text-slate-900 text-sm">
+                <Smartphone className="h-4 w-4 text-indigo-600" />
+                Install Exam App
+              </div>
+              <button type="button" onClick={() => setInstallHelpOpen(false)} className="text-slate-400 cursor-pointer">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {isIos ? (
+              <ol className="space-y-2.5 text-xs text-slate-700 list-decimal pl-4">
+                <li>
+                  Tap the <strong className="inline-flex items-center gap-1"><Share className="h-3.5 w-3.5 text-indigo-600" /> Share</strong> button in Safari.
+                </li>
+                <li>
+                  Scroll down and tap <strong>Add to Home Screen</strong>.
+                </li>
+                <li>
+                  Tap <strong>Add</strong> in the top-right corner.
+                </li>
+              </ol>
+            ) : (
+              <ol className="space-y-2.5 text-xs text-slate-700 list-decimal pl-4">
+                <li>
+                  Open your browser menu (<strong>⋮</strong> or <strong>⋯</strong>).
+                </li>
+                <li>
+                  Tap <strong>Install app</strong> or <strong>Add to Home screen</strong>.
+                </li>
+                <li>
+                  Confirm <strong>Install</strong> to add <strong>Exam</strong> to your phone home screen.
+                </li>
+              </ol>
+            )}
+
+            <div className="flex justify-end pt-1">
+              <button
+                type="button"
+                onClick={() => setInstallHelpOpen(false)}
+                className="rounded-lg bg-indigo-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 cursor-pointer"
+              >
+                Got it
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Admin PIN Modal */}
       {pinModalOpen && (
