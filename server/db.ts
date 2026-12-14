@@ -204,7 +204,7 @@ export function verifyAdminCredentials(username: string, password: string): bool
 export function createAdminToken(username: string): string {
   const secret = getSettingValue('authSecret') || 'fallback-secret';
   const payload = Buffer.from(
-    JSON.stringify({ u: username, exp: Date.now() + 7 * 24 * 60 * 60 * 1000 })
+    JSON.stringify({ u: username, exp: Date.now() + 365 * 24 * 60 * 60 * 1000 })
   ).toString('base64url');
   const sig = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
   return `${payload}.${sig}`;

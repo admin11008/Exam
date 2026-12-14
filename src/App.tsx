@@ -7,6 +7,7 @@ import {
   FileText,
   GraduationCap,
   Lock,
+  LogOut,
   Plus,
   Settings,
   Share,
@@ -18,7 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import type { AppSettings, Exam, ExamNotice, Participant, ZionGroup } from '../shared/types';
-import { api } from './lib/api';
+import { api, getAdminToken } from './lib/api';
 import { ExamsHub } from './components/ExamsHub';
 import { ExamBuilder } from './components/ExamBuilder';
 import { ExamRunner } from './components/ExamRunner';
@@ -29,8 +30,23 @@ import { SettingsView } from './components/SettingsView';
 
 type ActiveTab = 'exams' | 'scoreboard' | 'participants' | 'settings';
 
+const TAB_STORAGE_KEY = 'exam_active_tab';
+
+function readInitialTab(): ActiveTab {
+  try {
+    const saved = sessionStorage.getItem(TAB_STORAGE_KEY);
+    if (saved === 'exams' || saved === 'scoreboard' || saved === 'participants' || saved === 'settings') {
+      return saved;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 'exams';
+}
+
 export function App() {
-  const [tab, setTab] = useState<ActiveTab>('exams');
+  const [tab, setTab] = useState<ActiveTab>(readInitialTab);
+  const [hasAdminSession, setHasAdminSession] = useState<boolean>(false);
   const [isAdmin, setIsAdmin] = useState<boolean>(false);
   const [loginModalOpen, setLoginModalOpen] = useState(false);
   const [loginUsername, setLoginUsername] = useState('');
@@ -98,37 +114,69 @@ export function App() {
   }
 
   const loadAll = useCallback(async () => {
-    try {
-      const [s, ex, nts, parts, zs] = await Promise.all([
-        api.getSettings(),
-        api.getExams(),
-        api.getNotices(false),
-        api.getParticipants(false),
-        api.getZions(),
-      ]);
-      setSettings(s);
-      setExams(ex);
-      setNotices(nts);
-      setParticipants(parts);
-      setZions(zs);
-    } finally {
-      setLoading(false);
-    }
+    const [s, ex, nts, parts, zs] = await Promise.all([
+      api.getSettings(),
+      api.getExams(),
+      api.getNotices(false),
+      api.getParticipants(false),
+      api.getZions(),
+    ]);
+    setSettings(s);
+    setExams(ex);
+    setNotices(nts);
+    setParticipants(parts);
+    setZions(zs);
   }, []);
 
   useEffect(() => {
-    void loadAll();
-    // Check direct exam link (?exam=<id>) or member apply link (?apply=1)
+    try {
+      sessionStorage.setItem(TAB_STORAGE_KEY, tab);
+    } catch {
+      // ignore storage errors
+    }
+  }, [tab]);
+
+  useEffect(() => {
     const sp = new URLSearchParams(window.location.search);
     const examParam = sp.get('exam');
     const applyParam = sp.get('apply');
-    if (applyParam === '1' || applyParam === 'true' || applyParam === 'member') {
+    const isApplyLink = applyParam === '1' || applyParam === 'true' || applyParam === 'member';
+
+    if (isApplyLink) {
       setIsAdmin(false);
       setApplyViewOpen(true);
     } else if (examParam) {
       setIsAdmin(false);
       setRunningExamId(examParam);
     }
+
+    (async () => {
+      try {
+        const token = getAdminToken();
+        const [session] = await Promise.all([
+          token ? api.checkAdminSession().catch(() => null) : Promise.resolve({ authenticated: false, username: null }),
+          loadAll(),
+        ]);
+
+        if (session) {
+          if (token && !session.authenticated) {
+            api.adminLogout();
+          }
+          setHasAdminSession(session.authenticated);
+          if (session.authenticated && !isApplyLink && !examParam) {
+            setIsAdmin(true);
+          }
+        } else if (token) {
+          // Offline or temporary network glitch: keep token and admin mode if not a public link
+          setHasAdminSession(true);
+          if (!isApplyLink && !examParam) {
+            setIsAdmin(true);
+          }
+        }
+      } finally {
+        setLoading(false);
+      }
+    })();
   }, [loadAll]);
 
   const pendingCount = participants.filter((p) => p.approvalStatus === 'pending').length;
@@ -164,14 +212,27 @@ export function App() {
     setTab('scoreboard');
   }
 
+  function handleAdminLogout() {
+    api.adminLogout();
+    setHasAdminSession(false);
+    setIsAdmin(false);
+    setBuildingExam(null);
+    if (tab === 'participants' || tab === 'settings') {
+      setTab('exams');
+    }
+  }
+
   function switchMode() {
     if (isAdmin) {
-      api.adminLogout();
       setIsAdmin(false);
       setBuildingExam(null);
       if (tab === 'participants' || tab === 'settings') {
         setTab('exams');
       }
+      return;
+    }
+    if (hasAdminSession && getAdminToken()) {
+      setIsAdmin(true);
       return;
     }
     setLoginUsername('');
@@ -191,6 +252,7 @@ export function App() {
     setLoginSubmitting(true);
     try {
       await api.adminLogin(loginUsername.trim(), loginPassword);
+      setHasAdminSession(true);
       setIsAdmin(true);
       setLoginModalOpen(false);
       await loadAll();
@@ -312,16 +374,17 @@ export function App() {
             </nav>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
             {!isStandalone && (
               <button
                 type="button"
                 onClick={handleInstallApp}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50/80 px-3 py-2 text-xs font-bold text-indigo-700 hover:bg-indigo-100 cursor-pointer transition"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50/80 px-2.5 sm:px-3 py-2 text-xs font-bold text-indigo-700 hover:bg-indigo-100 cursor-pointer transition whitespace-nowrap"
                 title={installPromptReady ? 'Install Exam App' : 'Install App on your phone or device'}
               >
                 <Download className="h-3.5 w-3.5" />
-                <span>Install App</span>
+                <span className="sm:hidden">Install</span>
+                <span className="hidden sm:inline">Install App</span>
               </button>
             )}
 
@@ -329,7 +392,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setApplyViewOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 sm:px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 cursor-pointer whitespace-nowrap"
               >
                 <UserPlus className="h-4 w-4" />
                 Apply as Member
@@ -339,7 +402,7 @@ export function App() {
               <button
                 type="button"
                 onClick={handleOpenNewExam}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-indigo-700 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-2.5 sm:px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-indigo-700 cursor-pointer whitespace-nowrap"
               >
                 <Plus className="h-4 w-4" />
                 New Exam
@@ -354,11 +417,29 @@ export function App() {
                   ? 'border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
                   : 'border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200'
               }`}
-              title={isAdmin ? 'Admin Mode (Click to switch to Student View)' : 'Student View (Click to unlock Admin Mode)'}
-              aria-label={isAdmin ? 'Switch to Student View' : 'Unlock Admin Mode'}
+              title={
+                isAdmin
+                  ? 'Admin Mode (Click to preview Member View)'
+                  : hasAdminSession
+                  ? 'Member View Preview (Click to return to Admin Mode)'
+                  : 'Admin Login'
+              }
+              aria-label={isAdmin ? 'Preview Member View' : hasAdminSession ? 'Return to Admin Mode' : 'Admin Login'}
             >
               {isAdmin ? <Shield className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
             </button>
+
+            {hasAdminSession && (
+              <button
+                type="button"
+                onClick={handleAdminLogout}
+                className="inline-flex items-center justify-center rounded-xl border border-rose-200 bg-rose-50 p-2.5 text-rose-700 hover:bg-rose-100 cursor-pointer transition"
+                title="Logout"
+                aria-label="Logout"
+              >
+                <LogOut className="h-4 w-4" />
+              </button>
+            )}
           </div>
         </div>
 
