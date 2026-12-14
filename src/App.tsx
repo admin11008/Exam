@@ -1,0 +1,485 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  FileSpreadsheet,
+  FileText,
+  GraduationCap,
+  Lock,
+  Plus,
+  Settings,
+  Shield,
+  Unlock,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
+import type { AppSettings, Exam, Participant, ZionGroup } from '../shared/types';
+import { api } from './lib/api';
+import { ExamsHub } from './components/ExamsHub';
+import { ExamBuilder } from './components/ExamBuilder';
+import { ExamRunner } from './components/ExamRunner';
+import { MemberApplyView } from './components/MemberApplyView';
+import { ParticipantsManager } from './components/ParticipantsManager';
+import { ScoreboardView } from './components/ScoreboardView';
+import { SettingsView } from './components/SettingsView';
+
+type ActiveTab = 'exams' | 'scoreboard' | 'participants' | 'settings';
+
+export function App() {
+  const [tab, setTab] = useState<ActiveTab>('exams');
+  const [isAdmin, setIsAdmin] = useState<boolean>(true);
+  const [pinModalOpen, setPinModalOpen] = useState(false);
+  const [pinInput, setPinInput] = useState('');
+  const [pinError, setPinError] = useState('');
+
+  const [settings, setSettings] = useState<AppSettings>({
+    organizationName: 'ZionExam Pro',
+    adminPin: '',
+    defaultQuestionPoints: 5,
+    requireMemberApproval: true,
+  });
+  const [exams, setExams] = useState<Exam[]>([]);
+  const [participants, setParticipants] = useState<Participant[]>([]);
+  const [zions, setZions] = useState<ZionGroup[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  // Builder / Runner / Apply active states
+  const [buildingExam, setBuildingExam] = useState<Exam | null | 'new'>(null);
+  const [runningExamId, setRunningExamId] = useState<string | null>(null);
+  const [applyViewOpen, setApplyViewOpen] = useState<boolean>(false);
+  const [scoreboardExamFilter, setScoreboardExamFilter] = useState<string | undefined>(undefined);
+
+  const loadAll = useCallback(async () => {
+    try {
+      const [s, ex, parts, zs] = await Promise.all([
+        api.getSettings(),
+        api.getExams(),
+        api.getParticipants(false),
+        api.getZions(),
+      ]);
+      setSettings(s);
+      setExams(ex);
+      setParticipants(parts);
+      setZions(zs);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadAll();
+    // Check direct exam link (?exam=<id>) or member apply link (?apply=1)
+    const sp = new URLSearchParams(window.location.search);
+    const examParam = sp.get('exam');
+    const applyParam = sp.get('apply');
+    if (applyParam === '1' || applyParam === 'true' || applyParam === 'member') {
+      setIsAdmin(false);
+      setApplyViewOpen(true);
+    } else if (examParam) {
+      setIsAdmin(false);
+      setRunningExamId(examParam);
+    }
+  }, [loadAll]);
+
+  const pendingCount = participants.filter((p) => p.approvalStatus === 'pending').length;
+
+  async function handleOpenNewExam() {
+    setRunningExamId(null);
+    setBuildingExam('new');
+    setTab('exams');
+  }
+
+  async function handleEditExam(exam: Exam) {
+    const full = await api.getExam(exam.id, false);
+    setRunningExamId(null);
+    setBuildingExam(full);
+    setTab('exams');
+  }
+
+  async function handleDeleteExam(exam: Exam) {
+    if (!window.confirm(`Delete "${exam.title}" and all its recorded scores?`)) return;
+    await api.deleteExam(exam.id);
+    await loadAll();
+  }
+
+  function handleTakeExam(exam: Exam) {
+    setBuildingExam(null);
+    setRunningExamId(exam.id);
+  }
+
+  function handleViewExamScores(examId: string) {
+    setBuildingExam(null);
+    setRunningExamId(null);
+    setScoreboardExamFilter(examId);
+    setTab('scoreboard');
+  }
+
+  function switchMode() {
+    if (isAdmin) {
+      setIsAdmin(false);
+      setBuildingExam(null);
+      if (tab === 'participants' || tab === 'settings') {
+        setTab('exams');
+      }
+      return;
+    }
+    if (!settings.adminPin) {
+      setIsAdmin(true);
+      return;
+    }
+    setPinInput('');
+    setPinError('');
+    setPinModalOpen(true);
+  }
+
+  function submitPin(e: React.FormEvent) {
+    e.preventDefault();
+    if (pinInput === settings.adminPin) {
+      setIsAdmin(true);
+      setPinModalOpen(false);
+    } else {
+      setPinError('Incorrect Admin PIN');
+    }
+  }
+
+  return (
+    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
+      {/* Top Navbar */}
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-sm">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-6">
+            <button
+              type="button"
+              onClick={() => {
+                setBuildingExam(null);
+                setRunningExamId(null);
+                setApplyViewOpen(false);
+                setTab('exams');
+              }}
+              className="flex items-center gap-2.5 text-left cursor-pointer"
+            >
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-xs">
+                <GraduationCap className="h-5 w-5" />
+              </div>
+              <div>
+                <div className="text-sm font-extrabold tracking-tight text-slate-900 leading-none">
+                  {settings.organizationName}
+                </div>
+              </div>
+            </button>
+
+            <nav className="hidden md:flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setBuildingExam(null);
+                  setRunningExamId(null);
+                  setApplyViewOpen(false);
+                  setTab('exams');
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer transition ${
+                  tab === 'exams' && !runningExamId && !applyViewOpen
+                    ? 'bg-indigo-50 text-indigo-700'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+              >
+                <FileText className="h-4 w-4" />
+                Exams
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setBuildingExam(null);
+                  setRunningExamId(null);
+                  setApplyViewOpen(false);
+                  setScoreboardExamFilter(undefined);
+                  setTab('scoreboard');
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer transition ${
+                  tab === 'scoreboard' && !runningExamId && !applyViewOpen
+                    ? 'bg-emerald-50 text-emerald-700'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+              >
+                <FileSpreadsheet className="h-4 w-4" />
+                Score Matrix
+              </button>
+
+              {isAdmin && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBuildingExam(null);
+                      setRunningExamId(null);
+                      setApplyViewOpen(false);
+                      setTab('participants');
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer transition ${
+                      tab === 'participants' && !runningExamId && !applyViewOpen
+                        ? 'bg-indigo-50 text-indigo-700'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    }`}
+                  >
+                    <Users className="h-4 w-4" />
+                    Participants & Zions
+                    {pendingCount > 0 && (
+                      <span className="rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-white leading-none">
+                        {pendingCount}
+                      </span>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBuildingExam(null);
+                      setRunningExamId(null);
+                      setApplyViewOpen(false);
+                      setTab('settings');
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer transition ${
+                      tab === 'settings' && !runningExamId && !applyViewOpen
+                        ? 'bg-indigo-50 text-indigo-700'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    }`}
+                  >
+                    <Settings className="h-4 w-4" />
+                    Settings
+                  </button>
+                </>
+              )}
+            </nav>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            {!isAdmin && !applyViewOpen && !runningExamId && (
+              <button
+                type="button"
+                onClick={() => setApplyViewOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 cursor-pointer"
+              >
+                <UserPlus className="h-4 w-4" />
+                Apply as Member
+              </button>
+            )}
+            {isAdmin && !buildingExam && !runningExamId && !applyViewOpen && (
+              <button
+                type="button"
+                onClick={handleOpenNewExam}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-indigo-700 cursor-pointer"
+              >
+                <Plus className="h-4 w-4" />
+                New Exam
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={switchMode}
+              className={`inline-flex items-center justify-center rounded-xl border p-2.5 cursor-pointer transition ${
+                isAdmin
+                  ? 'border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
+                  : 'border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+              title={isAdmin ? 'Admin Mode (Click to switch to Student View)' : 'Student View (Click to unlock Admin Mode)'}
+              aria-label={isAdmin ? 'Switch to Student View' : 'Unlock Admin Mode'}
+            >
+              {isAdmin ? <Shield className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
+            </button>
+          </div>
+        </div>
+
+        {/* Mobile Nav */}
+        <div className="md:hidden border-t border-slate-100 px-3 py-2 flex items-center gap-1 overflow-x-auto">
+          <button
+            type="button"
+            onClick={() => {
+              setBuildingExam(null);
+              setRunningExamId(null);
+              setApplyViewOpen(false);
+              setTab('exams');
+            }}
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap ${
+              tab === 'exams' ? 'bg-indigo-50 text-indigo-700' : 'text-slate-600'
+            }`}
+          >
+            Exams
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setBuildingExam(null);
+              setRunningExamId(null);
+              setApplyViewOpen(false);
+              setTab('scoreboard');
+            }}
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap ${
+              tab === 'scoreboard' ? 'bg-emerald-50 text-emerald-700' : 'text-slate-600'
+            }`}
+          >
+            Score Matrix
+          </button>
+          {isAdmin && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setBuildingExam(null);
+                  setRunningExamId(null);
+                  setApplyViewOpen(false);
+                  setTab('participants');
+                }}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap ${
+                  tab === 'participants' ? 'bg-indigo-50 text-indigo-700' : 'text-slate-600'
+                }`}
+              >
+                Participants & Zions
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setBuildingExam(null);
+                  setRunningExamId(null);
+                  setApplyViewOpen(false);
+                  setTab('settings');
+                }}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap ${
+                  tab === 'settings' ? 'bg-indigo-50 text-indigo-700' : 'text-slate-600'
+                }`}
+              >
+                Settings
+              </button>
+            </>
+          )}
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
+        {loading ? (
+          <div className="py-24 text-center text-sm text-slate-500">Loading {settings.organizationName}...</div>
+        ) : applyViewOpen ? (
+          <MemberApplyView
+            organizationName={settings.organizationName}
+            zions={zions}
+            onApplied={loadAll}
+            onDone={() => {
+              setApplyViewOpen(false);
+              if (window.location.search.includes('apply=')) {
+                window.history.replaceState({}, '', '/');
+              }
+              setTab('exams');
+            }}
+          />
+        ) : runningExamId ? (
+          <ExamRunner
+            examId={runningExamId}
+            participants={participants}
+            isAdmin={isAdmin}
+            onBack={async () => {
+              setRunningExamId(null);
+              if (window.location.search.includes('exam=')) {
+                window.history.replaceState({}, '', '/');
+              }
+              await loadAll();
+            }}
+            onViewScoreboard={async () => {
+              setRunningExamId(null);
+              if (window.location.search.includes('exam=')) {
+                window.history.replaceState({}, '', '/');
+              }
+              await loadAll();
+              setTab('scoreboard');
+            }}
+          />
+        ) : buildingExam ? (
+          <ExamBuilder
+            initialExam={buildingExam === 'new' ? null : buildingExam}
+            defaultQuestionPoints={settings.defaultQuestionPoints}
+            participants={participants}
+            zions={zions}
+            onRefreshParticipants={loadAll}
+            onSaved={async () => {
+              setBuildingExam(null);
+              await loadAll();
+              setTab('exams');
+            }}
+            onCancel={() => setBuildingExam(null)}
+          />
+        ) : tab === 'exams' ? (
+          <ExamsHub
+            exams={exams}
+            isAdmin={isAdmin}
+            onCreateNew={handleOpenNewExam}
+            onEditExam={handleEditExam}
+            onDeleteExam={handleDeleteExam}
+            onTakeExam={handleTakeExam}
+            onViewExamScores={handleViewExamScores}
+          />
+        ) : tab === 'scoreboard' ? (
+          <ScoreboardView
+            exams={exams}
+            zions={zions}
+            isAdmin={isAdmin}
+            initialExamId={scoreboardExamFilter}
+          />
+        ) : tab === 'participants' && isAdmin ? (
+          <ParticipantsManager
+            participants={participants}
+            zions={zions}
+            settings={settings}
+            onSettingsUpdated={(s) => setSettings(s)}
+            onOpenApplyView={() => setApplyViewOpen(true)}
+            onRefresh={loadAll}
+          />
+        ) : tab === 'settings' && isAdmin ? (
+          <SettingsView settings={settings} onUpdated={(s) => setSettings(s)} />
+        ) : null}
+      </main>
+
+      {/* Admin PIN Modal */}
+      {pinModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
+          <form onSubmit={submitPin} className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 font-bold text-slate-900 text-sm">
+                <Unlock className="h-4 w-4 text-indigo-600" />
+                Enter Admin PIN
+              </div>
+              <button type="button" onClick={() => setPinModalOpen(false)} className="text-slate-400 cursor-pointer">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            {pinError && <p className="text-xs text-red-600 bg-red-50 p-2 rounded-lg">{pinError}</p>}
+            <input
+              type="password"
+              value={pinInput}
+              onChange={(e) => setPinInput(e.target.value)}
+              placeholder="Admin PIN"
+              autoFocus
+              className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPinModalOpen(false)}
+                className="rounded-lg border border-slate-300 px-3.5 py-1.5 text-xs font-semibold text-slate-700 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="rounded-lg bg-indigo-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 cursor-pointer"
+              >
+                Unlock
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default App;

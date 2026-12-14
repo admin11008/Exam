@@ -1,0 +1,124 @@
+import type {
+  AppSettings,
+  Exam,
+  Participant,
+  ScoreMatrixResponse,
+  Submission,
+  SubmissionWithDetails,
+  ZionGroup,
+} from '../../shared/types';
+
+async function request<T>(url: string, options?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    headers: { 'Content-Type': 'application/json', ...(options?.headers || {}) },
+    ...options,
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error || `Request failed (${res.status})`);
+  }
+  return res.json();
+}
+
+export interface ScoreboardQuery {
+  filterMode?: 'all' | 'date' | 'week' | 'month' | 'range';
+  date?: string;
+  week?: string;
+  month?: string;
+  fromDate?: string;
+  toDate?: string;
+  zion?: string;
+  search?: string;
+  examId?: string;
+  includeInactive?: boolean;
+  isAdmin?: boolean;
+}
+
+function toQueryString(params: Record<string, string | boolean | undefined>) {
+  const sp = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== '') {
+      sp.set(k, String(v));
+    }
+  });
+  const s = sp.toString();
+  return s ? `?${s}` : '';
+}
+
+export const api = {
+  getSettings: () => request<AppSettings>('/api/settings'),
+  updateSettings: (patch: Partial<AppSettings>) =>
+    request<AppSettings>('/api/settings', { method: 'PUT', body: JSON.stringify(patch) }),
+
+  getZions: () => request<ZionGroup[]>('/api/zions'),
+  createZion: (payload: { name: string; description?: string; codePrefix?: string }) =>
+    request<ZionGroup>('/api/zions', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteZion: (id: string) => request<{ deleted: boolean }>(`/api/zions/${id}`, { method: 'DELETE' }),
+
+  getNextMemberId: (zion: string) =>
+    request<{ prefix: string; memberCode: string }>(`/api/participants/next-id?zion=${encodeURIComponent(zion)}`),
+  getParticipants: (activeOnly = false) =>
+    request<Participant[]>(`/api/participants${activeOnly ? '?activeOnly=true' : ''}`),
+  createParticipant: (payload: Omit<Participant, 'id' | 'createdAt'>) =>
+    request<Participant>('/api/participants', { method: 'POST', body: JSON.stringify(payload) }),
+  applyAsMember: (payload: { fullName: string; zion: string; phone?: string }) =>
+    request<{ participant: Participant; requireApproval: boolean }>('/api/participants/apply', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  approveParticipant: (id: string) =>
+    request<Participant>(`/api/participants/${id}/approve`, { method: 'POST' }),
+  rejectParticipant: (id: string) =>
+    request<{ deleted: boolean }>(`/api/participants/${id}/reject`, { method: 'POST' }),
+  approveAllParticipants: () =>
+    request<{ approvedCount: number }>('/api/participants/approve-all', { method: 'POST' }),
+  bulkCreateParticipants: (entries: Array<{ fullName: string; zion?: string; memberCode?: string; phone?: string }>, defaultZion: string) =>
+    request<{ added: Participant[]; skipped: string[] }>('/api/participants/bulk', {
+      method: 'POST',
+      body: JSON.stringify({ entries, defaultZion }),
+    }),
+  updateParticipant: (id: string, payload: Partial<Participant>) =>
+    request<Participant>(`/api/participants/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  deleteParticipant: (id: string) => request<{ deleted: boolean }>(`/api/participants/${id}`, { method: 'DELETE' }),
+
+  getExams: () => request<Exam[]>('/api/exams'),
+  getExam: (id: string, forStudent = false) =>
+    request<Exam>(`/api/exams/${id}${forStudent ? '?forStudent=true' : ''}`),
+  createExam: (payload: Partial<Exam>) =>
+    request<Exam>('/api/exams', { method: 'POST', body: JSON.stringify(payload) }),
+  updateExam: (id: string, payload: Partial<Exam>) =>
+    request<Exam>(`/api/exams/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  deleteExam: (id: string) => request<{ deleted: boolean }>(`/api/exams/${id}`, { method: 'DELETE' }),
+
+  getParticipantExamStatus: (examId: string, participantId: string) =>
+    request<{
+      hasSubmitted: boolean;
+      attempts: number;
+      latest: { id: string; score: number; maxScore: number; percentage: number; passed: boolean; submittedAt: string } | null;
+    }>(`/api/exams/${examId}/participant-status/${participantId}`),
+
+  submitExam: (
+    examId: string,
+    payload: {
+      participantId: string;
+      answers: Record<string, string[]>;
+      startedAt: string;
+      durationSeconds: number;
+      adminOverride?: boolean;
+    }
+  ) =>
+    request<SubmissionWithDetails>(`/api/exams/${examId}/submit`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getSubmissions: (query: ScoreboardQuery = {}) =>
+    request<Submission[]>(`/api/submissions${toQueryString(query as Record<string, string | boolean | undefined>)}`),
+  getSubmissionDetails: (id: string) => request<SubmissionWithDetails>(`/api/submissions/${id}`),
+  deleteSubmission: (id: string) => request<{ deleted: boolean }>(`/api/submissions/${id}`, { method: 'DELETE' }),
+
+  getScoreboard: (query: ScoreboardQuery = {}) =>
+    request<ScoreMatrixResponse>(`/api/scoreboard${toQueryString(query as Record<string, string | boolean | undefined>)}`),
+  getScoreboardExportUrl: (query: ScoreboardQuery = {}) =>
+    `/api/scoreboard/export${toQueryString(query as Record<string, string | boolean | undefined>)}`,
+};

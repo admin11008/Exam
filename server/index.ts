@@ -1,0 +1,1386 @@
+import express from 'express';
+import cors from 'cors';
+import crypto from 'node:crypto';
+import path from 'node:path';
+import fs from 'node:fs';
+import { db, deriveZionPrefix, getNextMemberCode, getSettings, updateSettings } from './db.js';
+import type {
+  Exam,
+  Participant,
+  Question,
+  QuestionOption,
+  ScoreCell,
+  ScoreMatrixExamColumn,
+  ScoreMatrixResponse,
+  ScoreMatrixRow,
+  Submission,
+  SubmissionAnswerDetail,
+  SubmissionWithDetails,
+  ZionGroup,
+} from '../shared/types.js';
+
+const app = express();
+const PORT = Number(process.env.PORT) || 3001;
+
+app.use(cors());
+app.use(express.json({ limit: '5mb' }));
+
+// --- Helpers ---
+
+function rowToParticipant(r: Record<string, unknown>): Participant {
+  return {
+    id: String(r.id),
+    fullName: String(r.fullName),
+    zion: String(r.zion),
+    memberCode: r.memberCode ? String(r.memberCode) : '',
+    phone: r.phone ? String(r.phone) : '',
+    active: Boolean(r.active),
+    approvalStatus: (r.approvalStatus as Participant['approvalStatus']) || 'approved',
+    appliedViaLink: Boolean(r.appliedViaLink),
+    createdAt: String(r.createdAt),
+  };
+}
+
+function rowToQuestion(r: Record<string, unknown>, hideCorrect = false): Question {
+  const options = JSON.parse(String(r.optionsJson)) as QuestionOption[];
+  return {
+    id: String(r.id),
+    examId: String(r.examId),
+    orderIndex: Number(r.orderIndex),
+    text: String(r.text),
+    type: r.type as Question['type'],
+    points: Number(r.points),
+    explanation: r.explanation ? String(r.explanation) : '',
+    options: hideCorrect
+      ? options.map((o) => ({ id: o.id, text: o.text, isCorrect: false }))
+      : options,
+  };
+}
+
+function rowToExam(r: Record<string, unknown>): Exam {
+  return {
+    id: String(r.id),
+    title: String(r.title),
+    subtitle: r.subtitle ? String(r.subtitle) : '',
+    note: r.note ? String(r.note) : '',
+    startDateTime: String(r.startDateTime),
+    endDateTime: String(r.endDateTime),
+    resultDateTime: r.resultDateTime ? String(r.resultDateTime) : '',
+    defaultPoints: Number(r.defaultPoints),
+    timeLimitMinutes: r.timeLimitMinutes != null ? Number(r.timeLimitMinutes) : null,
+    passingPercent: Number(r.passingPercent),
+    shuffleQuestions: Boolean(r.shuffleQuestions),
+    shuffleOptions: Boolean(r.shuffleOptions),
+    allowRetake: Boolean(r.allowRetake),
+    scorePolicy: (r.scorePolicy as Exam['scorePolicy']) || 'highest',
+    showResultImmediately: Boolean(r.showResultImmediately),
+    status: (r.status as Exam['status']) || 'published',
+    createdAt: String(r.createdAt),
+    updatedAt: String(r.updatedAt),
+  };
+}
+
+function getIsoWeekRange(isoWeekStr: string): { start: string; end: string } | null {
+  // Format: YYYY-Www (e.g., 2026-W50)
+  const match = /^(\d{4})-W(\d{2})$/.exec(isoWeekStr.trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const week = Number(match[2]);
+  if (week < 1 || week > 53) return null;
+
+  // Jan 4th is always in ISO week 1
+  const jan4 = new Date(Date.UTC(year, 0, 4));
+  const jan4Day = jan4.getUTCDay() || 7; // 1=Mon .. 7=Sun
+  const week1Monday = new Date(jan4);
+  week1Monday.setUTCDate(jan4.getUTCDate() - (jan4Day - 1));
+
+  const targetMonday = new Date(week1Monday);
+  targetMonday.setUTCDate(week1Monday.getUTCDate() + (week - 1) * 7);
+  const targetSunday = new Date(targetMonday);
+  targetSunday.setUTCDate(targetMonday.getUTCDate() + 6);
+
+  const fmt = (d: Date) => d.toISOString().slice(0, 10);
+  return { start: fmt(targetMonday), end: fmt(targetSunday) };
+}
+
+function matchesDateFilter(
+  examDate: string,
+  query: {
+    filterMode?: string;
+    date?: string;
+    week?: string;
+    month?: string;
+    fromDate?: string;
+    toDate?: string;
+  }
+): boolean {
+  const mode = query.filterMode || 'all';
+  if (mode === 'date' && query.date) {
+    return examDate === query.date;
+  }
+  if (mode === 'week' && query.week) {
+    const range = getIsoWeekRange(query.week);
+    if (!range) return true;
+    return examDate >= range.start && examDate <= range.end;
+  }
+  if (mode === 'month' && query.month) {
+    return examDate.startsWith(query.month);
+  }
+  if (mode === 'range') {
+    if (query.fromDate && examDate < query.fromDate) return false;
+    if (query.toDate && examDate > query.toDate) return false;
+    return true;
+  }
+  return true;
+}
+
+function ensureZionExists(zionName: string) {
+  const clean = zionName.trim();
+  if (!clean) return;
+  const existing = db.prepare('SELECT id FROM zions WHERE name = ? COLLATE NOCASE').get(clean);
+  if (!existing) {
+    db.prepare('INSERT INTO zions (id, name, description, codePrefix, createdAt) VALUES (?, ?, ?, ?, ?)').run(
+      crypto.randomUUID(),
+      clean,
+      '',
+      deriveZionPrefix(clean),
+      new Date().toISOString()
+    );
+  }
+}
+
+// --- Routes ---
+
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true, time: new Date().toISOString() });
+});
+
+app.get('/api/settings', (_req, res) => {
+  res.json(getSettings());
+});
+
+app.put('/api/settings', (req, res) => {
+  const updated = updateSettings(req.body ?? {});
+  res.json(updated);
+});
+
+// Zions
+app.get('/api/zions', (_req, res) => {
+  const rows = db.prepare('SELECT * FROM zions ORDER BY name ASC').all() as Record<string, unknown>[];
+  const zions: ZionGroup[] = rows.map((r) => ({
+    id: String(r.id),
+    name: String(r.name),
+    description: r.description ? String(r.description) : '',
+    codePrefix: r.codePrefix ? String(r.codePrefix) : deriveZionPrefix(String(r.name)),
+    createdAt: String(r.createdAt),
+  }));
+  res.json(zions);
+});
+
+app.post('/api/zions', (req, res) => {
+  const name = String(req.body?.name ?? '').trim();
+  const description = String(req.body?.description ?? '').trim();
+  const rawPrefix = String(req.body?.codePrefix ?? '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!name) {
+    res.status(400).json({ error: 'Zion name is required' });
+    return;
+  }
+  const dup = db.prepare('SELECT id FROM zions WHERE name = ? COLLATE NOCASE').get(name);
+  if (dup) {
+    res.status(409).json({ error: 'A Zion with that name already exists' });
+    return;
+  }
+  const codePrefix = rawPrefix || deriveZionPrefix(name);
+  const item: ZionGroup = {
+    id: crypto.randomUUID(),
+    name,
+    description,
+    codePrefix,
+    createdAt: new Date().toISOString(),
+  };
+  db.prepare('INSERT INTO zions (id, name, description, codePrefix, createdAt) VALUES (?, ?, ?, ?, ?)').run(
+    item.id,
+    item.name,
+    item.description ?? '',
+    codePrefix,
+    item.createdAt
+  );
+  res.status(201).json(item);
+});
+
+app.delete('/api/zions/:id', (req, res) => {
+  db.prepare('DELETE FROM zions WHERE id = ?').run(req.params.id);
+  res.json({ deleted: true });
+});
+
+// Participants
+app.get('/api/participants/next-id', (req, res) => {
+  const zion = String(req.query.zion ?? '').trim();
+  if (!zion) {
+    res.json({ prefix: 'M', memberCode: 'M-001' });
+    return;
+  }
+  res.json(getNextMemberCode(zion));
+});
+
+app.get('/api/participants', (req, res) => {
+  const onlyActive = req.query.activeOnly === 'true';
+  const sql = onlyActive
+    ? "SELECT * FROM participants WHERE active = 1 AND approvalStatus = 'approved' ORDER BY fullName COLLATE NOCASE ASC"
+    : 'SELECT * FROM participants ORDER BY fullName COLLATE NOCASE ASC';
+  const rows = db.prepare(sql).all() as Record<string, unknown>[];
+  res.json(rows.map(rowToParticipant));
+});
+
+app.post('/api/participants', (req, res) => {
+  const fullName = String(req.body?.fullName ?? '').trim();
+  const zion = String(req.body?.zion ?? '').trim();
+  const rawMemberCode = String(req.body?.memberCode ?? '').trim();
+  const phone = String(req.body?.phone ?? '').trim();
+  const active = req.body?.active !== false;
+
+  if (!fullName) {
+    res.status(400).json({ error: 'Full Name is required' });
+    return;
+  }
+  if (!zion) {
+    res.status(400).json({ error: 'Zion is required' });
+    return;
+  }
+
+  const dup = db.prepare('SELECT id FROM participants WHERE fullName = ? COLLATE NOCASE').get(fullName);
+  if (dup) {
+    res.status(409).json({ error: `Participant "${fullName}" already exists` });
+    return;
+  }
+
+  ensureZionExists(zion);
+  const memberCode = rawMemberCode || getNextMemberCode(zion).memberCode;
+
+  const participant: Participant = {
+    id: crypto.randomUUID(),
+    fullName,
+    zion,
+    memberCode,
+    phone,
+    active,
+    approvalStatus: 'approved',
+    appliedViaLink: false,
+    createdAt: new Date().toISOString(),
+  };
+
+  db.prepare(
+    'INSERT INTO participants (id, fullName, zion, memberCode, phone, active, approvalStatus, appliedViaLink, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  ).run(
+    participant.id,
+    participant.fullName,
+    participant.zion,
+    participant.memberCode ?? '',
+    participant.phone ?? '',
+    participant.active ? 1 : 0,
+    'approved',
+    0,
+    participant.createdAt
+  );
+
+  res.status(201).json(participant);
+});
+
+// Public member self-application endpoint
+app.post('/api/participants/apply', (req, res) => {
+  const fullName = String(req.body?.fullName ?? '').trim();
+  const zion = String(req.body?.zion ?? '').trim();
+  const phone = String(req.body?.phone ?? '').trim();
+
+  if (!fullName) {
+    res.status(400).json({ error: 'Full Name is required' });
+    return;
+  }
+  if (!zion) {
+    res.status(400).json({ error: 'Zion is required' });
+    return;
+  }
+
+  const dup = db.prepare('SELECT id, approvalStatus FROM participants WHERE fullName = ? COLLATE NOCASE').get(fullName) as
+    | { id: string; approvalStatus: string }
+    | undefined;
+  if (dup) {
+    res.status(409).json({
+      error:
+        dup.approvalStatus === 'pending'
+          ? `An application for "${fullName}" is already pending admin approval.`
+          : `Participant "${fullName}" is already registered.`,
+    });
+    return;
+  }
+
+  ensureZionExists(zion);
+  const { memberCode } = getNextMemberCode(zion);
+  const settings = getSettings();
+  const requireApproval = settings.requireMemberApproval;
+  const approvalStatus = requireApproval ? 'pending' : 'approved';
+  const active = !requireApproval;
+
+  const participant: Participant = {
+    id: crypto.randomUUID(),
+    fullName,
+    zion,
+    memberCode,
+    phone,
+    active,
+    approvalStatus,
+    appliedViaLink: true,
+    createdAt: new Date().toISOString(),
+  };
+
+  db.prepare(
+    'INSERT INTO participants (id, fullName, zion, memberCode, phone, active, approvalStatus, appliedViaLink, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  ).run(
+    participant.id,
+    participant.fullName,
+    participant.zion,
+    participant.memberCode ?? '',
+    participant.phone ?? '',
+    participant.active ? 1 : 0,
+    approvalStatus,
+    1,
+    participant.createdAt
+  );
+
+  res.status(201).json({ participant, requireApproval });
+});
+
+app.post('/api/participants/approve-all', (_req, res) => {
+  const info = db
+    .prepare("UPDATE participants SET approvalStatus = 'approved', active = 1 WHERE approvalStatus = 'pending'")
+    .run();
+  res.json({ approvedCount: Number(info.changes) });
+});
+
+app.post('/api/participants/:id/approve', (req, res) => {
+  const existing = db.prepare('SELECT * FROM participants WHERE id = ?').get(req.params.id);
+  if (!existing) {
+    res.status(404).json({ error: 'Participant not found' });
+    return;
+  }
+  db.prepare("UPDATE participants SET approvalStatus = 'approved', active = 1 WHERE id = ?").run(req.params.id);
+  const updated = db.prepare('SELECT * FROM participants WHERE id = ?').get(req.params.id) as Record<string, unknown>;
+  res.json(rowToParticipant(updated));
+});
+
+app.post('/api/participants/:id/reject', (req, res) => {
+  const existing = db.prepare('SELECT * FROM participants WHERE id = ?').get(req.params.id);
+  if (!existing) {
+    res.status(404).json({ error: 'Participant not found' });
+    return;
+  }
+  db.prepare('DELETE FROM participants WHERE id = ?').run(req.params.id);
+  res.json({ deleted: true });
+});
+
+app.post('/api/participants/bulk', (req, res) => {
+  const entries = Array.isArray(req.body?.entries) ? req.body.entries : [];
+  const defaultZion = String(req.body?.defaultZion ?? 'Zion Central').trim() || 'Zion Central';
+  const added: Participant[] = [];
+  const skipped: string[] = [];
+
+  for (const entry of entries) {
+    const fullName = String(entry?.fullName ?? '').trim();
+    const zion = String(entry?.zion ?? defaultZion).trim() || defaultZion;
+    const rawCode = String(entry?.memberCode ?? '').trim();
+    const phone = String(entry?.phone ?? '').trim();
+    if (!fullName) continue;
+
+    const dup = db.prepare('SELECT id FROM participants WHERE fullName = ? COLLATE NOCASE').get(fullName);
+    if (dup) {
+      skipped.push(fullName);
+      continue;
+    }
+
+    ensureZionExists(zion);
+    const memberCode = rawCode || getNextMemberCode(zion).memberCode;
+    const p: Participant = {
+      id: crypto.randomUUID(),
+      fullName,
+      zion,
+      memberCode,
+      phone,
+      active: true,
+      approvalStatus: 'approved',
+      appliedViaLink: false,
+      createdAt: new Date().toISOString(),
+    };
+    db.prepare(
+      'INSERT INTO participants (id, fullName, zion, memberCode, phone, active, approvalStatus, appliedViaLink, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(p.id, p.fullName, p.zion, p.memberCode ?? '', p.phone ?? '', 1, 'approved', 0, p.createdAt);
+    added.push(p);
+  }
+
+  res.status(201).json({ added, skipped });
+});
+
+app.put('/api/participants/:id', (req, res) => {
+  const existing = db.prepare('SELECT * FROM participants WHERE id = ?').get(req.params.id) as
+    | Record<string, unknown>
+    | undefined;
+  if (!existing) {
+    res.status(404).json({ error: 'Participant not found' });
+    return;
+  }
+
+  const fullName = String(req.body?.fullName ?? existing.fullName).trim();
+  const zion = String(req.body?.zion ?? existing.zion).trim();
+  const memberCode = String(req.body?.memberCode ?? existing.memberCode ?? '').trim();
+  const phone = String(req.body?.phone ?? existing.phone ?? '').trim();
+  const active = req.body?.active !== undefined ? Boolean(req.body.active) : Boolean(existing.active);
+
+  if (!fullName || !zion) {
+    res.status(400).json({ error: 'Full Name and Zion are required' });
+    return;
+  }
+
+  const dup = db
+    .prepare('SELECT id FROM participants WHERE fullName = ? COLLATE NOCASE AND id != ?')
+    .get(fullName, req.params.id);
+  if (dup) {
+    res.status(409).json({ error: `Another participant named "${fullName}" already exists` });
+    return;
+  }
+
+  ensureZionExists(zion);
+
+  db.prepare(
+    'UPDATE participants SET fullName = ?, zion = ?, memberCode = ?, phone = ?, active = ? WHERE id = ?'
+  ).run(fullName, zion, memberCode, phone, active ? 1 : 0, req.params.id);
+
+  // Keep submissions display snapshot consistent so name/zion edits reflect in sheet
+  db.prepare('UPDATE submissions SET participantName = ?, zion = ? WHERE participantId = ?').run(
+    fullName,
+    zion,
+    req.params.id
+  );
+
+  const updated = db.prepare('SELECT * FROM participants WHERE id = ?').get(req.params.id) as Record<string, unknown>;
+  res.json(rowToParticipant(updated));
+});
+
+app.delete('/api/participants/:id', (req, res) => {
+  db.prepare('DELETE FROM participants WHERE id = ?').run(req.params.id);
+  res.json({ deleted: true });
+});
+
+// Exams
+app.get('/api/exams', (_req, res) => {
+  const examRows = db.prepare('SELECT * FROM exams ORDER BY startDateTime DESC').all() as Record<string, unknown>[];
+  const questionStats = db
+    .prepare('SELECT examId, COUNT(*) as qCount, COALESCE(SUM(points), 0) as totalPts FROM questions GROUP BY examId')
+    .all() as { examId: string; qCount: number; totalPts: number }[];
+  const subStats = db
+    .prepare('SELECT examId, COUNT(DISTINCT participantId) as subCount FROM submissions GROUP BY examId')
+    .all() as { examId: string; subCount: number }[];
+
+  const qMap = new Map(questionStats.map((s) => [s.examId, s]));
+  const sMap = new Map(subStats.map((s) => [s.examId, s]));
+
+  const exams: Exam[] = examRows.map((r) => {
+    const exam = rowToExam(r);
+    const qs = qMap.get(exam.id);
+    const ss = sMap.get(exam.id);
+    return {
+      ...exam,
+      questionCount: qs?.qCount ?? 0,
+      totalPoints: qs?.totalPts ?? 0,
+      submissionCount: ss?.subCount ?? 0,
+    };
+  });
+
+  res.json(exams);
+});
+
+app.get('/api/exams/:id', (req, res) => {
+  const row = db.prepare('SELECT * FROM exams WHERE id = ?').get(req.params.id) as Record<string, unknown> | undefined;
+  if (!row) {
+    res.status(404).json({ error: 'Exam not found' });
+    return;
+  }
+
+  const hideCorrect = req.query.forStudent === 'true';
+  const qRows = db
+    .prepare('SELECT * FROM questions WHERE examId = ? ORDER BY orderIndex ASC')
+    .all(req.params.id) as Record<string, unknown>[];
+
+  const questions = qRows.map((qr) => rowToQuestion(qr, hideCorrect));
+  const totalPoints = questions.reduce((sum, q) => sum + q.points, 0);
+  const subCount = (
+    db.prepare('SELECT COUNT(DISTINCT participantId) as c FROM submissions WHERE examId = ?').get(req.params.id) as {
+      c: number;
+    }
+  ).c;
+
+  res.json({
+    ...rowToExam(row),
+    questions,
+    questionCount: questions.length,
+    totalPoints,
+    submissionCount: subCount,
+  });
+});
+
+app.post('/api/exams', (req, res) => {
+  const body = req.body ?? {};
+  const title = String(body.title ?? '').trim();
+  const subtitle = String(body.subtitle ?? '').trim();
+  const note = String(body.note ?? '').trim();
+  const startDateTime = String(body.startDateTime ?? '').trim();
+  const endDateTime = String(body.endDateTime ?? '').trim();
+  const resultDateTime = String(body.resultDateTime ?? '').trim();
+  const defaultPoints = Math.max(1, Number(body.defaultPoints ?? 5) || 5);
+  const questions = Array.isArray(body.questions) ? body.questions : [];
+
+  if (!title) {
+    res.status(400).json({ error: 'Exam Title is required' });
+    return;
+  }
+  if (!startDateTime || !endDateTime) {
+    res.status(400).json({ error: 'Exam Start Date/Time and End Date/Time are required' });
+    return;
+  }
+  if (questions.length === 0) {
+    res.status(400).json({ error: 'Please add at least one question' });
+    return;
+  }
+
+  const examId = crypto.randomUUID();
+  const now = new Date().toISOString();
+
+  db.exec('BEGIN');
+  try {
+    db.prepare(
+      `INSERT INTO exams (
+        id, title, subtitle, note, startDateTime, endDateTime, resultDateTime, defaultPoints,
+        timeLimitMinutes, passingPercent, shuffleQuestions, shuffleOptions,
+        allowRetake, scorePolicy, showResultImmediately, status, createdAt, updatedAt
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      examId,
+      title,
+      subtitle,
+      note,
+      startDateTime,
+      endDateTime,
+      resultDateTime,
+      defaultPoints,
+      body.timeLimitMinutes ? Number(body.timeLimitMinutes) : null,
+      Number(body.passingPercent ?? 40),
+      body.shuffleQuestions ? 1 : 0,
+      body.shuffleOptions ? 1 : 0,
+      body.allowRetake ? 1 : 0,
+      body.scorePolicy === 'latest' ? 'latest' : 'highest',
+      body.showResultImmediately !== false ? 1 : 0,
+      body.status === 'draft' ? 'draft' : 'published',
+      now,
+      now
+    );
+
+    const insertQ = db.prepare(
+      'INSERT INTO questions (id, examId, orderIndex, text, type, points, explanation, optionsJson) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    );
+
+    questions.forEach((q: Record<string, unknown>, idx: number) => {
+      const qText = String(q.text ?? '').trim();
+      if (!qText) return;
+      const rawOpts = Array.isArray(q.options) ? q.options : [];
+      const cleanOpts: QuestionOption[] = rawOpts
+        .map((o: Record<string, unknown>) => ({
+          id: String(o.id || crypto.randomUUID()),
+          text: String(o.text ?? '').trim(),
+          isCorrect: Boolean(o.isCorrect),
+        }))
+        .filter((o: QuestionOption) => o.text.length > 0);
+
+      if (cleanOpts.length < 2) {
+        throw new Error(`Question ${idx + 1} must have at least 2 non-empty options`);
+      }
+      if (!cleanOpts.some((o) => o.isCorrect)) {
+        throw new Error(`Question ${idx + 1} must have at least one correct answer marked`);
+      }
+
+      const pts = Math.max(1, Number(q.points ?? defaultPoints) || defaultPoints);
+      insertQ.run(
+        String(q.id || crypto.randomUUID()),
+        examId,
+        idx,
+        qText,
+        q.type === 'multiple' || q.type === 'boolean' ? String(q.type) : 'single',
+        pts,
+        String(q.explanation ?? '').trim(),
+        JSON.stringify(cleanOpts)
+      );
+    });
+
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to create exam' });
+    return;
+  }
+
+  const created = db.prepare('SELECT * FROM exams WHERE id = ?').get(examId) as Record<string, unknown>;
+  const qRows = db.prepare('SELECT * FROM questions WHERE examId = ? ORDER BY orderIndex ASC').all(examId) as Record<
+    string,
+    unknown
+  >[];
+  const savedQuestions = qRows.map((qr) => rowToQuestion(qr, false));
+  res.status(201).json({
+    ...rowToExam(created),
+    questions: savedQuestions,
+    questionCount: savedQuestions.length,
+    totalPoints: savedQuestions.reduce((s, q) => s + q.points, 0),
+    submissionCount: 0,
+  });
+});
+
+app.put('/api/exams/:id', (req, res) => {
+  const existing = db.prepare('SELECT * FROM exams WHERE id = ?').get(req.params.id) as
+    | Record<string, unknown>
+    | undefined;
+  if (!existing) {
+    res.status(404).json({ error: 'Exam not found' });
+    return;
+  }
+
+  const body = req.body ?? {};
+  const title = String(body.title ?? existing.title).trim();
+  const subtitle = String(body.subtitle ?? existing.subtitle ?? '').trim();
+  const note = String(body.note ?? existing.note ?? '').trim();
+  const startDateTime = String(body.startDateTime ?? existing.startDateTime).trim();
+  const endDateTime = String(body.endDateTime ?? existing.endDateTime).trim();
+  const resultDateTime =
+    body.resultDateTime !== undefined
+      ? String(body.resultDateTime ?? '').trim()
+      : String(existing.resultDateTime ?? '');
+  const defaultPoints = Math.max(1, Number(body.defaultPoints ?? existing.defaultPoints) || 5);
+  const questions = Array.isArray(body.questions) ? body.questions : null;
+  const now = new Date().toISOString();
+
+  db.exec('BEGIN');
+  try {
+    db.prepare(
+      `UPDATE exams SET
+        title = ?, subtitle = ?, note = ?, startDateTime = ?, endDateTime = ?, resultDateTime = ?,
+        defaultPoints = ?, timeLimitMinutes = ?, passingPercent = ?,
+        shuffleQuestions = ?, shuffleOptions = ?, allowRetake = ?,
+        scorePolicy = ?, showResultImmediately = ?, status = ?, updatedAt = ?
+      WHERE id = ?`
+    ).run(
+      title,
+      subtitle,
+      note,
+      startDateTime,
+      endDateTime,
+      resultDateTime,
+      defaultPoints,
+      body.timeLimitMinutes !== undefined
+        ? body.timeLimitMinutes
+          ? Number(body.timeLimitMinutes)
+          : null
+        : existing.timeLimitMinutes != null
+          ? Number(existing.timeLimitMinutes)
+          : null,
+      body.passingPercent !== undefined ? Number(body.passingPercent) : Number(existing.passingPercent),
+      body.shuffleQuestions !== undefined ? (body.shuffleQuestions ? 1 : 0) : Number(existing.shuffleQuestions),
+      body.shuffleOptions !== undefined ? (body.shuffleOptions ? 1 : 0) : Number(existing.shuffleOptions),
+      body.allowRetake !== undefined ? (body.allowRetake ? 1 : 0) : Number(existing.allowRetake),
+      body.scorePolicy !== undefined
+        ? body.scorePolicy === 'latest'
+          ? 'latest'
+          : 'highest'
+        : String(existing.scorePolicy),
+      body.showResultImmediately !== undefined
+        ? body.showResultImmediately
+          ? 1
+          : 0
+        : Number(existing.showResultImmediately),
+      body.status !== undefined ? String(body.status) : String(existing.status),
+      now,
+      req.params.id
+    );
+
+    if (questions) {
+      db.prepare('DELETE FROM questions WHERE examId = ?').run(req.params.id);
+      const insertQ = db.prepare(
+        'INSERT INTO questions (id, examId, orderIndex, text, type, points, explanation, optionsJson) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      );
+      questions.forEach((q: Record<string, unknown>, idx: number) => {
+        const qText = String(q.text ?? '').trim();
+        if (!qText) return;
+        const rawOpts = Array.isArray(q.options) ? q.options : [];
+        const cleanOpts: QuestionOption[] = rawOpts
+          .map((o: Record<string, unknown>) => ({
+            id: String(o.id || crypto.randomUUID()),
+            text: String(o.text ?? '').trim(),
+            isCorrect: Boolean(o.isCorrect),
+          }))
+          .filter((o: QuestionOption) => o.text.length > 0);
+        if (cleanOpts.length < 2) {
+          throw new Error(`Question ${idx + 1} must have at least 2 options`);
+        }
+        if (!cleanOpts.some((o) => o.isCorrect)) {
+          throw new Error(`Question ${idx + 1} must have at least one correct option`);
+        }
+        const pts = Math.max(1, Number(q.points ?? defaultPoints) || defaultPoints);
+        insertQ.run(
+          String(q.id || crypto.randomUUID()),
+          req.params.id,
+          idx,
+          qText,
+          q.type === 'multiple' || q.type === 'boolean' ? String(q.type) : 'single',
+          pts,
+          String(q.explanation ?? '').trim(),
+          JSON.stringify(cleanOpts)
+        );
+      });
+    }
+
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to update exam' });
+    return;
+  }
+
+  const updated = db.prepare('SELECT * FROM exams WHERE id = ?').get(req.params.id) as Record<string, unknown>;
+  const qRows = db
+    .prepare('SELECT * FROM questions WHERE examId = ? ORDER BY orderIndex ASC')
+    .all(req.params.id) as Record<string, unknown>[];
+  const savedQuestions = qRows.map((qr) => rowToQuestion(qr, false));
+  res.json({
+    ...rowToExam(updated),
+    questions: savedQuestions,
+    questionCount: savedQuestions.length,
+    totalPoints: savedQuestions.reduce((s, q) => s + q.points, 0),
+  });
+});
+
+app.delete('/api/exams/:id', (req, res) => {
+  db.prepare('DELETE FROM exams WHERE id = ?').run(req.params.id);
+  res.json({ deleted: true });
+});
+
+// Submit Exam
+app.post('/api/exams/:id/submit', (req, res) => {
+  const examRow = db.prepare('SELECT * FROM exams WHERE id = ?').get(req.params.id) as
+    | Record<string, unknown>
+    | undefined;
+  if (!examRow) {
+    res.status(404).json({ error: 'Exam not found' });
+    return;
+  }
+  const exam = rowToExam(examRow);
+
+  if (exam.status !== 'published') {
+    res.status(403).json({ error: 'This exam is not currently published' });
+    return;
+  }
+
+  const participantId = String(req.body?.participantId ?? '').trim();
+  if (!participantId) {
+    res.status(400).json({ error: 'Please select your Full Name from the approved list' });
+    return;
+  }
+
+  const participantRow = db.prepare('SELECT * FROM participants WHERE id = ?').get(participantId) as
+    | Record<string, unknown>
+    | undefined;
+  if (!participantRow) {
+    res.status(403).json({ error: 'Selected participant is not registered by Admin' });
+    return;
+  }
+  const participant = rowToParticipant(participantRow);
+  if (!participant.active) {
+    res.status(403).json({ error: 'Participant account is inactive. Contact Admin.' });
+    return;
+  }
+
+  // Enforce window unless adminOverride is explicitly passed from Admin preview
+  const isAdminPreview = Boolean(req.body?.adminOverride);
+  if (!isAdminPreview) {
+    const now = new Date();
+    const start = new Date(exam.startDateTime);
+    const end = new Date(exam.endDateTime);
+    if (!Number.isNaN(start.getTime()) && now < start) {
+      res.status(403).json({ error: 'This exam has not started yet.' });
+      return;
+    }
+    if (!Number.isNaN(end.getTime()) && now > end) {
+      res.status(403).json({ error: 'This exam window has already ended.' });
+      return;
+    }
+  }
+
+  if (!exam.allowRetake && !isAdminPreview) {
+    const existingSub = db
+      .prepare('SELECT id FROM submissions WHERE examId = ? AND participantId = ?')
+      .get(exam.id, participant.id);
+    if (existingSub) {
+      res.status(409).json({
+        error: `${participant.fullName} has already submitted this exam. Retakes are disabled.`,
+      });
+      return;
+    }
+  }
+
+  const qRows = db
+    .prepare('SELECT * FROM questions WHERE examId = ? ORDER BY orderIndex ASC')
+    .all(exam.id) as Record<string, unknown>[];
+  const questions = qRows.map((r) => rowToQuestion(r, false));
+
+  const answers = (req.body?.answers ?? {}) as Record<string, string[]>;
+  let score = 0;
+  let maxScore = 0;
+  let correctCount = 0;
+
+  const details: SubmissionAnswerDetail[] = questions.map((q) => {
+    maxScore += q.points;
+    const selected = Array.isArray(answers[q.id]) ? answers[q.id].map(String) : [];
+    const correctIds = q.options.filter((o) => o.isCorrect).map((o) => o.id);
+    const selectedSet = new Set(selected);
+    const correctSet = new Set(correctIds);
+
+    const isCorrect =
+      selectedSet.size === correctSet.size && [...correctSet].every((id) => selectedSet.has(id));
+
+    const pointsEarned = isCorrect ? q.points : 0;
+    if (isCorrect) {
+      score += q.points;
+      correctCount += 1;
+    }
+
+    return {
+      questionId: q.id,
+      questionText: q.text,
+      pointsEarned,
+      maxPoints: q.points,
+      selectedOptionIds: selected,
+      correctOptionIds: correctIds,
+      isCorrect,
+      explanation: q.explanation,
+      options: q.options,
+    };
+  });
+
+  const percentage = maxScore > 0 ? Math.round((score / maxScore) * 1000) / 10 : 0;
+  const passed = percentage >= exam.passingPercent;
+  const submittedAt = new Date().toISOString();
+  const startedAt = String(req.body?.startedAt || submittedAt);
+  const durationSeconds = Math.max(0, Math.round(Number(req.body?.durationSeconds ?? 0) || 0));
+
+  const submissionId = crypto.randomUUID();
+
+  db.prepare(
+    `INSERT INTO submissions (
+      id, examId, participantId, participantName, zion, answersJson,
+      score, maxScore, percentage, passed, correctCount, totalQuestions,
+      startedAt, submittedAt, durationSeconds
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    submissionId,
+    exam.id,
+    participant.id,
+    participant.fullName,
+    participant.zion,
+    JSON.stringify(answers),
+    score,
+    maxScore,
+    percentage,
+    passed ? 1 : 0,
+    correctCount,
+    questions.length,
+    startedAt,
+    submittedAt,
+    durationSeconds
+  );
+
+  const resultDateObj = exam.resultDateTime ? new Date(exam.resultDateTime) : null;
+  const resultsLocked = Boolean(
+    !isAdminPreview && resultDateObj && !Number.isNaN(resultDateObj.getTime()) && new Date() < resultDateObj
+  );
+
+  const result: SubmissionWithDetails = {
+    id: submissionId,
+    examId: exam.id,
+    examTitle: exam.title,
+    examDate: exam.startDateTime.slice(0, 10),
+    participantId: participant.id,
+    participantName: participant.fullName,
+    zion: participant.zion,
+    answers: resultsLocked ? {} : answers,
+    score: resultsLocked ? 0 : score,
+    maxScore,
+    percentage: resultsLocked ? 0 : percentage,
+    passed: resultsLocked ? false : passed,
+    correctCount: resultsLocked ? 0 : correctCount,
+    totalQuestions: questions.length,
+    startedAt,
+    submittedAt,
+    durationSeconds,
+    details: resultsLocked ? [] : details,
+    resultsLocked,
+    resultDateTime: exam.resultDateTime || '',
+  };
+
+  res.status(201).json(result);
+});
+
+// Check participant submission status for a given exam
+app.get('/api/exams/:id/participant-status/:participantId', (req, res) => {
+  const subs = db
+    .prepare('SELECT id, score, maxScore, percentage, passed, submittedAt FROM submissions WHERE examId = ? AND participantId = ? ORDER BY submittedAt DESC')
+    .all(req.params.id, req.params.participantId) as {
+    id: string;
+    score: number;
+    maxScore: number;
+    percentage: number;
+    passed: number;
+    submittedAt: string;
+  }[];
+
+  res.json({
+    hasSubmitted: subs.length > 0,
+    attempts: subs.length,
+    latest: subs[0]
+      ? { ...subs[0], passed: Boolean(subs[0].passed) }
+      : null,
+  });
+});
+
+// List Submissions
+app.get('/api/submissions', (req, res) => {
+  const rows = db
+    .prepare(
+      `SELECT s.*, e.title as examTitle, e.startDateTime as examStartDateTime
+       FROM submissions s
+       JOIN exams e ON s.examId = e.id
+       ORDER BY s.submittedAt DESC`
+    )
+    .all() as Record<string, unknown>[];
+
+  const filterMode = String(req.query.filterMode ?? 'all');
+  const date = req.query.date ? String(req.query.date) : undefined;
+  const week = req.query.week ? String(req.query.week) : undefined;
+  const month = req.query.month ? String(req.query.month) : undefined;
+  const fromDate = req.query.fromDate ? String(req.query.fromDate) : undefined;
+  const toDate = req.query.toDate ? String(req.query.toDate) : undefined;
+  const zion = req.query.zion ? String(req.query.zion) : undefined;
+  const examId = req.query.examId ? String(req.query.examId) : undefined;
+  const participantId = req.query.participantId ? String(req.query.participantId) : undefined;
+  const search = req.query.search ? String(req.query.search).toLowerCase() : undefined;
+
+  const filtered: Submission[] = rows
+    .map((r) => ({
+      id: String(r.id),
+      examId: String(r.examId),
+      examTitle: String(r.examTitle),
+      examDate: String(r.examStartDateTime).slice(0, 10),
+      participantId: String(r.participantId),
+      participantName: String(r.participantName),
+      zion: String(r.zion),
+      answers: JSON.parse(String(r.answersJson)) as Record<string, string[]>,
+      score: Number(r.score),
+      maxScore: Number(r.maxScore),
+      percentage: Number(r.percentage),
+      passed: Boolean(r.passed),
+      correctCount: Number(r.correctCount),
+      totalQuestions: Number(r.totalQuestions),
+      startedAt: String(r.startedAt),
+      submittedAt: String(r.submittedAt),
+      durationSeconds: Number(r.durationSeconds),
+    }))
+    .filter((s) => {
+      if (examId && s.examId !== examId) return false;
+      if (participantId && s.participantId !== participantId) return false;
+      if (zion && zion !== 'ALL' && s.zion !== zion) return false;
+      if (search && !s.participantName.toLowerCase().includes(search) && !s.zion.toLowerCase().includes(search)) {
+        return false;
+      }
+      if (!matchesDateFilter(s.examDate ?? '', { filterMode, date, week, month, fromDate, toDate })) {
+        return false;
+      }
+      return true;
+    });
+
+  res.json(filtered);
+});
+
+app.get('/api/submissions/:id', (req, res) => {
+  const row = db
+    .prepare(
+      `SELECT s.*, e.title as examTitle, e.startDateTime as examStartDateTime
+       FROM submissions s
+       JOIN exams e ON s.examId = e.id
+       WHERE s.id = ?`
+    )
+    .get(req.params.id) as Record<string, unknown> | undefined;
+
+  if (!row) {
+    res.status(404).json({ error: 'Submission not found' });
+    return;
+  }
+
+  const qRows = db
+    .prepare('SELECT * FROM questions WHERE examId = ? ORDER BY orderIndex ASC')
+    .all(String(row.examId)) as Record<string, unknown>[];
+  const questions = qRows.map((qr) => rowToQuestion(qr, false));
+  const answers = JSON.parse(String(row.answersJson)) as Record<string, string[]>;
+
+  const details: SubmissionAnswerDetail[] = questions.map((q) => {
+    const selected = Array.isArray(answers[q.id]) ? answers[q.id] : [];
+    const correctIds = q.options.filter((o) => o.isCorrect).map((o) => o.id);
+    const selectedSet = new Set(selected);
+    const correctSet = new Set(correctIds);
+    const isCorrect =
+      selectedSet.size === correctSet.size && [...correctSet].every((id) => selectedSet.has(id));
+    return {
+      questionId: q.id,
+      questionText: q.text,
+      pointsEarned: isCorrect ? q.points : 0,
+      maxPoints: q.points,
+      selectedOptionIds: selected,
+      correctOptionIds: correctIds,
+      isCorrect,
+      explanation: q.explanation,
+      options: q.options,
+    };
+  });
+
+  const full: SubmissionWithDetails = {
+    id: String(row.id),
+    examId: String(row.examId),
+    examTitle: String(row.examTitle),
+    examDate: String(row.examStartDateTime).slice(0, 10),
+    participantId: String(row.participantId),
+    participantName: String(row.participantName),
+    zion: String(row.zion),
+    answers,
+    score: Number(row.score),
+    maxScore: Number(row.maxScore),
+    percentage: Number(row.percentage),
+    passed: Boolean(row.passed),
+    correctCount: Number(row.correctCount),
+    totalQuestions: Number(row.totalQuestions),
+    startedAt: String(row.startedAt),
+    submittedAt: String(row.submittedAt),
+    durationSeconds: Number(row.durationSeconds),
+    details,
+  };
+
+  res.json(full);
+});
+
+app.delete('/api/submissions/:id', (req, res) => {
+  db.prepare('DELETE FROM submissions WHERE id = ?').run(req.params.id);
+  res.json({ deleted: true });
+});
+
+// Build Google Sheets-style Score Matrix
+function buildScoreMatrix(query: {
+  filterMode?: string;
+  date?: string;
+  week?: string;
+  month?: string;
+  fromDate?: string;
+  toDate?: string;
+  zion?: string;
+  search?: string;
+  examId?: string;
+  includeInactive?: string;
+  isAdmin?: boolean;
+}): ScoreMatrixResponse {
+  const allExamsRaw = db
+    .prepare("SELECT * FROM exams WHERE status != 'archived' ORDER BY startDateTime ASC")
+    .all() as Record<string, unknown>[];
+
+  const qStats = db
+    .prepare('SELECT examId, COUNT(*) as qCount, COALESCE(SUM(points), 0) as maxPts FROM questions GROUP BY examId')
+    .all() as { examId: string; qCount: number; maxPts: number }[];
+  const qStatsMap = new Map(qStats.map((s) => [s.examId, s]));
+
+  const filteredExams = allExamsRaw
+    .map(rowToExam)
+    .filter((exam) => {
+      if (query.examId && query.examId !== 'ALL' && exam.id !== query.examId) return false;
+      const examDate = exam.startDateTime.slice(0, 10);
+      return matchesDateFilter(examDate, query);
+    });
+
+  const participantsRaw = db
+    .prepare('SELECT * FROM participants ORDER BY fullName COLLATE NOCASE ASC')
+    .all() as Record<string, unknown>[];
+
+  const searchTerm = (query.search ?? '').trim().toLowerCase();
+  const zionFilter = query.zion && query.zion !== 'ALL' ? query.zion : null;
+  const includeInactive = query.includeInactive === 'true';
+
+  const participants = participantsRaw.map(rowToParticipant).filter((p) => {
+    if (!includeInactive && !p.active) return false;
+    if (zionFilter && p.zion !== zionFilter) return false;
+    if (
+      searchTerm &&
+      !p.fullName.toLowerCase().includes(searchTerm) &&
+      !p.zion.toLowerCase().includes(searchTerm) &&
+      !(p.memberCode ?? '').toLowerCase().includes(searchTerm)
+    ) {
+      return false;
+    }
+    return true;
+  });
+
+  const allSubs = db.prepare('SELECT * FROM submissions ORDER BY submittedAt ASC').all() as Record<string, unknown>[];
+
+  // Group submissions by `${participantId}::${examId}` respecting exam.scorePolicy
+  const examMap = new Map(filteredExams.map((e) => [e.id, e]));
+  const cellGroups = new Map<string, Record<string, unknown>[]>();
+
+  for (const s of allSubs) {
+    const exId = String(s.examId);
+    if (!examMap.has(exId)) continue;
+    const key = `${String(s.participantId)}::${exId}`;
+    const arr = cellGroups.get(key) ?? [];
+    arr.push(s);
+    cellGroups.set(key, arr);
+  }
+
+  const totalPossibleAllFiltered = filteredExams.reduce(
+    (sum, ex) => sum + (qStatsMap.get(ex.id)?.maxPts ?? 0),
+    0
+  );
+
+  // Build rows
+  const rows: ScoreMatrixRow[] = participants.map((participant) => {
+    const cells: Record<string, ScoreCell> = {};
+    let totalScore = 0;
+    let totalPossibleOnAttempted = 0;
+    let examsAttended = 0;
+    let examsPassed = 0;
+
+    for (const exam of filteredExams) {
+      const key = `${participant.id}::${exam.id}`;
+      const subs = cellGroups.get(key);
+      if (!subs || subs.length === 0) continue;
+
+      let chosen = subs[subs.length - 1]; // latest
+      if (exam.scorePolicy === 'highest') {
+        chosen = subs.reduce((best, cur) => (Number(cur.score) >= Number(best.score) ? cur : best), subs[0]);
+      }
+
+      const score = Number(chosen.score);
+      const maxScore = Number(chosen.maxScore);
+      const pct = Number(chosen.percentage);
+      const passed = Boolean(chosen.passed);
+
+      const resDt = exam.resultDateTime ? new Date(exam.resultDateTime) : null;
+      const resultsReleased = !resDt || Number.isNaN(resDt.getTime()) || new Date() >= resDt;
+      const lockedForViewer = !query.isAdmin && !resultsReleased;
+
+      cells[exam.id] = {
+        examId: exam.id,
+        examDate: exam.startDateTime.slice(0, 10),
+        submissionId: String(chosen.id),
+        score: lockedForViewer ? 0 : score,
+        maxScore,
+        percentage: lockedForViewer ? 0 : pct,
+        passed: lockedForViewer ? false : passed,
+        attempts: subs.length,
+        submittedAt: String(chosen.submittedAt),
+        durationSeconds: Number(chosen.durationSeconds),
+        resultsLocked: lockedForViewer,
+      };
+
+      if (!lockedForViewer) {
+        totalScore += score;
+        totalPossibleOnAttempted += maxScore;
+        if (passed) examsPassed += 1;
+      }
+      examsAttended += 1;
+    }
+
+    const averagePercent =
+      totalPossibleOnAttempted > 0 ? Math.round((totalScore / totalPossibleOnAttempted) * 1000) / 10 : 0;
+
+    return {
+      participant,
+      cells,
+      totalScore,
+      totalPossibleOnAttempted,
+      totalPossibleAllFiltered,
+      averagePercent,
+      examsAttended,
+      examsPassed,
+      rank: 0,
+    };
+  });
+
+  // Compute rank by totalScore desc, then averagePercent desc
+  const ranked = [...rows].sort((a, b) => {
+    if (b.totalScore !== a.totalScore) return b.totalScore - a.totalScore;
+    if (b.averagePercent !== a.averagePercent) return b.averagePercent - a.averagePercent;
+    return a.participant.fullName.localeCompare(b.participant.fullName);
+  });
+
+  ranked.forEach((r, idx) => {
+    if (r.examsAttended === 0) {
+      r.rank = ranked.length;
+    } else if (idx > 0 && ranked[idx - 1].totalScore === r.totalScore && ranked[idx - 1].averagePercent === r.averagePercent) {
+      r.rank = ranked[idx - 1].rank;
+    } else {
+      r.rank = idx + 1;
+    }
+  });
+
+  // Columns with per-exam statistics across displayed participants
+  const columns: ScoreMatrixExamColumn[] = filteredExams.map((exam) => {
+    const qs = qStatsMap.get(exam.id);
+    const maxPoints = qs?.maxPts ?? 0;
+    const resDt = exam.resultDateTime ? new Date(exam.resultDateTime) : null;
+    const resultsReleased = !resDt || Number.isNaN(resDt.getTime()) || new Date() >= resDt;
+    const examScores = rows.map((r) => r.cells[exam.id]).filter((c) => c && !c.resultsLocked);
+    const subCount = rows.map((r) => r.cells[exam.id]).filter(Boolean).length;
+    const avgScore =
+      examScores.length > 0
+        ? Math.round((examScores.reduce((s, c) => s + c.score, 0) / examScores.length) * 10) / 10
+        : 0;
+    const avgPct =
+      examScores.length > 0
+        ? Math.round((examScores.reduce((s, c) => s + c.percentage, 0) / examScores.length) * 10) / 10
+        : 0;
+
+    return {
+      examId: exam.id,
+      title: exam.title,
+      subtitle: exam.subtitle,
+      examDate: exam.startDateTime.slice(0, 10),
+      startDateTime: exam.startDateTime,
+      endDateTime: exam.endDateTime,
+      resultDateTime: exam.resultDateTime || '',
+      resultsReleased,
+      maxPoints,
+      questionCount: qs?.qCount ?? 0,
+      submissionCount: subCount,
+      averageScore: avgScore,
+      averagePercent: avgPct,
+    };
+  });
+
+  const attendedRows = rows.filter((r) => r.examsAttended > 0);
+  const overallAveragePercent =
+    attendedRows.length > 0
+      ? Math.round((attendedRows.reduce((s, r) => s + r.averagePercent, 0) / attendedRows.length) * 10) / 10
+      : 0;
+  const highestTotalScore = rows.reduce((m, r) => Math.max(m, r.totalScore), 0);
+  const totalSubmissions = rows.reduce((s, r) => s + r.examsAttended, 0);
+
+  return {
+    columns,
+    rows,
+    summary: {
+      totalParticipants: participantsRaw.length,
+      activeParticipants: rows.length,
+      totalExams: columns.length,
+      totalSubmissions,
+      overallAveragePercent,
+      highestTotalScore,
+    },
+  };
+}
+
+app.get('/api/scoreboard', (req, res) => {
+  const matrix = buildScoreMatrix({
+    filterMode: req.query.filterMode ? String(req.query.filterMode) : 'all',
+    date: req.query.date ? String(req.query.date) : undefined,
+    week: req.query.week ? String(req.query.week) : undefined,
+    month: req.query.month ? String(req.query.month) : undefined,
+    fromDate: req.query.fromDate ? String(req.query.fromDate) : undefined,
+    toDate: req.query.toDate ? String(req.query.toDate) : undefined,
+    zion: req.query.zion ? String(req.query.zion) : undefined,
+    search: req.query.search ? String(req.query.search) : undefined,
+    examId: req.query.examId ? String(req.query.examId) : undefined,
+    includeInactive: req.query.includeInactive ? String(req.query.includeInactive) : undefined,
+    isAdmin: req.query.isAdmin !== 'false',
+  });
+  res.json(matrix);
+});
+
+app.get('/api/scoreboard/export', (req, res) => {
+  const matrix = buildScoreMatrix({
+    filterMode: req.query.filterMode ? String(req.query.filterMode) : 'all',
+    date: req.query.date ? String(req.query.date) : undefined,
+    week: req.query.week ? String(req.query.week) : undefined,
+    month: req.query.month ? String(req.query.month) : undefined,
+    fromDate: req.query.fromDate ? String(req.query.fromDate) : undefined,
+    toDate: req.query.toDate ? String(req.query.toDate) : undefined,
+    zion: req.query.zion ? String(req.query.zion) : undefined,
+    search: req.query.search ? String(req.query.search) : undefined,
+    examId: req.query.examId ? String(req.query.examId) : undefined,
+  });
+
+  const escapeCsv = (val: string | number) => {
+    const str = String(val);
+    if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  };
+
+  const headers = [
+    'Rank',
+    'Full Name',
+    'Zion',
+    'Member ID',
+    ...matrix.columns.map((c) => `${c.examDate} | ${c.title} (/${c.maxPoints})`),
+    'Exams Attended',
+    'Total Score',
+    'Attempted Max',
+    'Average %',
+  ];
+
+  const sortedRows = [...matrix.rows].sort((a, b) => a.rank - b.rank || a.participant.fullName.localeCompare(b.participant.fullName));
+  const lines = [
+    headers.map(escapeCsv).join(','),
+    ...sortedRows.map((row) =>
+      [
+        row.examsAttended > 0 ? row.rank : '-',
+        row.participant.fullName,
+        row.participant.zion,
+        row.participant.memberCode || '',
+        ...matrix.columns.map((col) => {
+          const cell = row.cells[col.examId];
+          return cell ? cell.score : '';
+        }),
+        row.examsAttended,
+        row.totalScore,
+        row.totalPossibleOnAttempted,
+        `${row.averagePercent}%`,
+      ]
+        .map(escapeCsv)
+        .join(',')
+    ),
+  ];
+
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="zion-exam-score-matrix.csv"');
+  res.send('\uFEFF' + lines.join('\r\n'));
+});
+
+// Serve built frontend in production
+const distDir = path.resolve(process.cwd(), 'dist');
+if (fs.existsSync(distDir)) {
+  app.use(express.static(distDir));
+  app.get('/{*splat}', (req, res, next) => {
+    if (req.path.startsWith('/api')) return next();
+    res.sendFile(path.join(distDir, 'index.html'));
+  });
+}
+
+app.listen(PORT, () => {
+  console.log(`ZionExam Pro API running on http://localhost:${PORT}`);
+});

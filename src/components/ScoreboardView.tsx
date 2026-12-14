@@ -1,0 +1,935 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  Award,
+  Calendar,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Download,
+  FileSpreadsheet,
+  Filter,
+  LayoutGrid,
+  List,
+  Search,
+  Table2,
+  Trash2,
+  Trophy,
+  Users,
+  X,
+  XCircle,
+} from 'lucide-react';
+import type { Exam, ScoreMatrixResponse, ScoreMatrixRow, SubmissionWithDetails, ZionGroup } from '../../shared/types';
+import { api, type ScoreboardQuery } from '../lib/api';
+import {
+  formatCompactDate,
+  formatDateTime,
+  formatDuration,
+  formatShortDate,
+  getCurrentIsoWeekInput,
+  getCurrentMonthInput,
+  getTodayDateInput,
+} from '../lib/format';
+import { ZionBadge } from './Badge';
+
+interface ScoreboardViewProps {
+  exams: Exam[];
+  zions: ZionGroup[];
+  isAdmin: boolean;
+  initialExamId?: string;
+}
+
+type FilterMode = 'all' | 'date' | 'week' | 'month' | 'range';
+type ViewMode = 'sheet' | 'list' | 'grid';
+type SortKey = 'rank' | 'name' | 'zion' | 'avg';
+
+export function ScoreboardView({ exams, zions, isAdmin, initialExamId }: ScoreboardViewProps) {
+  const [viewMode, setViewMode] = useState<ViewMode>('sheet');
+  const [filterMode, setFilterMode] = useState<FilterMode>('all');
+  const [dateVal, setDateVal] = useState(getTodayDateInput());
+  const [weekVal, setWeekVal] = useState(getCurrentIsoWeekInput());
+  const [monthVal, setMonthVal] = useState(getCurrentMonthInput());
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState(getTodayDateInput());
+
+  const [zionFilter, setZionFilter] = useState('ALL');
+  const [examFilter, setExamFilter] = useState(initialExamId || 'ALL');
+  const [search, setSearch] = useState('');
+  const [sortKey, setSortKey] = useState<SortKey>('rank');
+
+  const [matrix, setMatrix] = useState<ScoreMatrixResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [expandedRows, setExpandedRows] = useState<Record<string, boolean>>({});
+
+  // Cell inspection modal
+  const [inspectingSubmission, setInspectingSubmission] = useState<SubmissionWithDetails | null>(null);
+  const [inspectLoading, setInspectLoading] = useState(false);
+
+  useEffect(() => {
+    if (initialExamId) setExamFilter(initialExamId);
+  }, [initialExamId]);
+
+  const queryParams: ScoreboardQuery = useMemo(
+    () => ({
+      filterMode,
+      date: filterMode === 'date' ? dateVal : undefined,
+      week: filterMode === 'week' ? weekVal : undefined,
+      month: filterMode === 'month' ? monthVal : undefined,
+      fromDate: filterMode === 'range' ? fromDate : undefined,
+      toDate: filterMode === 'range' ? toDate : undefined,
+      zion: zionFilter,
+      examId: examFilter,
+      search,
+      isAdmin,
+    }),
+    [filterMode, dateVal, weekVal, monthVal, fromDate, toDate, zionFilter, examFilter, search, isAdmin]
+  );
+
+  async function fetchMatrix() {
+    setLoading(true);
+    try {
+      const data = await api.getScoreboard(queryParams);
+      setMatrix(data);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void fetchMatrix();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queryParams]);
+
+  const sortedRows: ScoreMatrixRow[] = useMemo(() => {
+    if (!matrix) return [];
+    const copy = [...matrix.rows];
+    copy.sort((a, b) => {
+      if (sortKey === 'name') return a.participant.fullName.localeCompare(b.participant.fullName);
+      if (sortKey === 'zion') {
+        const zc = a.participant.zion.localeCompare(b.participant.zion);
+        return zc !== 0 ? zc : a.rank - b.rank;
+      }
+      if (sortKey === 'avg') {
+        if (b.averagePercent !== a.averagePercent) return b.averagePercent - a.averagePercent;
+        return b.totalScore - a.totalScore;
+      }
+      // rank
+      if (a.rank !== b.rank) return a.rank - b.rank;
+      return a.participant.fullName.localeCompare(b.participant.fullName);
+    });
+    return copy;
+  }, [matrix, sortKey]);
+
+  const zionOptions = useMemo(() => {
+    const set = new Set<string>(zions.map((z) => z.name));
+    matrix?.rows.forEach((r) => set.add(r.participant.zion));
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [zions, matrix]);
+
+  async function openCellDetail(submissionId: string) {
+    setInspectLoading(true);
+    try {
+      const detail = await api.getSubmissionDetails(submissionId);
+      setInspectingSubmission(detail);
+    } finally {
+      setInspectLoading(false);
+    }
+  }
+
+  async function handleDeleteSubmission(id: string) {
+    if (!window.confirm('Delete this submission record permanently?')) return;
+    await api.deleteSubmission(id);
+    setInspectingSubmission(null);
+    await fetchMatrix();
+  }
+
+  function toggleExpand(participantId: string) {
+    setExpandedRows((prev) => ({ ...prev, [participantId]: !prev[participantId] }));
+  }
+
+  function scoreCellClass(pct: number, passed: boolean): string {
+    if (!passed) return 'bg-rose-50/90 text-rose-700 border-rose-200/70';
+    if (pct >= 85) return 'bg-emerald-50 text-emerald-800 border-emerald-200/80';
+    return 'bg-sky-50/70 text-sky-800 border-sky-200/70';
+  }
+
+  return (
+    <div className="space-y-5">
+      {/* KPI Summary Strip */}
+      {matrix && (
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <span>Participants</span>
+              <Users className="h-4 w-4 text-indigo-500" />
+            </div>
+            <div className="mt-1 text-2xl font-extrabold text-slate-900 font-mono-num">
+              {matrix.summary.activeParticipants}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <span>Exams</span>
+              <Calendar className="h-4 w-4 text-emerald-600" />
+            </div>
+            <div className="mt-1 text-2xl font-extrabold text-slate-900 font-mono-num">
+              {matrix.summary.totalExams}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <span>Submissions</span>
+              <FileSpreadsheet className="h-4 w-4 text-sky-600" />
+            </div>
+            <div className="mt-1 text-2xl font-extrabold text-slate-900 font-mono-num">
+              {matrix.summary.totalSubmissions}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <span>Average</span>
+              <Award className="h-4 w-4 text-amber-500" />
+            </div>
+            <div className="mt-1 text-2xl font-extrabold text-slate-900 font-mono-num">
+              {matrix.summary.overallAveragePercent}%
+            </div>
+          </div>
+
+          <div className="col-span-2 lg:col-span-1 rounded-xl border border-emerald-200 bg-emerald-50/60 p-4 shadow-xs">
+            <div className="flex items-center justify-between text-xs font-semibold text-emerald-800">
+              <span>Top Score</span>
+              <Trophy className="h-4 w-4 text-emerald-600" />
+            </div>
+            <div className="mt-1 text-2xl font-extrabold text-emerald-950 font-mono-num">
+              {matrix.summary.highestTotalScore} <span className="text-xs font-semibold">pts</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Filter & View Switcher Toolbar */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {/* Date Filter Tabs: All | Date | Week | Month | Date to Date */}
+          <div className="flex flex-wrap items-center gap-2">
+            <Filter className="h-3.5 w-3.5 text-indigo-600" />
+            <div className="inline-flex flex-wrap rounded-xl border border-slate-200 bg-slate-50 p-0.5">
+              {(
+                [
+                  ['all', 'All Dates'],
+                  ['date', 'Date'],
+                  ['week', 'Week'],
+                  ['month', 'Month'],
+                  ['range', 'Date to Date'],
+                ] as const
+              ).map(([mode, label]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => setFilterMode(mode)}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer transition ${
+                    filterMode === mode
+                      ? 'bg-indigo-600 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {/* Dynamic Filter Inputs */}
+            {filterMode === 'date' && (
+              <input
+                type="date"
+                value={dateVal}
+                onChange={(e) => setDateVal(e.target.value)}
+                className="rounded-lg border border-indigo-300 bg-indigo-50/40 px-2.5 py-1.5 text-xs font-semibold text-slate-800"
+              />
+            )}
+            {filterMode === 'week' && (
+              <input
+                type="week"
+                value={weekVal}
+                onChange={(e) => setWeekVal(e.target.value)}
+                className="rounded-lg border border-indigo-300 bg-indigo-50/40 px-2.5 py-1.5 text-xs font-semibold text-slate-800"
+              />
+            )}
+            {filterMode === 'month' && (
+              <input
+                type="month"
+                value={monthVal}
+                onChange={(e) => setMonthVal(e.target.value)}
+                className="rounded-lg border border-indigo-300 bg-indigo-50/40 px-2.5 py-1.5 text-xs font-semibold text-slate-800"
+              />
+            )}
+            {filterMode === 'range' && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs text-slate-500">From</span>
+                <input
+                  type="date"
+                  value={fromDate}
+                  onChange={(e) => setFromDate(e.target.value)}
+                  className="rounded-lg border border-indigo-300 bg-indigo-50/40 px-2.5 py-1.5 text-xs font-semibold text-slate-800"
+                />
+                <span className="text-xs text-slate-500">To</span>
+                <input
+                  type="date"
+                  value={toDate}
+                  onChange={(e) => setToDate(e.target.value)}
+                  className="rounded-lg border border-indigo-300 bg-indigo-50/40 px-2.5 py-1.5 text-xs font-semibold text-slate-800"
+                />
+              </div>
+            )}
+          </div>
+
+          {/* View Switcher: Table/Sheet | List | Grid + Export */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-0.5">
+              <button
+                type="button"
+                onClick={() => setViewMode('sheet')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                  viewMode === 'sheet'
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Table2 className="h-3.5 w-3.5" />
+                Sheet Table
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('list')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                  viewMode === 'list'
+                    ? 'bg-indigo-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <List className="h-3.5 w-3.5" />
+                List
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('grid')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                  viewMode === 'grid'
+                    ? 'bg-indigo-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <LayoutGrid className="h-3.5 w-3.5" />
+                Grid
+              </button>
+            </div>
+
+            <a
+              href={api.getScoreboardExportUrl(queryParams)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+              title="Download CSV compatible with Google Sheets & Excel"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Export Sheet (.csv)
+            </a>
+          </div>
+        </div>
+
+        {/* Secondary Filters: Search, Zion, Exam, Sort */}
+        <div className="flex flex-wrap items-center gap-2.5 pt-2 border-t border-slate-100">
+          <div className="relative flex-1 min-w-[200px]">
+            <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search participant Full Name, Zion, or ID..."
+              className="w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 py-1.5 text-xs focus:border-indigo-500 focus:outline-none"
+            />
+          </div>
+
+          <select
+            value={zionFilter}
+            onChange={(e) => setZionFilter(e.target.value)}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700"
+          >
+            <option value="ALL">All Zions</option>
+            {zionOptions.map((z) => (
+              <option key={z} value={z}>
+                {z}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={examFilter}
+            onChange={(e) => setExamFilter(e.target.value)}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 max-w-[220px]"
+          >
+            <option value="ALL">All Exams</option>
+            {exams.map((ex) => (
+              <option key={ex.id} value={ex.id}>
+                {ex.startDateTime.slice(0, 10)} — {ex.title}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={sortKey}
+            onChange={(e) => setSortKey(e.target.value as SortKey)}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700"
+          >
+            <option value="rank">Sort: Top Score / Rank</option>
+            <option value="avg">Sort: Highest Average %</option>
+            <option value="name">Sort: Full Name (A–Z)</option>
+            <option value="zion">Sort: Zion</option>
+          </select>
+        </div>
+      </div>
+
+      {/* Main Content */}
+      {loading ? (
+        <div className="rounded-2xl border border-slate-200 bg-white py-16 text-center text-sm text-slate-500">
+          Loading score matrix...
+        </div>
+      ) : !matrix || sortedRows.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-slate-300 bg-white py-16 text-center space-y-2">
+          <FileSpreadsheet className="h-10 w-10 text-slate-300 mx-auto" />
+          <div className="text-sm font-semibold text-slate-700">No participant rows match these filters</div>
+          <p className="text-xs text-slate-500">Try clearing search or switching the date filter to All Dates.</p>
+        </div>
+      ) : viewMode === 'sheet' ? (
+        <div className="rounded-2xl border border-slate-300 bg-white shadow-xs overflow-hidden">
+          <div className="overflow-x-auto sheet-scroll">
+            <table className="w-full border-collapse text-xs">
+              <thead>
+                {/* Spreadsheet Column Index Bar (A, B, C...) */}
+                <tr className="bg-slate-100 border-b border-slate-300 text-[10px] font-mono-num text-slate-500 text-center">
+                  <th className="sticky left-0 z-20 bg-slate-100 border-r border-slate-300 py-1 px-2 w-12">A</th>
+                  <th className="sticky left-12 z-20 bg-slate-100 border-r border-slate-300 py-1 px-3 min-w-[170px]">
+                    B
+                  </th>
+                  <th className="border-r border-slate-300 py-1 px-3 min-w-[120px]">C</th>
+                  {matrix.columns.map((col, i) => (
+                    <th key={col.examId} className="border-r border-slate-300 py-1 px-3 min-w-[130px]">
+                      {String.fromCharCode(68 + (i % 23))}
+                      {i >= 23 ? Math.floor(i / 23) : ''}
+                    </th>
+                  ))}
+                  <th className="border-r border-slate-300 py-1 px-2.5 bg-slate-100">ATT</th>
+                  <th className="border-r border-slate-300 py-1 px-3 bg-emerald-100/70 text-emerald-900 font-bold">
+                    TOTAL
+                  </th>
+                  <th className="py-1 px-3 bg-indigo-100/60 text-indigo-900 font-bold">AVG %</th>
+                </tr>
+
+                {/* Actual Column Headers */}
+                <tr className="bg-slate-50 border-b-2 border-slate-300 text-left">
+                  <th className="sticky left-0 z-20 bg-slate-50 border-r border-slate-300 py-2.5 px-2.5 font-bold text-slate-600 text-center">
+                    #
+                  </th>
+                  <th className="sticky left-12 z-20 bg-slate-50 border-r border-slate-300 py-2.5 px-3 font-bold text-slate-800 shadow-[2px_0_4px_-2px_rgba(0,0,0,0.08)]">
+                    Full Name
+                  </th>
+                  <th className="border-r border-slate-300 py-2.5 px-3 font-bold text-slate-700">Zion</th>
+
+                  {matrix.columns.length === 0 ? (
+                    <th className="border-r border-slate-300 py-2.5 px-4 text-slate-400 italic font-normal">
+                      No exams in selected date range
+                    </th>
+                  ) : (
+                    matrix.columns.map((col) => (
+                      <th
+                        key={col.examId}
+                        className="border-r border-slate-300 py-2 px-3 align-top bg-white min-w-[135px]"
+                      >
+                        <div className="inline-flex items-center gap-1 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800 font-mono-num">
+                          {formatCompactDate(col.examDate)}
+                        </div>
+                        <div className="mt-1 font-bold text-slate-900 line-clamp-1" title={col.title}>
+                          {col.title}
+                        </div>
+                        <div className="text-[10px] font-medium text-slate-500 font-mono-num">
+                          Max: {col.maxPoints} pts ({col.questionCount} Qs)
+                        </div>
+                      </th>
+                    ))
+                  )}
+
+                  <th className="border-r border-slate-300 py-2.5 px-2.5 font-bold text-slate-700 text-center bg-slate-50">
+                    Attended
+                  </th>
+                  <th className="border-r border-slate-300 py-2.5 px-3 font-bold text-emerald-900 text-right bg-emerald-50/70">
+                    Total Score
+                  </th>
+                  <th className="py-2.5 px-3 font-bold text-indigo-900 text-right bg-indigo-50/60">Avg %</th>
+                </tr>
+              </thead>
+
+              <tbody className="divide-y divide-slate-200">
+                {sortedRows.map((row) => (
+                  <tr key={row.participant.id} className="group hover:bg-indigo-50/30 transition-colors">
+                    <td className="sticky left-0 z-10 bg-white group-hover:bg-indigo-50/40 border-r border-slate-200 py-2.5 px-2 text-center font-mono-num font-bold text-slate-500">
+                      {row.examsAttended > 0 ? (
+                        row.rank <= 3 ? (
+                          <span
+                            className={`inline-flex h-5 w-5 items-center justify-center rounded-full text-[11px] ${
+                              row.rank === 1
+                                ? 'bg-amber-400 text-amber-950'
+                                : row.rank === 2
+                                ? 'bg-slate-300 text-slate-900'
+                                : 'bg-amber-700/20 text-amber-900'
+                            }`}
+                          >
+                            {row.rank}
+                          </span>
+                        ) : (
+                          row.rank
+                        )
+                      ) : (
+                        '—'
+                      )}
+                    </td>
+
+                    <td className="sticky left-12 z-10 bg-white group-hover:bg-indigo-50/40 border-r border-slate-300 py-2.5 px-3 font-semibold text-slate-900 whitespace-nowrap shadow-[2px_0_4px_-2px_rgba(0,0,0,0.06)]">
+                      {row.participant.fullName}
+                    </td>
+
+                    <td className="border-r border-slate-200 py-2.5 px-3 whitespace-nowrap">
+                      <ZionBadge zion={row.participant.zion} />
+                    </td>
+
+                    {matrix.columns.length === 0 ? (
+                      <td className="border-r border-slate-200 py-2.5 px-4 text-slate-400">—</td>
+                    ) : (
+                      matrix.columns.map((col) => {
+                        const cell = row.cells[col.examId];
+                        if (!cell) {
+                          return (
+                            <td
+                              key={col.examId}
+                              className="border-r border-slate-200 py-2 px-3 text-center text-slate-300 font-mono-num"
+                              title="Not attempted"
+                            >
+                              —
+                            </td>
+                          );
+                        }
+                        if (cell.resultsLocked) {
+                          return (
+                            <td key={col.examId} className="border-r border-slate-200 p-1.5 text-center">
+                              <div
+                                className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-800"
+                                title={`Results scheduled for ${formatDateTime(col.resultDateTime || '')}`}
+                              >
+                                Submitted
+                                <div className="text-[9px] font-normal text-amber-700">Result Pending</div>
+                              </div>
+                            </td>
+                          );
+                        }
+                        return (
+                          <td key={col.examId} className="border-r border-slate-200 p-1.5 text-center">
+                            <button
+                              type="button"
+                              onClick={() => openCellDetail(cell.submissionId)}
+                              className={`w-full rounded-md border px-2 py-1 text-center transition hover:ring-2 hover:ring-indigo-400 cursor-pointer ${scoreCellClass(
+                                cell.percentage,
+                                cell.passed
+                              )}`}
+                              title={`Click to view detailed answers (${cell.score}/${cell.maxScore})`}
+                            >
+                              <div className="font-mono-num font-bold text-xs">
+                                {cell.score}
+                                <span className="text-[10px] font-normal opacity-75">/{cell.maxScore}</span>
+                              </div>
+                              <div className="text-[10px] font-mono-num opacity-80">{cell.percentage}%</div>
+                            </button>
+                          </td>
+                        );
+                      })
+                    )}
+
+                    <td className="border-r border-slate-200 py-2.5 px-2.5 text-center font-mono-num font-semibold text-slate-700 bg-slate-50/40">
+                      {row.examsAttended}/{matrix.columns.length}
+                    </td>
+                    <td className="border-r border-slate-200 py-2.5 px-3 text-right font-mono-num font-extrabold text-emerald-900 bg-emerald-50/40 whitespace-nowrap">
+                      {row.totalScore}
+                      <span className="text-[10px] font-normal text-emerald-700">
+                        /{row.totalPossibleOnAttempted}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono-num font-bold text-indigo-800 bg-indigo-50/30">
+                      {row.examsAttended > 0 ? `${row.averagePercent}%` : '—'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+
+              {/* Sheet Column Averages Footer */}
+              {matrix.columns.length > 0 && (
+                <tfoot>
+                  <tr className="border-t-2 border-slate-300 bg-slate-100/90 font-semibold text-slate-700">
+                    <td className="sticky left-0 z-10 bg-slate-100 border-r border-slate-300 py-2.5 px-2 text-center">
+                      Σ
+                    </td>
+                    <td className="sticky left-12 z-10 bg-slate-100 border-r border-slate-300 py-2.5 px-3">
+                      Column Average
+                    </td>
+                    <td className="border-r border-slate-300 py-2.5 px-3 text-slate-500">All Zions</td>
+                    {matrix.columns.map((col) => (
+                      <td key={col.examId} className="border-r border-slate-300 py-2 px-3 text-center font-mono-num">
+                        <div className="text-slate-900 font-bold">
+                          {col.averageScore} <span className="font-normal text-slate-500">/ {col.maxPoints}</span>
+                        </div>
+                        <div className="text-[10px] text-slate-500">
+                          {col.averagePercent}% · {col.submissionCount} subs
+                        </div>
+                      </td>
+                    ))}
+                    <td className="border-r border-slate-300 py-2.5 px-2.5 text-center font-mono-num">
+                      {matrix.summary.totalSubmissions}
+                    </td>
+                    <td className="border-r border-slate-300 py-2.5 px-3 text-right font-mono-num text-emerald-900">
+                      Top: {matrix.summary.highestTotalScore}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono-num text-indigo-900">
+                      {matrix.summary.overallAveragePercent}%
+                    </td>
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </div>
+        </div>
+      ) : viewMode === 'list' ? (
+        /* LIST FORMAT */
+        <div className="space-y-3">
+          {sortedRows.map((row) => {
+            const isExpanded = Boolean(expandedRows[row.participant.id]);
+            return (
+              <div
+                key={row.participant.id}
+                className="rounded-xl border border-slate-200 bg-white shadow-xs overflow-hidden"
+              >
+                <div
+                  onClick={() => toggleExpand(row.participant.id)}
+                  className="p-4 flex flex-wrap items-center justify-between gap-4 cursor-pointer hover:bg-slate-50/70 transition"
+                >
+                  <div className="flex items-center gap-3.5 min-w-[220px]">
+                    <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-50 text-sm font-extrabold text-indigo-700 font-mono-num">
+                      {row.examsAttended > 0 ? `#${row.rank}` : '—'}
+                    </div>
+                    <div>
+                      <div className="font-bold text-slate-900 text-sm">{row.participant.fullName}</div>
+                      <div className="mt-0.5 flex items-center gap-2">
+                        <ZionBadge zion={row.participant.zion} />
+                        {row.participant.memberCode && (
+                          <span className="text-[11px] font-mono-num text-slate-400">{row.participant.memberCode}</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Horizontal Progress + Score Pills */}
+                  <div className="flex flex-wrap items-center gap-4 flex-1 justify-end">
+                    <div className="hidden md:flex flex-wrap gap-1.5 justify-end max-w-md">
+                      {matrix.columns.map((col) => {
+                        const cell = row.cells[col.examId];
+                        return (
+                          <span
+                            key={col.examId}
+                            className={`rounded-md px-2 py-0.5 text-[11px] font-mono-num border ${
+                              cell
+                                ? scoreCellClass(cell.percentage, cell.passed)
+                                : 'bg-slate-50 text-slate-400 border-slate-200'
+                            }`}
+                            title={`${col.examDate} — ${col.title}`}
+                          >
+                            {formatCompactDate(col.examDate)}: {cell ? `${cell.score}/${cell.maxScore}` : '—'}
+                          </span>
+                        );
+                      })}
+                    </div>
+
+                    <div className="text-right min-w-[110px]">
+                      <div className="text-base font-extrabold text-slate-900 font-mono-num">
+                        {row.totalScore}
+                        <span className="text-xs font-normal text-slate-500">/{row.totalPossibleOnAttempted} pts</span>
+                      </div>
+                      <div className="text-xs font-semibold text-indigo-600 font-mono-num">
+                        {row.examsAttended > 0 ? `${row.averagePercent}% avg` : 'No attempts'}
+                      </div>
+                    </div>
+
+                    <button type="button" className="text-slate-400 p-1">
+                      {isExpanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                {isExpanded && (
+                  <div className="border-t border-slate-100 bg-slate-50/60 p-4">
+                    <div className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2.5">
+                      Date-by-Date Exam Breakdown ({row.participant.fullName})
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                      {matrix.columns.map((col) => {
+                        const cell = row.cells[col.examId];
+                        return (
+                          <div
+                            key={col.examId}
+                            className="rounded-lg border border-slate-200 bg-white p-3 flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-[11px] font-bold text-emerald-700 font-mono-num">
+                                {formatShortDate(col.examDate)}
+                              </div>
+                              <div className="text-xs font-semibold text-slate-900 truncate">{col.title}</div>
+                            </div>
+                            {cell ? (
+                              <button
+                                type="button"
+                                onClick={() => openCellDetail(cell.submissionId)}
+                                className="shrink-0 rounded-lg bg-indigo-50 px-2.5 py-1 text-xs font-bold text-indigo-700 hover:bg-indigo-100 font-mono-num cursor-pointer"
+                              >
+                                {cell.score}/{cell.maxScore} ({cell.percentage}%)
+                              </button>
+                            ) : (
+                              <span className="text-xs text-slate-400 italic">Absent</span>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        /* GRID FORMAT */
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          {sortedRows.map((row) => (
+            <div
+              key={row.participant.id}
+              className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs flex flex-col justify-between space-y-4 hover:border-indigo-300 transition"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-base font-bold text-slate-900">{row.participant.fullName}</h3>
+                  </div>
+                  <div className="mt-1 flex items-center gap-2">
+                    <ZionBadge zion={row.participant.zion} />
+                    <span className="text-xs text-slate-400 font-mono-num">
+                      {row.examsAttended}/{matrix.columns.length} attended
+                    </span>
+                  </div>
+                </div>
+                <div className="text-right">
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold font-mono-num ${
+                      row.rank === 1 && row.examsAttended > 0
+                        ? 'bg-amber-100 text-amber-900'
+                        : 'bg-slate-100 text-slate-700'
+                    }`}
+                  >
+                    {row.rank === 1 && row.examsAttended > 0 && <Trophy className="h-3 w-3 text-amber-600" />}
+                    Rank {row.examsAttended > 0 ? `#${row.rank}` : '—'}
+                  </span>
+                </div>
+              </div>
+
+              {/* Total Score & Progress Bar */}
+              <div className="rounded-xl bg-slate-50 p-3 border border-slate-100 space-y-2">
+                <div className="flex items-baseline justify-between">
+                  <span className="text-xs font-medium text-slate-500">Cumulative Score</span>
+                  <span className="text-lg font-extrabold text-slate-900 font-mono-num">
+                    {row.totalScore}
+                    <span className="text-xs font-normal text-slate-500"> / {row.totalPossibleOnAttempted}</span>
+                  </span>
+                </div>
+                <div className="h-2 w-full rounded-full bg-slate-200 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-indigo-600 to-emerald-500 transition-all"
+                    style={{ width: `${Math.min(100, row.averagePercent)}%` }}
+                  />
+                </div>
+                <div className="flex items-center justify-between text-[11px] text-slate-500 font-mono-num">
+                  <span>Average: {row.averagePercent}%</span>
+                  <span>Passed: {row.examsPassed}/{row.examsAttended}</span>
+                </div>
+              </div>
+
+              {/* Date-by-date chips */}
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  Date-by-Date Scores
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 max-h-40 overflow-y-auto">
+                  {matrix.columns.map((col) => {
+                    const cell = row.cells[col.examId];
+                    if (!cell) {
+                      return (
+                        <div
+                          key={col.examId}
+                          className="rounded-lg border border-slate-100 bg-slate-50/70 px-2.5 py-1.5 text-[11px] flex items-center justify-between text-slate-400"
+                        >
+                          <span className="truncate">{formatCompactDate(col.examDate)}</span>
+                          <span>—</span>
+                        </div>
+                      );
+                    }
+                    return (
+                      <button
+                        key={col.examId}
+                        type="button"
+                        onClick={() => openCellDetail(cell.submissionId)}
+                        className={`rounded-lg border px-2.5 py-1.5 text-[11px] flex items-center justify-between font-mono-num cursor-pointer hover:ring-1 hover:ring-indigo-400 ${scoreCellClass(
+                          cell.percentage,
+                          cell.passed
+                        )}`}
+                        title={col.title}
+                      >
+                        <span className="font-sans font-medium truncate mr-1">{formatCompactDate(col.examDate)}</span>
+                        <span className="font-bold shrink-0">
+                          {cell.score}/{cell.maxScore}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Submission Inspection Modal */}
+      {(inspectingSubmission || inspectLoading) && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-2xl max-h-[88vh] rounded-2xl bg-white shadow-2xl flex flex-col overflow-hidden">
+            {inspectLoading || !inspectingSubmission ? (
+              <div className="p-12 text-center text-sm text-slate-500">Loading submission details...</div>
+            ) : (
+              <>
+                <div className="border-b border-slate-200 px-6 py-4 flex items-start justify-between gap-4 bg-slate-50">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-base font-bold text-slate-900">{inspectingSubmission.participantName}</h3>
+                      <ZionBadge zion={inspectingSubmission.zion} />
+                    </div>
+                    <p className="text-xs text-slate-600 mt-0.5">
+                      {inspectingSubmission.examTitle} · Submitted {formatDateTime(inspectingSubmission.submittedAt)} ·
+                      Duration {formatDuration(inspectingSubmission.durationSeconds)}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setInspectingSubmission(null)}
+                    className="rounded-lg p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700 cursor-pointer"
+                  >
+                    <X className="h-5 w-5" />
+                  </button>
+                </div>
+
+                <div className="p-6 overflow-y-auto space-y-4">
+                  <div className="grid grid-cols-3 gap-3 text-center">
+                    <div className="rounded-xl bg-indigo-50 p-3 border border-indigo-100">
+                      <div className="text-[11px] font-medium text-indigo-700">Score</div>
+                      <div className="text-xl font-extrabold text-indigo-950 font-mono-num">
+                        {inspectingSubmission.score}/{inspectingSubmission.maxScore}
+                      </div>
+                    </div>
+                    <div className="rounded-xl bg-slate-50 p-3 border border-slate-200">
+                      <div className="text-[11px] font-medium text-slate-600">Percentage</div>
+                      <div className="text-xl font-extrabold text-slate-900 font-mono-num">
+                        {inspectingSubmission.percentage}%
+                      </div>
+                    </div>
+                    <div className="rounded-xl bg-slate-50 p-3 border border-slate-200">
+                      <div className="text-[11px] font-medium text-slate-600">Correct</div>
+                      <div className="text-xl font-extrabold text-slate-900 font-mono-num">
+                        {inspectingSubmission.correctCount}/{inspectingSubmission.totalQuestions}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3">
+                    {inspectingSubmission.details.map((d, idx) => (
+                      <div key={d.questionId} className="rounded-xl border border-slate-200 p-4 space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-start gap-2 text-sm font-semibold text-slate-900">
+                            {d.isCorrect ? (
+                              <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
+                            ) : (
+                              <XCircle className="h-4 w-4 text-red-500 shrink-0 mt-0.5" />
+                            )}
+                            <span>
+                              Q{idx + 1}. {d.questionText}
+                            </span>
+                          </div>
+                          <span className="shrink-0 font-mono-num text-xs font-bold text-slate-700">
+                            +{d.pointsEarned}/{d.maxPoints}
+                          </span>
+                        </div>
+                        <div className="space-y-1 pl-6">
+                          {d.options.map((opt) => {
+                            const sel = d.selectedOptionIds.includes(opt.id);
+                            return (
+                              <div
+                                key={opt.id}
+                                className={`rounded px-2.5 py-1 text-xs flex items-center justify-between ${
+                                  opt.isCorrect
+                                    ? 'bg-emerald-50 text-emerald-900 font-medium'
+                                    : sel
+                                    ? 'bg-red-50 text-red-700'
+                                    : 'text-slate-600'
+                                }`}
+                              >
+                                <span>{opt.text}</span>
+                                <span className="text-[10px] font-semibold">
+                                  {sel && opt.isCorrect ? 'Selected ✓' : opt.isCorrect ? 'Correct' : sel ? 'Selected ✗' : ''}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="border-t border-slate-200 px-6 py-3 bg-slate-50 flex items-center justify-between">
+                  {isAdmin ? (
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteSubmission(inspectingSubmission.id)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Delete Submission
+                    </button>
+                  ) : (
+                    <div />
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setInspectingSubmission(null)}
+                    className="rounded-lg bg-slate-900 px-4 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

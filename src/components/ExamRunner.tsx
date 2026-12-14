@@ -1,0 +1,711 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  Award,
+  Calendar,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  Clock,
+  Info,
+  Search,
+  Send,
+  ShieldAlert,
+  XCircle,
+} from 'lucide-react';
+import type { Exam, Participant, Question, SubmissionWithDetails } from '../../shared/types';
+import { api } from '../lib/api';
+import { formatDateTime, formatDuration, getExamWindowState } from '../lib/format';
+import { ExamStateBadge, ZionBadge } from './Badge';
+
+interface ExamRunnerProps {
+  examId: string;
+  participants: Participant[];
+  isAdmin: boolean;
+  onBack: () => void;
+  onViewScoreboard: () => void;
+}
+
+function shuffleArray<T>(arr: T[]): T[] {
+  const copy = [...arr];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+export function ExamRunner({ examId, participants, isAdmin, onBack, onViewScoreboard }: ExamRunnerProps) {
+  const [exam, setExam] = useState<Exam | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+
+  const [selectedParticipantId, setSelectedParticipantId] = useState('');
+  const [nameDropdownOpen, setNameDropdownOpen] = useState(false);
+  const [nameSearch, setNameSearch] = useState('');
+  const dropdownRef = useRef<HTMLDivElement>(null);
+  const [alreadySubmitted, setAlreadySubmitted] = useState<{
+    score: number;
+    maxScore: number;
+    percentage: number;
+    passed: boolean;
+    submittedAt: string;
+  } | null>(null);
+
+  const [answers, setAnswers] = useState<Record<string, string[]>>({});
+  const [startedAt] = useState(() => new Date().toISOString());
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState('');
+  const [result, setResult] = useState<SubmissionWithDetails | null>(null);
+
+  const activeParticipants = useMemo(
+    () =>
+      participants
+        .filter((p) => p.active && p.approvalStatus !== 'pending')
+        .sort((a, b) => a.fullName.localeCompare(b.fullName)),
+    [participants]
+  );
+
+  const selectedParticipant = useMemo(
+    () => activeParticipants.find((p) => p.id === selectedParticipantId) || null,
+    [activeParticipants, selectedParticipantId]
+  );
+
+  const filteredParticipants = useMemo(() => {
+    const q = nameSearch.trim().toLowerCase();
+    if (!q) return activeParticipants;
+    return activeParticipants.filter(
+      (p) =>
+        p.fullName.toLowerCase().includes(q) ||
+        p.zion.toLowerCase().includes(q) ||
+        (p.memberCode ?? '').toLowerCase().includes(q)
+    );
+  }, [activeParticipants, nameSearch]);
+
+  useEffect(() => {
+    function handleOutsideClick(e: MouseEvent) {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+        setNameDropdownOpen(false);
+      }
+    }
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setLoadError('');
+    setResult(null);
+    setAnswers({});
+    setSelectedParticipantId('');
+    setAlreadySubmitted(null);
+
+    api
+      .getExam(examId, true)
+      .then((data) => {
+        if (!active) return;
+        let qs = data.questions || [];
+        if (data.shuffleQuestions) qs = shuffleArray(qs);
+        if (data.shuffleOptions) {
+          qs = qs.map((q) => ({ ...q, options: shuffleArray(q.options) }));
+        }
+        setExam({ ...data, questions: qs });
+      })
+      .catch((err) => {
+        if (active) setLoadError(err instanceof Error ? err.message : 'Failed to load exam');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [examId]);
+
+  // Check if selected participant already submitted
+  useEffect(() => {
+    if (!exam || !selectedParticipantId) {
+      setAlreadySubmitted(null);
+      return;
+    }
+    let active = true;
+    api
+      .getParticipantExamStatus(exam.id, selectedParticipantId)
+      .then((res) => {
+        if (!active) return;
+        if (res.hasSubmitted && !exam.allowRetake && res.latest) {
+          setAlreadySubmitted(res.latest);
+        } else {
+          setAlreadySubmitted(null);
+        }
+      })
+      .catch(() => {
+        if (active) setAlreadySubmitted(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [exam, selectedParticipantId]);
+
+  // Timer tick
+  useEffect(() => {
+    if (!exam || result) return;
+    const timer = setInterval(() => {
+      setElapsedSeconds((s) => s + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [exam, result]);
+
+  const remainingSeconds = useMemo(() => {
+    if (!exam?.timeLimitMinutes) return null;
+    return Math.max(0, exam.timeLimitMinutes * 60 - elapsedSeconds);
+  }, [exam?.timeLimitMinutes, elapsedSeconds]);
+
+  // Auto-submit when timer hits 0 if participant selected
+  useEffect(() => {
+    if (remainingSeconds === 0 && selectedParticipantId && !alreadySubmitted && !result && !submitting) {
+      void handleSubmit(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [remainingSeconds]);
+
+  function selectOption(q: Question, optId: string) {
+    setAnswers((prev) => {
+      if (q.type === 'multiple') {
+        const cur = prev[q.id] || [];
+        const exists = cur.includes(optId);
+        return {
+          ...prev,
+          [q.id]: exists ? cur.filter((id) => id !== optId) : [...cur, optId],
+        };
+      }
+      return { ...prev, [q.id]: [optId] };
+    });
+  }
+
+  async function handleSubmit(auto = false) {
+    if (!exam) return;
+    setSubmitError('');
+
+    if (!selectedParticipantId) {
+      setSubmitError('Please select your Full Name from the dropdown before submitting.');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    const questions = exam.questions || [];
+    const unanswered = questions.filter((q) => !(answers[q.id] && answers[q.id].length > 0)).length;
+    if (!auto && unanswered > 0) {
+      const ok = window.confirm(
+        `You have ${unanswered} unanswered question(s). Do you still want to submit your exam?`
+      );
+      if (!ok) return;
+    }
+
+    setSubmitting(true);
+    try {
+      const windowState = getExamWindowState(exam);
+      const res = await api.submitExam(exam.id, {
+        participantId: selectedParticipantId,
+        answers,
+        startedAt,
+        durationSeconds: elapsedSeconds,
+        adminOverride: isAdmin && windowState !== 'live',
+      });
+      setResult(res);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : 'Submission failed');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="max-w-3xl mx-auto py-16 text-center text-sm text-slate-500">
+        Loading exam...
+      </div>
+    );
+  }
+
+  if (loadError || !exam) {
+    return (
+      <div className="max-w-xl mx-auto rounded-2xl border border-red-200 bg-white p-8 text-center space-y-4">
+        <AlertCircle className="h-10 w-10 text-red-500 mx-auto" />
+        <p className="text-sm font-semibold text-slate-800">{loadError || 'Exam not found'}</p>
+        <button
+          type="button"
+          onClick={onBack}
+          className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+        >
+          Back to Exams
+        </button>
+      </div>
+    );
+  }
+
+  const windowState = getExamWindowState(exam);
+  const questions = exam.questions || [];
+  const totalPoints = questions.reduce((s, q) => s + q.points, 0);
+  const answeredCount = questions.filter((q) => (answers[q.id]?.length ?? 0) > 0).length;
+  const isBlockedByWindow = windowState !== 'live' && !isAdmin;
+
+  // Result View
+  if (result) {
+    return (
+      <div className="max-w-3xl mx-auto space-y-6 pb-16">
+        <div className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+          <div className={`h-2.5 ${result.passed ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+          <div className="p-6 sm:p-8 text-center space-y-4">
+            <div
+              className={`mx-auto flex h-16 w-16 items-center justify-center rounded-2xl ${
+                result.passed ? 'bg-emerald-50 text-emerald-600' : 'bg-amber-50 text-amber-600'
+              }`}
+            >
+              <Award className="h-9 w-9" />
+            </div>
+            <div>
+              <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                Exam Submitted Successfully
+              </span>
+              <h2 className="text-2xl font-extrabold text-slate-900 mt-1">{exam.title}</h2>
+              <div className="mt-2 flex items-center justify-center gap-2 text-sm text-slate-600">
+                <span className="font-semibold text-slate-900">{result.participantName}</span>
+                <span>·</span>
+                <ZionBadge zion={result.zion} />
+              </div>
+            </div>
+
+            {result.resultsLocked ? (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950 space-y-1">
+                <div className="font-bold">Answers Recorded — Results Scheduled</div>
+                <p className="text-xs text-amber-800">
+                  Your submission for <strong>{result.participantName}</strong> ({result.zion}) is saved. Scores &amp; answer review will be released on{' '}
+                  <strong>{formatDateTime(result.resultDateTime || exam.resultDateTime || '')}</strong>.
+                </p>
+              </div>
+            ) : exam.showResultImmediately ? (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4">
+                <div className="rounded-xl bg-indigo-50 p-3.5 border border-indigo-100">
+                  <div className="text-xs text-indigo-700 font-medium">Score</div>
+                  <div className="text-2xl font-extrabold text-indigo-900 font-mono-num">
+                    {result.score} <span className="text-sm font-semibold text-indigo-500">/ {result.maxScore}</span>
+                  </div>
+                </div>
+                <div className="rounded-xl bg-slate-50 p-3.5 border border-slate-200">
+                  <div className="text-xs text-slate-600 font-medium">Percentage</div>
+                  <div className="text-2xl font-extrabold text-slate-900 font-mono-num">{result.percentage}%</div>
+                </div>
+                <div className="rounded-xl bg-slate-50 p-3.5 border border-slate-200">
+                  <div className="text-xs text-slate-600 font-medium">Correct</div>
+                  <div className="text-2xl font-extrabold text-slate-900 font-mono-num">
+                    {result.correctCount}/{result.totalQuestions}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-slate-50 p-3.5 border border-slate-200">
+                  <div className="text-xs text-slate-600 font-medium">Time Taken</div>
+                  <div className="text-2xl font-extrabold text-slate-900 font-mono-num">
+                    {formatDuration(result.durationSeconds)}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <p className="text-sm text-slate-600 bg-slate-50 rounded-xl p-4">
+                Your submission has been recorded under <strong>{result.participantName}</strong> ({result.zion}). Detailed results will be visible on the Score Matrix.
+              </p>
+            )}
+
+            <div className="flex flex-wrap items-center justify-center gap-3 pt-4">
+              <button
+                type="button"
+                onClick={onBack}
+                className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Back to Exams
+              </button>
+              <button
+                type="button"
+                onClick={onViewScoreboard}
+                className="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 cursor-pointer"
+              >
+                View Date-by-Date Score Matrix
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {!result.resultsLocked && exam.showResultImmediately && (
+          <div className="space-y-3">
+            <h3 className="text-sm font-bold uppercase tracking-wider text-slate-500">Question Review</h3>
+            {result.details.map((d, idx) => (
+              <div key={d.questionId} className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-2.5">
+                    {d.isCorrect ? (
+                      <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0 mt-0.5" />
+                    ) : (
+                      <XCircle className="h-5 w-5 text-red-500 shrink-0 mt-0.5" />
+                    )}
+                    <div className="font-semibold text-sm text-slate-900">
+                      Q{idx + 1}. {d.questionText}
+                    </div>
+                  </div>
+                  <span
+                    className={`shrink-0 rounded-md px-2 py-0.5 text-xs font-bold font-mono-num ${
+                      d.isCorrect ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-600'
+                    }`}
+                  >
+                    +{d.pointsEarned} / {d.maxPoints} pts
+                  </span>
+                </div>
+
+                <div className="space-y-1.5 pl-7">
+                  {d.options.map((opt) => {
+                    const isSelected = d.selectedOptionIds.includes(opt.id);
+                    const isCorrect = opt.isCorrect;
+                    let cls = 'border-slate-200 bg-slate-50/50 text-slate-700';
+                    if (isCorrect) cls = 'border-emerald-300 bg-emerald-50 text-emerald-900 font-medium';
+                    else if (isSelected && !isCorrect) cls = 'border-red-300 bg-red-50 text-red-800';
+                    return (
+                      <div key={opt.id} className={`rounded-lg border px-3 py-2 text-xs flex items-center justify-between ${cls}`}>
+                        <span>{opt.text}</span>
+                        <span className="text-[11px] font-semibold">
+                          {isCorrect && isSelected ? 'Your Answer (Correct)' : isCorrect ? 'Correct Answer' : isSelected ? 'Your Choice' : ''}
+                        </span>
+                      </div>
+                    );
+                  })}
+                  {d.explanation && (
+                    <div className="mt-2 rounded-lg bg-indigo-50/60 px-3 py-2 text-xs text-indigo-900">
+                      <strong>Explanation:</strong> {d.explanation}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="max-w-3xl mx-auto space-y-5 pb-20">
+      {/* Top Bar */}
+      <div className="flex items-center justify-between">
+        <button
+          type="button"
+          onClick={onBack}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          Back to Exams
+        </button>
+
+        {remainingSeconds !== null ? (
+          <div
+            className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold font-mono-num border ${
+              remainingSeconds < 120
+                ? 'bg-red-50 text-red-700 border-red-200 animate-pulse'
+                : 'bg-white text-slate-800 border-slate-200'
+            }`}
+          >
+            <Clock className="h-3.5 w-3.5" />
+            Time Left: {Math.floor(remainingSeconds / 60)}:{String(remainingSeconds % 60).padStart(2, '0')}
+          </div>
+        ) : (
+          <div className="inline-flex items-center gap-1.5 rounded-full bg-white border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 font-mono-num">
+            <Clock className="h-3.5 w-3.5 text-indigo-500" />
+            Elapsed: {formatDuration(elapsedSeconds)}
+          </div>
+        )}
+      </div>
+
+      {/* Exam Header Card */}
+      <div className="rounded-2xl border border-slate-200 bg-white shadow-xs">
+        <div className="h-2 rounded-t-2xl bg-gradient-to-r from-indigo-600 via-violet-600 to-emerald-500" />
+        <div className="p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <ExamStateBadge state={windowState} />
+            <span className="text-xs font-semibold text-indigo-700 bg-indigo-50 px-2.5 py-1 rounded-full font-mono-num">
+              {questions.length} Questions · {totalPoints} Total Points
+            </span>
+          </div>
+
+          <div>
+            <h1 className="text-2xl font-extrabold text-slate-900">{exam.title}</h1>
+            {exam.subtitle && <p className="text-sm font-medium text-slate-600 mt-1">{exam.subtitle}</p>}
+          </div>
+
+          {exam.note && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 flex items-start gap-2.5 text-xs text-amber-950">
+              <Info className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+              <div>
+                <span className="font-bold">Note : </span>
+                <span>{exam.note}</span>
+              </div>
+            </div>
+          )}
+
+          <div className={`grid grid-cols-1 ${exam.resultDateTime ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-3 rounded-xl bg-slate-50 p-3.5 border border-slate-100 text-xs`}>
+            <div className="flex items-center gap-2 text-slate-600">
+              <Calendar className="h-4 w-4 text-indigo-600 shrink-0" />
+              <div>
+                <div className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
+                  Exam Start Date and Time
+                </div>
+                <div className="font-semibold text-slate-800">{formatDateTime(exam.startDateTime)}</div>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 text-slate-600">
+              <Calendar className="h-4 w-4 text-rose-500 shrink-0" />
+              <div>
+                <div className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
+                  End Date and Time
+                </div>
+                <div className="font-semibold text-slate-800">{formatDateTime(exam.endDateTime)}</div>
+              </div>
+            </div>
+            {exam.resultDateTime && (
+              <div className="flex items-center gap-2 text-slate-600">
+                <Award className="h-4 w-4 text-emerald-600 shrink-0" />
+                <div>
+                  <div className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
+                    Result Date and Time
+                  </div>
+                  <div className="font-semibold text-slate-800">{formatDateTime(exam.resultDateTime)}</div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Searchable Full Name Select + Auto-Filled Zion */}
+          <div className="rounded-xl border border-indigo-100 bg-indigo-50/30 p-4 space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div ref={dropdownRef} className="relative">
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Full Name, : <span className="text-red-500">*</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setNameDropdownOpen((o) => !o)}
+                  aria-haspopup="listbox"
+                  aria-expanded={nameDropdownOpen}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-900 flex items-center justify-between gap-2 hover:border-indigo-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 cursor-pointer text-left"
+                >
+                  <span className={selectedParticipant ? 'text-slate-900 truncate' : 'text-slate-400 font-normal'}>
+                    {selectedParticipant ? selectedParticipant.fullName : 'Select Full Name'}
+                  </span>
+                  <ChevronDown className={`h-4 w-4 text-slate-400 shrink-0 transition-transform ${nameDropdownOpen ? 'rotate-180' : ''}`} />
+                </button>
+
+                {nameDropdownOpen && (
+                  <div className="absolute left-0 right-0 z-30 mt-1.5 rounded-xl border border-slate-200 bg-white shadow-xl overflow-hidden">
+                    <div className="p-2 border-b border-slate-100 bg-slate-50">
+                      <div className="relative">
+                        <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={nameSearch}
+                          onChange={(e) => setNameSearch(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') setNameDropdownOpen(false);
+                          }}
+                          placeholder="Search name..."
+                          autoFocus
+                          className="w-full rounded-lg border border-slate-200 bg-white pl-8 pr-3 py-1.5 text-xs focus:border-indigo-500 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <div role="listbox" className="max-h-56 overflow-y-auto divide-y divide-slate-50">
+                      {filteredParticipants.length === 0 ? (
+                        <div className="px-3.5 py-4 text-center text-xs text-slate-400">
+                          No matching name found
+                        </div>
+                      ) : (
+                        filteredParticipants.map((p) => {
+                          const isSelected = p.id === selectedParticipantId;
+                          return (
+                            <button
+                              key={p.id}
+                              type="button"
+                              role="option"
+                              aria-selected={isSelected}
+                              onClick={() => {
+                                setSelectedParticipantId(p.id);
+                                setNameDropdownOpen(false);
+                                setNameSearch('');
+                              }}
+                              className={`w-full px-3.5 py-2 text-left text-sm flex items-center justify-between gap-2 cursor-pointer transition ${
+                                isSelected ? 'bg-indigo-50 text-indigo-900 font-semibold' : 'hover:bg-slate-50 text-slate-800'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div className="truncate font-medium">{p.fullName}</div>
+                                <div className="text-[11px] text-slate-400 flex items-center gap-1.5">
+                                  <span>{p.zion}</span>
+                                  {p.memberCode && <span className="font-mono-num">· {p.memberCode}</span>}
+                                </div>
+                              </div>
+                              {isSelected && <Check className="h-4 w-4 text-indigo-600 shrink-0" />}
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">Zion, :</label>
+                <div className="w-full rounded-xl border border-slate-200 bg-slate-100 px-3.5 py-2.5 text-sm font-semibold text-slate-700 min-h-[42px] flex items-center">
+                  {selectedParticipant ? (
+                    <ZionBadge zion={selectedParticipant.zion} />
+                  ) : (
+                    <span className="text-slate-400 font-normal">—</span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {alreadySubmitted && (
+              <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 flex items-start gap-2.5 text-xs text-amber-900">
+                <ShieldAlert className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+                <div>
+                  <strong>{selectedParticipant?.fullName}</strong> has already submitted this exam on{' '}
+                  {formatDateTime(alreadySubmitted.submittedAt)}. Recorded Score:{' '}
+                  <strong className="font-mono-num">
+                    {alreadySubmitted.score} / {alreadySubmitted.maxScore} ({alreadySubmitted.percentage}%)
+                  </strong>
+                  . Multiple attempts are disabled for this exam.
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {isBlockedByWindow ? (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-6 text-center space-y-2">
+          <ShieldAlert className="h-8 w-8 text-amber-600 mx-auto" />
+          <div className="text-sm font-bold text-amber-950">
+            {windowState === 'upcoming'
+              ? 'This exam has not started yet.'
+              : windowState === 'ended'
+              ? 'This exam window has closed.'
+              : 'This exam is currently in Draft mode.'}
+          </div>
+          <p className="text-xs text-amber-800">
+            Scheduled window: {formatDateTime(exam.startDateTime)} — {formatDateTime(exam.endDateTime)}
+          </p>
+        </div>
+      ) : (
+        <>
+          {submitError && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">
+              {submitError}
+            </div>
+          )}
+
+          {windowState !== 'live' && isAdmin && (
+            <div className="rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-xs text-indigo-800">
+              <strong>Admin Preview Mode:</strong> This exam is currently <em>{windowState}</em>, so regular students cannot submit, but Admin override is enabled for testing.
+            </div>
+          )}
+
+          {/* Questions */}
+          <div className="space-y-4">
+            {questions.map((q, idx) => {
+              const selectedIds = answers[q.id] || [];
+              return (
+                <div key={q.id} className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-xs space-y-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-3">
+                      <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-900 text-xs font-bold text-white font-mono-num">
+                        {idx + 1}
+                      </span>
+                      <div>
+                        <h3 className="text-base font-semibold text-slate-900 leading-snug">{q.text}</h3>
+                        {q.type === 'multiple' && (
+                          <span className="inline-block mt-1 text-[11px] font-semibold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded">
+                            Select all that apply
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <span className="shrink-0 rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-700 font-mono-num">
+                      {q.points} pts
+                    </span>
+                  </div>
+
+                  <div className="space-y-2 pl-0 sm:pl-10">
+                    {q.options.map((opt, optIdx) => {
+                      const isChosen = selectedIds.includes(opt.id);
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => selectOption(q, opt.id)}
+                          className={`w-full text-left rounded-xl border px-4 py-3 text-sm transition flex items-center gap-3 cursor-pointer ${
+                            isChosen
+                              ? 'border-indigo-600 bg-indigo-50/70 text-indigo-950 font-semibold ring-1 ring-indigo-600'
+                              : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
+                          }`}
+                        >
+                          <span
+                            className={`flex h-6 w-6 shrink-0 items-center justify-center text-xs font-bold border ${
+                              q.type === 'multiple' ? 'rounded-md' : 'rounded-full'
+                            } ${
+                              isChosen
+                                ? 'border-indigo-600 bg-indigo-600 text-white'
+                                : 'border-slate-300 bg-slate-50 text-slate-500'
+                            }`}
+                          >
+                            {String.fromCharCode(65 + optIdx)}
+                          </span>
+                          <span className="flex-1">{opt.text}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Last Lo Submit Option (Bottom Submit Bar) */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-4">
+            <div className="text-xs text-slate-600 space-y-0.5 text-center sm:text-left">
+              <div className="font-semibold text-slate-900">
+                Progress: {answeredCount} of {questions.length} Questions Answered
+              </div>
+              <div>
+                Submitting as:{' '}
+                <strong className="text-indigo-700">
+                  {selectedParticipant ? `${selectedParticipant.fullName} (${selectedParticipant.zion})` : 'No participant selected'}
+                </strong>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => handleSubmit(false)}
+              disabled={submitting || Boolean(alreadySubmitted)}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-7 py-3 text-sm font-bold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition"
+            >
+              <Send className="h-4 w-4" />
+              {submitting ? 'Submitting Exam...' : 'Submit Exam'}
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
