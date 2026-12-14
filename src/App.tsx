@@ -32,7 +32,7 @@ export function App() {
   const [pinError, setPinError] = useState('');
 
   const [settings, setSettings] = useState<AppSettings>({
-    organizationName: 'ZionExam Pro',
+    organizationName: 'Exam',
     adminPin: '',
     defaultQuestionPoints: 5,
     requireMemberApproval: true,

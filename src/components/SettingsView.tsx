@@ -22,7 +22,7 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
     setSaved(false);
     try {
       const res = await api.updateSettings({
-        organizationName: organizationName.trim() || 'ZionExam Pro',
+        organizationName: organizationName.trim() || 'Exam',
         defaultQuestionPoints: Math.max(1, Number(defaultQuestionPoints) || 5),
         adminPin: adminPin.trim(),
         requireMemberApproval,

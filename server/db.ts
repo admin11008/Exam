@@ -165,7 +165,7 @@ export function getSettings(): AppSettings {
   const rows = db.prepare('SELECT key, value FROM settings').all() as { key: string; value: string }[];
   const map = new Map(rows.map((r) => [r.key, r.value]));
   return {
-    organizationName: map.get('organizationName') ?? 'ZionExam Pro',
+    organizationName: map.get('organizationName') ?? 'Exam',
     adminPin: map.get('adminPin') ?? '',
     defaultQuestionPoints: Number(map.get('defaultQuestionPoints') ?? 5),
     requireMemberApproval: map.get('requireMemberApproval') !== 'false',
@@ -177,7 +177,7 @@ export function updateSettings(patch: Partial<AppSettings>): AppSettings {
     'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
   );
   if (patch.organizationName !== undefined) {
-    upsert.run('organizationName', patch.organizationName.trim() || 'ZionExam Pro');
+    upsert.run('organizationName', patch.organizationName.trim() || 'Exam');
   }
   if (patch.adminPin !== undefined) {
     upsert.run('adminPin', patch.adminPin);
