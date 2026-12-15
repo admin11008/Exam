@@ -12,7 +12,6 @@ import {
 import type { ExamNotice } from '../../shared/types';
 import { api } from '../lib/api';
 import { formatDateTime } from '../lib/format';
-import { stripHtmlToText } from '../lib/richText';
 import { ZionBadge } from './Badge';
 import { RichContent } from './RichContent';
 
@@ -99,7 +98,6 @@ export function NoticeDetailView({ noticeId, notices, liveRevision = 0, onBack }
       try {
         await navigator.share({
           title: notice.title,
-          text: stripHtmlToText(notice.message || '') || notice.title,
           url: shareUrl,
         });
         return;

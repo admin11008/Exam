@@ -236,7 +236,6 @@ export function ExamNoticesSection({
       try {
         await navigator.share({
           title: n.title,
-          text: stripHtmlToText(n.message || '') || n.title,
           url,
         });
         return;

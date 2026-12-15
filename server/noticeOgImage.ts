@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { Resvg } from '@resvg/resvg-js';
+import sharp from 'sharp';
 
 export interface NoticeOgInput {
   id: string;
@@ -33,11 +34,12 @@ type DocBlock =
   | { type: 'image'; src: string }
   | { type: 'video'; src: string };
 
-const CARD_WIDTH = 960;
-const CARD_PAD = 24;
-const INNER_X = CARD_PAD + 40;
-const INNER_WIDTH = CARD_WIDTH - (CARD_PAD + 40) * 2; // 832px
-const DEFAULT_FONT_SIZE = 22;
+const CARD_WIDTH = 1200;
+const CARD_PAD = 18;
+const INNER_PAD_X = 36;
+const CONTENT_X = CARD_PAD + INNER_PAD_X; // 54
+const CONTENT_WIDTH = CARD_WIDTH - CONTENT_X * 2; // 1092
+const BASE_FONT_SIZE = 22;
 
 const fontFiles = (() => {
   const currentDir = path.dirname(fileURLToPath(import.meta.url));
@@ -69,7 +71,7 @@ const widthCache = new Map<string, number>();
 const remoteAssetCache = new Map<string, string | null>();
 const renderedNoticeCache = new Map<
   string,
-  { png: Buffer; width: number; height: number; createdAt: number }
+  { jpeg: Buffer; png: Buffer; width: number; height: number; createdAt: number }
 >();
 
 function escapeXml(str: string): string {
@@ -102,7 +104,6 @@ function decodeHtmlEntities(raw: string): string {
 
 function measureTextWidth(text: string, fontSize: number, bold?: boolean, italic?: boolean): number {
   if (!text) return 0;
-  // Trailing spaces don't contribute to SVG bbox width; measure trimmed + count trailing spaces
   const trimmed = text.replace(/ +$/, '');
   const trailingSpaces = text.length - trimmed.length;
   const leadingSpaces = text.length - text.replace(/^ +/, '').length;
@@ -114,14 +115,14 @@ function measureTextWidth(text: string, fontSize: number, bold?: boolean, italic
     if (cached !== undefined) {
       baseWidth = cached;
     } else {
-      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="2000" height="120"><text x="10" y="60" font-family="Noto Sans, Noto Sans Telugu" font-size="${fontSize}" font-weight="${bold ? 700 : 400}" font-style="${italic ? 'italic' : 'normal'}">${escapeXml(trimmed)}</text></svg>`;
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="2400" height="140"><text x="10" y="70" font-family="Noto Sans, Noto Sans Telugu" font-size="${fontSize}" font-weight="${bold ? 700 : 400}" font-style="${italic ? 'italic' : 'normal'}">${escapeXml(trimmed)}</text></svg>`;
       try {
         const bbox = new Resvg(svg, RESVG_FONT_OPTS).getBBox();
         baseWidth = bbox ? bbox.width : trimmed.length * fontSize * 0.55;
       } catch {
         baseWidth = trimmed.length * fontSize * 0.55;
       }
-      if (widthCache.size > 4000) widthCache.clear();
+      if (widthCache.size > 5000) widthCache.clear();
       widthCache.set(key, baseWidth);
     }
   }
@@ -160,8 +161,7 @@ function parseStyleAttr(styleStr: string): Partial<InlineStyle> & { align?: 'lef
     } else if (prop === 'font-size') {
       const px = parseFloat(val);
       if (Number.isFinite(px) && px > 0) {
-        // Scale browser 14..32px cleanly onto 960px OG canvas
-        out.fontSize = Math.round(Math.max(19, Math.min(38, px * 1.25)));
+        out.fontSize = Math.round(Math.max(19, Math.min(34, px * 1.18)));
       }
     } else if (prop === 'font-weight') {
       if (val === 'bold' || val === 'bolder' || Number(val) >= 600) out.bold = true;
@@ -189,8 +189,8 @@ function extractYouTubeId(url: string): string | null {
 function splitTextAndEmojis(text: string, style: InlineStyle): InlinePiece[] {
   if (!text) return [];
   const pieces: InlinePiece[] = [];
-  // Match emoji grapheme clusters (including ZWJ / variation selectors / skin tones)
-  const emojiRe = /(?:\p{Extended_Pictographic}(?:\uFE0F|\uFE0E)?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\uFE0E)?)*|\p{Regional_Indicator}{2})/gu;
+  const emojiRe =
+    /(?:\p{Extended_Pictographic}(?:\uFE0F|\uFE0E)?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\uFE0E)?)*|\p{Regional_Indicator}{2})/gu;
   let lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = emojiRe.exec(text)) !== null) {
@@ -214,11 +214,11 @@ function parseNoticeHtmlToBlocks(rawHtml: string): DocBlock[] {
   let currentPieces: InlinePiece[] = [];
   let currentAlign: 'left' | 'center' | 'right' | undefined;
   const styleStack: Array<{ tag: string; style: InlineStyle }> = [
-    { tag: 'root', style: { color: '#1e293b', fontSize: DEFAULT_FONT_SIZE } },
+    { tag: 'root', style: { color: '#1e293b', fontSize: BASE_FONT_SIZE } },
   ];
 
   const mergedStyle = (): InlineStyle => {
-    const res: InlineStyle = { color: '#1e293b', fontSize: DEFAULT_FONT_SIZE };
+    const res: InlineStyle = { color: '#1e293b', fontSize: BASE_FONT_SIZE };
     for (const entry of styleStack) {
       Object.assign(res, entry.style);
     }
@@ -232,7 +232,6 @@ function parseNoticeHtmlToBlocks(rawHtml: string): DocBlock[] {
     if (hasContent) {
       blocks.push({ type: 'line', pieces: currentPieces, align: currentAlign });
     } else if (forceBlank) {
-      // Collapse consecutive blank lines to at most 1
       const prev = blocks[blocks.length - 1];
       if (prev && !(prev.type === 'line' && prev.isBlank)) {
         blocks.push({ type: 'line', pieces: [], isBlank: true });
@@ -249,7 +248,6 @@ function parseNoticeHtmlToBlocks(rawHtml: string): DocBlock[] {
     if (!tok.startsWith('<')) {
       const decoded = decodeHtmlEntities(tok).replace(/\r?\n/g, ' ');
       if (!decoded) continue;
-      // Ignore pure whitespace when no pieces on current line
       if (currentPieces.length === 0 && !decoded.trim()) continue;
       currentPieces.push(...splitTextAndEmojis(decoded, mergedStyle()));
       continue;
@@ -285,11 +283,8 @@ function parseNoticeHtmlToBlocks(rawHtml: string): DocBlock[] {
     };
 
     if (tag === 'br') {
-      if (currentPieces.length > 0) {
-        flushLine(false);
-      } else {
-        flushLine(true);
-      }
+      if (currentPieces.length > 0) flushLine(false);
+      else flushLine(true);
       continue;
     }
 
@@ -330,8 +325,7 @@ function parseNoticeHtmlToBlocks(rawHtml: string): DocBlock[] {
       continue;
     }
 
-    const blockTags = ['div', 'p', 'h1', 'h2', 'h3', 'h4', 'li', 'blockquote', 'section'];
-    if (blockTags.includes(tag)) {
+    if (['div', 'p', 'h1', 'h2', 'h3', 'h4', 'li', 'blockquote', 'section'].includes(tag)) {
       if (currentPieces.length > 0) flushLine(false);
       if (tag === 'li') {
         currentPieces.push({ kind: 'text', text: '• ', style: mergedStyle() });
@@ -347,13 +341,13 @@ function parseNoticeHtmlToBlocks(rawHtml: string): DocBlock[] {
     if (tag === 's' || tag === 'del' || tag === 'strike') nextStyle.strike = true;
     if (tag === 'h1') {
       nextStyle.bold = true;
-      nextStyle.fontSize = 32;
+      nextStyle.fontSize = 30;
     } else if (tag === 'h2') {
       nextStyle.bold = true;
-      nextStyle.fontSize = 28;
+      nextStyle.fontSize = 26;
     } else if (tag === 'h3' || tag === 'h4') {
       nextStyle.bold = true;
-      nextStyle.fontSize = 24;
+      nextStyle.fontSize = 23;
     } else if (tag === 'a') {
       nextStyle.color = '#4f46e5';
       nextStyle.underline = true;
@@ -375,7 +369,6 @@ function parseNoticeHtmlToBlocks(rawHtml: string): DocBlock[] {
 
   flushLine(false);
 
-  // Trim trailing blank lines
   while (blocks.length > 0 && blocks[blocks.length - 1].type === 'line' && (blocks[blocks.length - 1] as { isBlank?: boolean }).isBlank) {
     blocks.pop();
   }
@@ -387,7 +380,6 @@ function parseNoticeHtmlToBlocks(rawHtml: string): DocBlock[] {
 
 function emojiToTwemojiCode(emoji: string): string {
   const cps = Array.from(emoji).map((ch) => ch.codePointAt(0)!.toString(16));
-  // Twemoji drops FE0F when there is no ZWJ (200d)
   const filtered = cps.includes('200d') ? cps : cps.filter((c) => c !== 'fe0f');
   return filtered.join('-').toLowerCase();
 }
@@ -395,7 +387,6 @@ function emojiToTwemojiCode(emoji: string): string {
 async function fetchAsDataUri(url: string, mimeOverride?: string, timeoutMs = 2500): Promise<string | null> {
   if (remoteAssetCache.has(url)) return remoteAssetCache.get(url) ?? null;
 
-  // Handle local uploaded media directly from disk if path is /uploads/...
   if (url.startsWith('/uploads/')) {
     const safeName = path.basename(url.split('?')[0]);
     const localPath = path.resolve(process.cwd(), 'data/uploads', safeName);
@@ -453,7 +444,6 @@ async function fetchAsDataUri(url: string, mimeOverride?: string, timeoutMs = 25
 
 function formatExamDateBanner(raw?: string): { formattedDate: string; countdownLabel: string; isPassed: boolean } {
   if (!raw) return { formattedDate: '', countdownLabel: '', isPassed: false };
-  // Parse naive YYYY-MM-DDTHH:mm in IST (+05:30) cleanly
   const isIsoWithZone = /([zZ]|[+-]\d{2}:?\d{2})$/.test(raw);
   const dt = new Date(isIsoWithZone ? raw : `${raw}:00+05:30`);
   if (Number.isNaN(dt.getTime())) {
@@ -502,17 +492,16 @@ function wrapLinePieces(
   pieces: InlinePiece[],
   emojiUris: Map<string, string | null>,
   maxWidth: number,
+  fontScale: number,
   align?: 'left' | 'center' | 'right'
 ): WrappedRow[] {
-  // Expand into word/emoji tokens so highlights and colors stay attached to each token
   const tokens: WrappedSegment[] = [];
   for (const p of pieces) {
-    const fs = p.style.fontSize || DEFAULT_FONT_SIZE;
+    const fs = Math.max(14, Math.round((p.style.fontSize || BASE_FONT_SIZE) * fontScale));
     if (p.kind === 'emoji') {
       const uri = emojiUris.get(p.emoji) ?? null;
       if (!uri) continue;
-      const w = fs * 1.05;
-      tokens.push({ kind: 'emoji', emojiUri: uri, style: p.style, width: w, fontSize: fs });
+      tokens.push({ kind: 'emoji', emojiUri: uri, style: p.style, width: fs * 1.05, fontSize: fs });
     } else {
       const parts = p.text.split(/( +)/);
       for (const part of parts) {
@@ -528,13 +517,12 @@ function wrapLinePieces(
   let curW = 0;
 
   const pushRow = () => {
-    // Strip trailing space on wrapped line
     while (cur.length > 0 && cur[cur.length - 1].kind === 'text' && !(cur[cur.length - 1].text || '').trim()) {
       cur.pop();
     }
     if (cur.length === 0) return;
-    const maxFs = cur.reduce((m, s) => Math.max(m, s.fontSize), DEFAULT_FONT_SIZE);
-    rows.push({ segments: cur, maxFontSize: maxFs, lineHeight: Math.round(maxFs * 1.48), align });
+    const maxFs = cur.reduce((m, s) => Math.max(m, s.fontSize), Math.round(BASE_FONT_SIZE * fontScale));
+    rows.push({ segments: cur, maxFontSize: maxFs, lineHeight: Math.round(maxFs * 1.42), align });
     cur = [];
     curW = 0;
   };
@@ -542,7 +530,6 @@ function wrapLinePieces(
   for (const tok of tokens) {
     const isSpaceOnly = tok.kind === 'text' && !(tok.text || '').trim();
     if (cur.length === 0 && isSpaceOnly) continue;
-
     if (curW + tok.width > maxWidth && cur.length > 0 && !isSpaceOnly) {
       pushRow();
     }
@@ -558,31 +545,36 @@ export async function renderNoticeOgImage(
   notice: NoticeOgInput,
   orgName: string,
   hostDomain = 'exam.sni.org.in'
-): Promise<{ png: Buffer; width: number; height: number }> {
+): Promise<{ jpeg: Buffer; png: Buffer; width: number; height: number }> {
   const bucket = Math.floor(Date.now() / (5 * 60 * 1000));
   const cacheKey = `${notice.id}|${notice.updatedAt || ''}|${orgName}|${bucket}`;
   const cached = renderedNoticeCache.get(cacheKey);
-  if (cached) return { png: cached.png, width: cached.width, height: cached.height };
+  if (cached) {
+    return { jpeg: cached.jpeg, png: cached.png, width: cached.width, height: cached.height };
+  }
 
   const blocks = parseNoticeHtmlToBlocks(notice.message || '');
 
-  // Pre-fetch any emojis and media in parallel
+  // Pre-fetch emojis and media in parallel
   const emojiSet = new Set<string>();
-  const ytSet = new Set<string>();
-  const imgSet = new Set<string>();
+  const ytIds: string[] = [];
+  const imgSrcs: string[] = [];
+  const videoSrcs: string[] = [];
 
   for (const b of blocks) {
     if (b.type === 'line') {
       for (const p of b.pieces) {
         if (p.kind === 'emoji') emojiSet.add(p.emoji);
       }
-    } else if (b.type === 'youtube') {
-      ytSet.add(b.videoId);
-    } else if (b.type === 'image') {
-      imgSet.add(b.src);
+    } else if (b.type === 'youtube' && !ytIds.includes(b.videoId)) {
+      ytIds.push(b.videoId);
+    } else if (b.type === 'image' && !imgSrcs.includes(b.src)) {
+      imgSrcs.push(b.src);
+    } else if (b.type === 'video' && !videoSrcs.includes(b.src)) {
+      videoSrcs.push(b.src);
     }
   }
-  for (const p of splitTextAndEmojis(notice.title, { fontSize: 22 })) {
+  for (const p of splitTextAndEmojis(notice.title, { fontSize: 28 })) {
     if (p.kind === 'emoji') emojiSet.add(p.emoji);
   }
 
@@ -596,201 +588,175 @@ export async function renderNoticeOgImage(
       const url = `https://cdn.jsdelivr.net/gh/jdecked/twemoji@latest/assets/svg/${code}.svg`;
       emojiUris.set(em, await fetchAsDataUri(url, 'image/svg+xml', 2000));
     }),
-    ...[...ytSet].map(async (id) => {
+    ...ytIds.map(async (id) => {
       let uri = await fetchAsDataUri(`https://i.ytimg.com/vi/${id}/hqdefault.jpg`, 'image/jpeg', 2500);
       if (!uri) uri = await fetchAsDataUri(`https://i.ytimg.com/vi/${id}/mqdefault.jpg`, 'image/jpeg', 2000);
       ytUris.set(id, uri);
     }),
-    ...[...imgSet].map(async (src) => {
+    ...imgSrcs.map(async (src) => {
       imgUris.set(src, await fetchAsDataUri(src, undefined, 2500));
     }),
   ]);
 
   const { formattedDate, countdownLabel, isPassed } = formatExamDateBanner(notice.examDateTime);
 
-  // Measure title lines cleanly
-  const titlePieces = splitTextAndEmojis(notice.title, { bold: true, color: '#0f172a', fontSize: 28 });
-  const titleRows = wrapLinePieces(titlePieces, emojiUris, INNER_WIDTH);
+  const hasMedia =
+    ytIds.length > 0 ||
+    imgSrcs.some((s) => Boolean(imgUris.get(s))) ||
+    videoSrcs.length > 0;
 
-  // Check if message already starts with exact same heading text as notice.title
+  // Landscape card dimensions tailored for WhatsApp/Telegram large link preview (< 300KB, width > height, 1.6:1 / 16:9)
+  const CARD_HEIGHT = hasMedia ? 750 : 675;
+  const HEADER_Y = CARD_PAD + 24; // 42
+  const FOOTER_Y = CARD_HEIGHT - CARD_PAD - 52; // bottom footer divider
+
+  const lineBlocks = blocks.filter((b): b is Extract<DocBlock, { type: 'line' }> => b.type === 'line');
   const firstLineText =
-    blocks[0]?.type === 'line'
-      ? blocks[0].pieces.map((p) => (p.kind === 'text' ? p.text : p.emoji)).join('').trim()
+    lineBlocks[0] && !lineBlocks[0].isBlank
+      ? lineBlocks[0].pieces.map((p) => (p.kind === 'text' ? p.text : p.emoji)).join('').trim()
       : '';
   const messageRepeatsTitle =
     firstLineText.length > 0 &&
     firstLineText.toLowerCase() === (notice.title || '').trim().toLowerCase();
 
-  // Build layout items
-  type LayoutItem =
-    | { kind: 'row'; row: WrappedRow; y: number }
-    | { kind: 'youtube'; videoId: string; uri: string | null; y: number; h: number }
-    | { kind: 'image'; uri: string; y: number; h: number }
-    | { kind: 'video'; y: number; h: number };
+  // If message starts with big title line, render that cleanly at top spanning full width, then split remaining body!
+  const topTitleBlock = messageRepeatsTitle ? lineBlocks[0] : null;
+  const bodyBlocks = messageRepeatsTitle ? lineBlocks.slice(1) : lineBlocks;
 
-  let curY = CARD_PAD + 34;
-
-  // Header badge row (height ~42)
-  const badgeRowY = curY;
-  curY += 56;
-
-  // Title section (skip small subtitle title if message itself starts with big styled title, or keep subtle)
-  const titleStartY = curY;
-  if (messageRepeatsTitle) {
-    // Subtle dark kicker like the card in UI
-    curY += 12;
-  } else {
-    for (const r of titleRows) {
-      curY += r.lineHeight;
-    }
-    curY += 16;
+  // Trim leading blank lines after extracted title
+  while (bodyBlocks.length > 0 && bodyBlocks[0].isBlank) {
+    bodyBlocks.shift();
   }
 
-  const items: LayoutItem[] = [];
-  const MAX_BODY_HEIGHT = 1320;
-  let truncated = false;
+  // Top title row layout
+  const titlePieces = topTitleBlock
+    ? topTitleBlock.pieces.map((p) => ({
+        ...p,
+        style: { ...p.style, fontSize: Math.max(28, Math.min(34, p.style.fontSize || 32)) },
+      }))
+    : splitTextAndEmojis(notice.title, { bold: true, color: '#4f46e5', fontSize: 32 });
+  const titleRows = wrapLinePieces(titlePieces, emojiUris, CONTENT_WIDTH, 1.0);
+  const titleStartY = HEADER_Y + 52; // 94
+  let titleEndY = titleStartY;
+  for (const r of titleRows) titleEndY += r.lineHeight;
 
-  for (const b of blocks) {
-    if (curY - CARD_PAD > MAX_BODY_HEIGHT) {
-      truncated = true;
-      break;
-    }
-    if (b.type === 'line') {
+  const bodyTopY = titleEndY + 12;
+  const bodyAvailH = FOOTER_Y - 14 - bodyTopY;
+
+  // Text column geometry: 2-column if media exists, or wide single column if text-only
+  const textColX = CONTENT_X;
+  const textColW = hasMedia ? 576 : CONTENT_WIDTH;
+  const mediaColX = CONTENT_X + 604;
+  const mediaColW = CONTENT_WIDTH - 604; // 488
+
+  // Auto-scale text lines so 100% of body fits comfortably inside bodyAvailH without clipping!
+  const layoutBody = (scale: number) => {
+    const items: Array<{ row: WrappedRow; y: number }> = [];
+    let y = bodyTopY;
+    for (const b of bodyBlocks) {
       if (b.isBlank) {
-        curY += 16;
+        y += Math.round(12 * scale);
         continue;
       }
-      const wrapped = wrapLinePieces(b.pieces, emojiUris, INNER_WIDTH, b.align);
+      const wrapped = wrapLinePieces(b.pieces, emojiUris, textColW, scale, b.align);
       for (const r of wrapped) {
-        if (curY - CARD_PAD > MAX_BODY_HEIGHT) {
-          truncated = true;
-          break;
-        }
-        items.push({ kind: 'row', row: r, y: curY });
-        curY += r.lineHeight;
+        items.push({ row: r, y });
+        y += r.lineHeight;
       }
-      curY += 4;
-    } else if (b.type === 'youtube') {
-      const mediaH = 380;
-      items.push({ kind: 'youtube', videoId: b.videoId, uri: ytUris.get(b.videoId) ?? null, y: curY + 8, h: mediaH });
-      curY += mediaH + 24;
-    } else if (b.type === 'image') {
-      const uri = imgUris.get(b.src);
-      if (uri) {
-        const mediaH = 340;
-        items.push({ kind: 'image', uri, y: curY + 8, h: mediaH });
-        curY += mediaH + 22;
-      }
-    } else if (b.type === 'video') {
-      const mediaH = 120;
-      items.push({ kind: 'video', y: curY + 8, h: mediaH });
-      curY += mediaH + 20;
+      y += Math.round(3 * scale);
+    }
+    return { items, usedH: y - bodyTopY };
+  };
+
+  let bestLayout = layoutBody(1.0);
+  if (bestLayout.usedH > bodyAvailH) {
+    const scales = [0.92, 0.85, 0.78, 0.72, 0.66, 0.60];
+    for (const s of scales) {
+      const attempt = layoutBody(s);
+      bestLayout = attempt;
+      if (attempt.usedH <= bodyAvailH) break;
     }
   }
 
-  if (truncated) {
-    items.push({
-      kind: 'row',
-      y: curY,
-      row: {
-        segments: [
-          {
-            kind: 'text',
-            text: 'Open notice link to read full details...',
-            style: { color: '#64748b', italic: true, fontSize: 19 },
-            width: 380,
-            fontSize: 19,
-          },
-        ],
-        maxFontSize: 19,
-        lineHeight: 28,
-      },
-    });
-    curY += 32;
-  }
-
-  const footerY = curY + 26;
-  const totalHeight = Math.max(520, footerY + 64 + CARD_PAD);
-  const cardHeight = totalHeight - CARD_PAD * 2;
+  // Filter any overflow only as an extreme safety guard on 30-paragraph notices
+  const visibleRows = bestLayout.items.filter((it) => it.y + it.row.lineHeight <= FOOTER_Y - 6);
 
   const isImportant = notice.priority === 'important';
   const cardStroke = isImportant ? '#fde047' : '#cbd5e1';
 
   const parts: string[] = [];
   parts.push(
-    `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${CARD_WIDTH}" height="${totalHeight}" viewBox="0 0 ${CARD_WIDTH} ${totalHeight}">`
+    `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${CARD_WIDTH}" height="${CARD_HEIGHT}" viewBox="0 0 ${CARD_WIDTH} ${CARD_HEIGHT}">`
   );
   parts.push(`<defs>`);
   parts.push(
-    `<linearGradient id="ytShade" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#0f172a" stop-opacity="0.72"/><stop offset="45%" stop-color="#0f172a" stop-opacity="0.12"/><stop offset="100%" stop-color="#0f172a" stop-opacity="0.75"/></linearGradient>`
+    `<linearGradient id="ytShade" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#0f172a" stop-opacity="0.65"/><stop offset="45%" stop-color="#0f172a" stop-opacity="0.1"/><stop offset="100%" stop-color="#0f172a" stop-opacity="0.72"/></linearGradient>`
   );
   parts.push(`</defs>`);
 
-  // Outer canvas & main card
-  parts.push(`<rect width="${CARD_WIDTH}" height="${totalHeight}" fill="#f8fafc"/>`);
+  // Outer frame + main card
+  parts.push(`<rect width="${CARD_WIDTH}" height="${CARD_HEIGHT}" fill="#f8fafc"/>`);
   parts.push(
-    `<rect x="${CARD_PAD}" y="${CARD_PAD}" width="${CARD_WIDTH - CARD_PAD * 2}" height="${cardHeight}" rx="28" fill="#ffffff" stroke="${cardStroke}" stroke-width="3"/>`
+    `<rect x="${CARD_PAD}" y="${CARD_PAD}" width="${CARD_WIDTH - CARD_PAD * 2}" height="${CARD_HEIGHT - CARD_PAD * 2}" rx="26" fill="#ffffff" stroke="${cardStroke}" stroke-width="3"/>`
   );
 
   // Header Badges
-  let badgeX = INNER_X;
+  let badgeX = CONTENT_X;
   const pLabel = isImportant ? 'Important' : 'Notice';
-  const pW = measureTextWidth(pLabel, 18, true) + 46;
+  const pW = measureTextWidth(pLabel, 17, true) + 44;
   parts.push(
-    `<rect x="${badgeX}" y="${badgeRowY}" width="${pW}" height="38" rx="19" fill="${isImportant ? '#fff1f2' : '#fef3c7'}" stroke="${isImportant ? '#fecdd3' : '#fde68a'}" stroke-width="1.5"/>`
-  );
-  // Bell icon
-  parts.push(
-    `<path d="M${badgeX + 18} ${badgeRowY + 23}h12l-1.5-2.5v-4a4.5 4.5 0 0 0-9 0v4L${badgeX + 18} ${badgeRowY + 23}zm4.2 2.5a2 2 0 0 0 3.6 0" fill="none" stroke="${isImportant ? '#be123c' : '#b45309'}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`
+    `<rect x="${badgeX}" y="${HEADER_Y}" width="${pW}" height="36" rx="18" fill="${isImportant ? '#fff1f2' : '#fef3c7'}" stroke="${isImportant ? '#fecdd3' : '#fde68a'}" stroke-width="1.5"/>`
   );
   parts.push(
-    `<text x="${badgeX + 36}" y="${badgeRowY + 25}" font-family="Noto Sans, Noto Sans Telugu" font-size="18" font-weight="700" fill="${isImportant ? '#be123c' : '#b45309'}">${escapeXml(pLabel)}</text>`
+    `<path d="M${badgeX + 17} ${HEADER_Y + 22}h11l-1.4-2.3v-3.8a4.2 4.2 0 0 0-8.2 0v3.8L${badgeX + 17} ${HEADER_Y + 22}zm4 2.4a1.8 1.8 0 0 0 3.2 0" fill="none" stroke="${isImportant ? '#be123c' : '#b45309'}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`
+  );
+  parts.push(
+    `<text x="${badgeX + 34}" y="${HEADER_Y + 24}" font-family="Noto Sans, Noto Sans Telugu" font-size="17" font-weight="700" fill="${isImportant ? '#be123c' : '#b45309'}">${escapeXml(pLabel)}</text>`
   );
   badgeX += pW + 12;
 
   const zionLabel = notice.zion === 'ALL' ? 'All Zions' : notice.zion;
-  const zW = measureTextWidth(zionLabel, 18, true) + 28;
+  const zW = measureTextWidth(zionLabel, 17, true) + 28;
   parts.push(
-    `<rect x="${badgeX}" y="${badgeRowY}" width="${zW}" height="38" rx="19" fill="#f1f5f9" stroke="#e2e8f0" stroke-width="1.5"/>`
+    `<rect x="${badgeX}" y="${HEADER_Y}" width="${zW}" height="36" rx="18" fill="#f1f5f9" stroke="#e2e8f0" stroke-width="1.5"/>`
   );
   parts.push(
-    `<text x="${badgeX + 14}" y="${badgeRowY + 25}" font-family="Noto Sans, Noto Sans Telugu" font-size="18" font-weight="700" fill="#475569">${escapeXml(zionLabel)}</text>`
+    `<text x="${badgeX + 14}" y="${HEADER_Y + 24}" font-family="Noto Sans, Noto Sans Telugu" font-size="17" font-weight="700" fill="#475569">${escapeXml(zionLabel)}</text>`
   );
 
   if (countdownLabel) {
-    const cW = measureTextWidth(countdownLabel, 18, true) + 44;
-    const cX = INNER_X + INNER_WIDTH - cW;
+    const cW = measureTextWidth(countdownLabel, 17, true) + 42;
+    const cX = CONTENT_X + CONTENT_WIDTH - cW;
     parts.push(
-      `<rect x="${cX}" y="${badgeRowY}" width="${cW}" height="38" rx="19" fill="${isPassed ? '#f1f5f9' : '#fefce8'}" stroke="${isPassed ? '#cbd5e1' : '#fde68a'}" stroke-width="1.5"/>`
+      `<rect x="${cX}" y="${HEADER_Y}" width="${cW}" height="36" rx="18" fill="${isPassed ? '#f1f5f9' : '#fefce8'}" stroke="${isPassed ? '#cbd5e1' : '#fde68a'}" stroke-width="1.5"/>`
     );
     parts.push(
-      `<circle cx="${cX + 20}" cy="${badgeRowY + 19}" r="7.5" fill="none" stroke="${isPassed ? '#64748b' : '#b45309'}" stroke-width="1.8"/>`
+      `<circle cx="${cX + 19}" cy="${HEADER_Y + 18}" r="7" fill="none" stroke="${isPassed ? '#64748b' : '#b45309'}" stroke-width="1.8"/>`
     );
     parts.push(
-      `<path d="M${cX + 20} ${badgeRowY + 14.5}v4.8l3 1.8" fill="none" stroke="${isPassed ? '#64748b' : '#b45309'}" stroke-width="1.8" stroke-linecap="round"/>`
+      `<path d="M${cX + 19} ${HEADER_Y + 13.8}v4.5l2.8 1.6" fill="none" stroke="${isPassed ? '#64748b' : '#b45309'}" stroke-width="1.8" stroke-linecap="round"/>`
     );
     parts.push(
-      `<text x="${cX + 34}" y="${badgeRowY + 25}" font-family="Noto Sans, Noto Sans Telugu" font-size="18" font-weight="700" fill="${isPassed ? '#475569' : '#92400e'}">${escapeXml(countdownLabel)}</text>`
+      `<text x="${cX + 32}" y="${HEADER_Y + 24}" font-family="Noto Sans, Noto Sans Telugu" font-size="17" font-weight="700" fill="${isPassed ? '#475569' : '#92400e'}">${escapeXml(countdownLabel)}</text>`
     );
   }
 
-  // Render Row helper
-  const renderRow = (row: WrappedRow, topY: number) => {
+  const renderRow = (row: WrappedRow, topY: number, colX: number, colW: number) => {
     const totalRowW = row.segments.reduce((s, seg) => s + seg.width, 0);
-    let drawX = INNER_X;
-    if (row.align === 'center') drawX = INNER_X + Math.max(0, (INNER_WIDTH - totalRowW) / 2);
-    else if (row.align === 'right') drawX = INNER_X + Math.max(0, INNER_WIDTH - totalRowW);
+    let drawX = colX;
+    if (row.align === 'center') drawX = colX + Math.max(0, (colW - totalRowW) / 2);
+    else if (row.align === 'right') drawX = colX + Math.max(0, colW - totalRowW);
 
-    const baselineY = topY + Math.round(row.maxFontSize * 1.05);
+    const baselineY = topY + Math.round(row.maxFontSize * 1.02);
 
-    // Pass 1: highlights (merge contiguous segments with identical backgroundColor into one pill)
+    // Highlight background pills (merged seamlessly across contiguous tokens with same bg color)
     const highlightSpans: Array<{ x: number; w: number; bg: string; top: number; h: number }> = [];
     let hx = drawX;
     for (const seg of row.segments) {
       const bg = seg.style.backgroundColor;
       const hasVisible = seg.kind === 'emoji' || (seg.text || '').trim().length > 0;
-      const bgTop = baselineY - Math.round(seg.fontSize * 0.92);
-      const bgH = Math.round(seg.fontSize * 1.24);
+      const bgTop = baselineY - Math.round(seg.fontSize * 0.9);
+      const bgH = Math.round(seg.fontSize * 1.22);
       const last = highlightSpans[highlightSpans.length - 1];
       if (bg) {
         if (last && last.bg === bg && Math.abs(hx - (last.x + last.w)) <= 1.5) {
@@ -805,11 +771,11 @@ export async function renderNoticeOgImage(
     }
     for (const span of highlightSpans) {
       parts.push(
-        `<rect x="${Math.round(span.x - 4)}" y="${span.top}" width="${Math.round(span.w + 8)}" height="${span.h}" rx="6" fill="${escapeXml(span.bg)}"/>`
+        `<rect x="${Math.round(span.x - 5)}" y="${span.top}" width="${Math.round(span.w + 10)}" height="${span.h}" rx="6" fill="${escapeXml(span.bg)}"/>`
       );
     }
 
-    // Pass 2: text & emojis
+    // Text & inline Twemoji SVG icons
     let tx = drawX;
     for (const seg of row.segments) {
       if (seg.kind === 'emoji' && seg.emojiUri) {
@@ -836,91 +802,120 @@ export async function renderNoticeOgImage(
     }
   };
 
-  if (!messageRepeatsTitle) {
-    let ty = titleStartY;
-    for (const r of titleRows) {
-      renderRow(r, ty);
-      ty += r.lineHeight;
-    }
+  // Render Title
+  let ty = titleStartY;
+  for (const r of titleRows) {
+    renderRow(r, ty, CONTENT_X, CONTENT_WIDTH);
+    ty += r.lineHeight;
   }
 
-  // Render body items
-  for (let i = 0; i < items.length; i++) {
-    const it = items[i];
-    if (it.kind === 'row') {
-      renderRow(it.row, it.y);
-    } else if (it.kind === 'youtube') {
-      const clipId = `ytclip-${i}`;
-      const mediaW = Math.min(INNER_WIDTH, 760);
-      const mediaX = INNER_X + Math.round((INNER_WIDTH - mediaW) / 2);
-      parts.push(`<clipPath id="${clipId}"><rect x="${mediaX}" y="${it.y}" width="${mediaW}" height="${it.h}" rx="20"/></clipPath>`);
+  // Subtle divider under Title
+  parts.push(`<line x1="${CONTENT_X}" y1="${bodyTopY - 6}" x2="${CONTENT_X + CONTENT_WIDTH}" y2="${bodyTopY - 6}" stroke="#f1f5f9" stroke-width="2"/>`);
+
+  // Render Left / Body Text
+  for (const it of visibleRows) {
+    renderRow(it.row, it.y, textColX, textColW);
+  }
+
+  // Render Right Column Media (when notice includes YouTube / uploaded image / video)
+  if (hasMedia) {
+    let my = bodyTopY + 4;
+    if (ytIds.length > 0) {
+      const vidId = ytIds[0];
+      const uri = ytUris.get(vidId) ?? null;
+      const mediaH = 290;
+      const clipId = 'ytclip-main';
+      parts.push(`<clipPath id="${clipId}"><rect x="${mediaColX}" y="${my}" width="${mediaColW}" height="${mediaH}" rx="18"/></clipPath>`);
       parts.push(`<g clip-path="url(#${clipId})">`);
-      parts.push(`<rect x="${mediaX}" y="${it.y}" width="${mediaW}" height="${it.h}" fill="#0f172a"/>`);
-      if (it.uri) {
+      parts.push(`<rect x="${mediaColX}" y="${my}" width="${mediaColW}" height="${mediaH}" fill="#0f172a"/>`);
+      if (uri) {
         parts.push(
-          `<image x="${mediaX}" y="${it.y}" width="${mediaW}" height="${it.h}" preserveAspectRatio="xMidYMid slice" href="${it.uri}"/>`
+          `<image x="${mediaColX}" y="${my}" width="${mediaColW}" height="${mediaH}" preserveAspectRatio="xMidYMid slice" href="${uri}"/>`
         );
       }
-      parts.push(`<rect x="${mediaX}" y="${it.y}" width="${mediaW}" height="${it.h}" fill="url(#ytShade)"/>`);
-      // Play button
-      const cx = mediaX + mediaW / 2;
-      const cy = it.y + it.h / 2;
-      parts.push(`<rect x="${cx - 46}" y="${cy - 32}" width="92" height="64" rx="18" fill="#ef4444"/>`);
-      parts.push(`<polygon points="${cx - 12},${cy - 16} ${cx - 12},${cy + 16} ${cx + 18},${cy}" fill="#ffffff"/>`);
-      // Watch on YouTube badge
+      parts.push(`<rect x="${mediaColX}" y="${my}" width="${mediaColW}" height="${mediaH}" fill="url(#ytShade)"/>`);
+      const cx = mediaColX + mediaColW / 2;
+      const cy = my + mediaH / 2;
+      parts.push(`<rect x="${cx - 38}" y="${cy - 26}" width="76" height="52" rx="14" fill="#ef4444"/>`);
+      parts.push(`<polygon points="${cx - 10},${cy - 13} ${cx - 10},${cy + 13} ${cx + 15},${cy}" fill="#ffffff"/>`);
       parts.push(
-        `<rect x="${mediaX + mediaW - 210}" y="${it.y + it.h - 48}" width="190" height="34" rx="8" fill="#0f172a" fill-opacity="0.82"/>`
+        `<rect x="${mediaColX + mediaColW - 186}" y="${my + mediaH - 42}" width="172" height="30" rx="7" fill="#0f172a" fill-opacity="0.85"/>`
       );
       parts.push(
-        `<text x="${mediaX + mediaW - 194}" y="${it.y + it.h - 25}" font-family="Noto Sans" font-size="16" font-weight="700" fill="#ffffff">Watch on YouTube</text>`
+        `<text x="${mediaColX + mediaColW - 172}" y="${my + mediaH - 21}" font-family="Noto Sans" font-size="14" font-weight="700" fill="#ffffff">Watch on YouTube</text>`
       );
       parts.push(`</g>`);
-    } else if (it.kind === 'image') {
-      const clipId = `imgclip-${i}`;
-      parts.push(`<clipPath id="${clipId}"><rect x="${INNER_X}" y="${it.y}" width="${INNER_WIDTH}" height="${it.h}" rx="18"/></clipPath>`);
+      my += mediaH + 18;
+    } else if (imgSrcs.length > 0) {
+      const firstImg = imgSrcs.map((s) => imgUris.get(s)).find(Boolean);
+      if (firstImg) {
+        const mediaH = 310;
+        const clipId = 'imgclip-main';
+        parts.push(`<clipPath id="${clipId}"><rect x="${mediaColX}" y="${my}" width="${mediaColW}" height="${mediaH}" rx="18"/></clipPath>`);
+        parts.push(`<rect x="${mediaColX}" y="${my}" width="${mediaColW}" height="${mediaH}" rx="18" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>`);
+        parts.push(
+          `<image x="${mediaColX}" y="${my}" width="${mediaColW}" height="${mediaH}" preserveAspectRatio="xMidYMid meet" clip-path="url(#${clipId})" href="${firstImg}"/>`
+        );
+        my += mediaH + 18;
+      }
+    } else if (videoSrcs.length > 0) {
+      const mediaH = 180;
+      parts.push(`<rect x="${mediaColX}" y="${my}" width="${mediaColW}" height="${mediaH}" rx="18" fill="#0f172a"/>`);
       parts.push(
-        `<image x="${INNER_X}" y="${it.y}" width="${INNER_WIDTH}" height="${it.h}" preserveAspectRatio="xMidYMid meet" clip-path="url(#${clipId})" href="${it.uri}"/>`
+        `<text x="${mediaColX + 28}" y="${my + 96}" font-family="Noto Sans" font-size="20" font-weight="700" fill="#ffffff">Video Included · Open Notice</text>`
       );
-    } else if (it.kind === 'video') {
+      my += mediaH + 18;
+    }
+
+    // Schedule / Open Notice info card below media inside right column
+    const cardRemH = FOOTER_Y - 14 - my;
+    if (cardRemH >= 96) {
       parts.push(
-        `<rect x="${INNER_X}" y="${it.y}" width="${INNER_WIDTH}" height="${it.h}" rx="18" fill="#0f172a"/>`
+        `<rect x="${mediaColX}" y="${my}" width="${mediaColW}" height="${Math.min(130, cardRemH)}" rx="16" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>`
       );
       parts.push(
-        `<text x="${INNER_X + 28}" y="${it.y + 68}" font-family="Noto Sans" font-size="22" font-weight="700" fill="#ffffff">Video Attachment — Open Notice to Watch</text>`
+        `<text x="${mediaColX + 20}" y="${my + 34}" font-family="Noto Sans" font-size="14" font-weight="700" fill="#64748b">EXAM SCHEDULE</text>`
+      );
+      parts.push(
+        `<text x="${mediaColX + 20}" y="${my + 66}" font-family="Noto Sans, Noto Sans Telugu" font-size="21" font-weight="700" fill="#0f172a">${escapeXml(formattedDate || 'Open Notice for Details')}</text>`
+      );
+      parts.push(
+        `<text x="${mediaColX + 20}" y="${my + 96}" font-family="Noto Sans" font-size="15" font-weight="600" fill="#4f46e5">Tap link to view full notice &amp; video</text>`
       );
     }
   }
 
   // Footer Bar
-  parts.push(`<line x1="${INNER_X}" y1="${footerY}" x2="${INNER_X + INNER_WIDTH}" y2="${footerY}" stroke="#f1f5f9" stroke-width="2"/>`);
+  parts.push(`<line x1="${CONTENT_X}" y1="${FOOTER_Y}" x2="${CONTENT_X + CONTENT_WIDTH}" y2="${FOOTER_Y}" stroke="#f1f5f9" stroke-width="2"/>`);
   if (formattedDate) {
-    const fTextY = footerY + 38;
-    // Calendar icon
+    const fTextY = FOOTER_Y + 34;
     parts.push(
-      `<rect x="${INNER_X}" y="${footerY + 21}" width="18" height="17" rx="3" fill="none" stroke="#d97706" stroke-width="2"/>`
+      `<rect x="${CONTENT_X}" y="${FOOTER_Y + 17}" width="18" height="17" rx="3" fill="none" stroke="#d97706" stroke-width="2"/>`
     );
     parts.push(
-      `<line x1="${INNER_X + 5}" y1="${footerY + 18}" x2="${INNER_X + 5}" y2="${footerY + 23}" stroke="#d97706" stroke-width="2" stroke-linecap="round"/>`
+      `<line x1="${CONTENT_X + 5}" y1="${FOOTER_Y + 14}" x2="${CONTENT_X + 5}" y2="${FOOTER_Y + 19}" stroke="#d97706" stroke-width="2" stroke-linecap="round"/>`
     );
     parts.push(
-      `<line x1="${INNER_X + 13}" y1="${footerY + 18}" x2="${INNER_X + 13}" y2="${footerY + 23}" stroke="#d97706" stroke-width="2" stroke-linecap="round"/>`
+      `<line x1="${CONTENT_X + 13}" y1="${FOOTER_Y + 14}" x2="${CONTENT_X + 13}" y2="${FOOTER_Y + 19}" stroke="#d97706" stroke-width="2" stroke-linecap="round"/>`
     );
     parts.push(
-      `<text x="${INNER_X + 28}" y="${fTextY}" font-family="Noto Sans, Noto Sans Telugu" font-size="18" font-weight="600" fill="#475569">${escapeXml(formattedDate)}</text>`
+      `<text x="${CONTENT_X + 28}" y="${fTextY}" font-family="Noto Sans, Noto Sans Telugu" font-size="18" font-weight="600" fill="#475569">${escapeXml(formattedDate)}</text>`
     );
   }
 
   const brandText = `${orgName || 'Exam'} · ${hostDomain}`;
   const brandW = measureTextWidth(brandText, 17, true);
   parts.push(
-    `<text x="${INNER_X + INNER_WIDTH - brandW}" y="${footerY + 38}" font-family="Noto Sans, Noto Sans Telugu" font-size="17" font-weight="700" fill="#4f46e5">${escapeXml(brandText)}</text>`
+    `<text x="${CONTENT_X + CONTENT_WIDTH - brandW}" y="${FOOTER_Y + 34}" font-family="Noto Sans, Noto Sans Telugu" font-size="17" font-weight="700" fill="#4f46e5">${escapeXml(brandText)}</text>`
   );
 
   parts.push(`</svg>`);
 
   const png = new Resvg(parts.join(''), RESVG_FONT_OPTS).render().asPng();
-  if (renderedNoticeCache.size > 100) renderedNoticeCache.clear();
-  renderedNoticeCache.set(cacheKey, { png, width: CARD_WIDTH, height: totalHeight, createdAt: Date.now() });
+  const jpeg = await sharp(png).jpeg({ quality: 86, mozjpeg: true }).toBuffer();
 
-  return { png, width: CARD_WIDTH, height: totalHeight };
+  if (renderedNoticeCache.size > 100) renderedNoticeCache.clear();
+  renderedNoticeCache.set(cacheKey, { jpeg, png, width: CARD_WIDTH, height: CARD_HEIGHT, createdAt: Date.now() });
+
+  return { jpeg, png, width: CARD_WIDTH, height: CARD_HEIGHT };
 }

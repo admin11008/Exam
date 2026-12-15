@@ -1917,9 +1917,11 @@ app.post('/api/admin/restore-snapshot', requireAdmin, (req, res) => {
   }
 });
 
-// Dynamic Notice OG card PNG image for rich link embeds (WhatsApp / Telegram / Discord / etc.)
+// Dynamic Notice OG card image (.jpg for large WhatsApp/Telegram embeds, .png also supported)
 app.get('/api/og/notice/:file', async (req, res) => {
-  const noticeId = String(req.params.file || '').replace(/\.png$/i, '').trim();
+  const rawFile = String(req.params.file || '').trim();
+  const wantsPng = /\.png$/i.test(rawFile);
+  const noticeId = rawFile.replace(/\.(png|jpe?g)$/i, '').trim();
   const fallbackNoticeOg = [
     path.resolve(process.cwd(), 'dist/og-notice.png'),
     path.resolve(process.cwd(), 'public/og-notice.png'),
@@ -1954,7 +1956,7 @@ app.get('/api/og/notice/:file', async (req, res) => {
     const settings = getSettings();
     const orgName = settings.organizationName || 'Exam';
     const hostDomain = (req.get('host') || 'exam.sni.org.in').split(':')[0];
-    const { png } = await renderNoticeOgImage(
+    const rendered = await renderNoticeOgImage(
       {
         id: noticeRow.id,
         title: noticeRow.title,
@@ -1967,9 +1969,9 @@ app.get('/api/og/notice/:file', async (req, res) => {
       orgName,
       hostDomain
     );
-    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Content-Type', wantsPng ? 'image/png' : 'image/jpeg');
     res.setHeader('Cache-Control', 'public, max-age=300');
-    res.send(png);
+    res.send(wantsPng ? rendered.png : rendered.jpeg);
   } catch (err) {
     console.error('Notice OG image render failed:', err);
     if (fallbackNoticeOg) return res.sendFile(fallbackNoticeOg);
@@ -2002,6 +2004,7 @@ if (fs.existsSync(distDir)) {
     const baseUrl = `${hostProto}://${hostHeader}`;
     let ogUrl = `${baseUrl}${req.originalUrl || '/'}`;
     let ogImagePath = '/og-image.png';
+    let ogImageType = 'image/png';
     let ogWidth = 1200;
     let ogHeight = 630;
 
@@ -2045,18 +2048,14 @@ if (fs.existsSync(distDir)) {
         ogTitle = `${noticeRow.title} — ${orgName}`;
         const parts: string[] = [];
         if (noticeRow.examDateTime) {
-          parts.push(`Date: ${noticeRow.examDateTime.replace('T', ' ')}`);
+          parts.push(noticeRow.examDateTime.replace('T', ' '));
         }
-        if (noticeRow.zion && noticeRow.zion !== 'ALL') {
-          parts.push(`Zion: ${noticeRow.zion}`);
-        }
-        const plainBody = stripHtmlForMeta(noticeRow.message || '');
-        if (plainBody) parts.push(plainBody);
-        const combined = parts.join(' | ');
-        ogDesc = combined ? combined.slice(0, 420) + (combined.length > 420 ? '...' : '') : `Read upcoming exam notice on ${orgName}.`;
-        ogImagePath = `/api/og/notice/${encodeURIComponent(noticeId)}.png${
+        parts.push(noticeRow.zion && noticeRow.zion !== 'ALL' ? noticeRow.zion : 'All Zions');
+        ogDesc = parts.join(' · ');
+        ogImagePath = `/api/og/notice/${encodeURIComponent(noticeId)}.jpg${
           noticeRow.updatedAt ? `?v=${encodeURIComponent(noticeRow.updatedAt)}` : ''
         }`;
+        ogImageType = 'image/jpeg';
         try {
           const rendered = await renderNoticeOgImage(
             {
@@ -2110,6 +2109,7 @@ if (fs.existsSync(distDir)) {
       .replace(/(<meta\s+property="og:description"\s+content=")[^"]*(")/i, `$1${safeDesc}$2`)
       .replace(/(<meta\s+property="og:image"\s+content=")[^"]*(")/i, `$1${safeOgImage}$2`)
       .replace(/(<meta\s+property="og:image:secure_url"\s+content=")[^"]*(")/i, `$1${safeOgImage}$2`)
+      .replace(/(<meta\s+property="og:image:type"\s+content=")[^"]*(")/i, `$1${ogImageType}$2`)
       .replace(/(<meta\s+property="og:image:width"\s+content=")[^"]*(")/i, `$1${ogWidth}$2`)
       .replace(/(<meta\s+property="og:image:height"\s+content=")[^"]*(")/i, `$1${ogHeight}$2`)
       .replace(/(<meta\s+property="og:image:alt"\s+content=")[^"]*(")/i, `$1${safeTitle}$2`)
