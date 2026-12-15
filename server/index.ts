@@ -13,6 +13,7 @@ import {
   verifyAdminCredentials,
   verifyAdminToken,
 } from './db.js';
+import { renderNoticeOgImage } from './noticeOgImage.js';
 import type {
   Exam,
   ExamNotice,
@@ -272,7 +273,7 @@ function broadcastLiveUpdate(scope: LiveScope) {
 
 // Keep API responses uncached so live updates always reflect latest DB state
 app.use('/api', (req, res, next) => {
-  if (req.path !== '/live-events') {
+  if (req.path !== '/live-events' && !req.path.startsWith('/og/')) {
     res.setHeader('Cache-Control', 'no-store');
   }
   next();
@@ -1916,6 +1917,66 @@ app.post('/api/admin/restore-snapshot', requireAdmin, (req, res) => {
   }
 });
 
+// Dynamic Notice OG card PNG image for rich link embeds (WhatsApp / Telegram / Discord / etc.)
+app.get('/api/og/notice/:file', async (req, res) => {
+  const noticeId = String(req.params.file || '').replace(/\.png$/i, '').trim();
+  const fallbackNoticeOg = [
+    path.resolve(process.cwd(), 'dist/og-notice.png'),
+    path.resolve(process.cwd(), 'public/og-notice.png'),
+  ].find((p) => fs.existsSync(p));
+
+  if (!noticeId) {
+    if (fallbackNoticeOg) return res.sendFile(fallbackNoticeOg);
+    return res.status(404).end();
+  }
+
+  const noticeRow = db
+    .prepare('SELECT id, title, message, examDateTime, zion, priority, active, updatedAt FROM notices WHERE id = ?')
+    .get(noticeId) as
+    | {
+        id: string;
+        title: string;
+        message: string;
+        examDateTime?: string;
+        zion: string;
+        priority: 'normal' | 'important';
+        active: number;
+        updatedAt?: string;
+      }
+    | undefined;
+
+  if (!noticeRow || !noticeRow.active) {
+    if (fallbackNoticeOg) return res.sendFile(fallbackNoticeOg);
+    return res.status(404).end();
+  }
+
+  try {
+    const settings = getSettings();
+    const orgName = settings.organizationName || 'Exam';
+    const hostDomain = (req.get('host') || 'exam.sni.org.in').split(':')[0];
+    const { png } = await renderNoticeOgImage(
+      {
+        id: noticeRow.id,
+        title: noticeRow.title,
+        message: noticeRow.message || '',
+        examDateTime: noticeRow.examDateTime || '',
+        zion: noticeRow.zion || 'ALL',
+        priority: noticeRow.priority === 'important' ? 'important' : 'normal',
+        updatedAt: noticeRow.updatedAt || '',
+      },
+      orgName,
+      hostDomain
+    );
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.send(png);
+  } catch (err) {
+    console.error('Notice OG image render failed:', err);
+    if (fallbackNoticeOg) return res.sendFile(fallbackNoticeOg);
+    res.status(500).end();
+  }
+});
+
 // Serve built frontend in production with dynamic Open Graph embed metadata
 const distDir = path.resolve(process.cwd(), 'dist');
 if (fs.existsSync(distDir)) {
@@ -1928,7 +1989,7 @@ if (fs.existsSync(distDir)) {
       .replace(/"/g, '&quot;');
 
   app.use(express.static(distDir, { index: false }));
-  app.get('/{*splat}', (req, res, next) => {
+  app.get('/{*splat}', async (req, res, next) => {
     if (req.path.startsWith('/api') || req.path.startsWith('/uploads')) return next();
 
     let html = fs.readFileSync(indexHtmlPath, 'utf8');
@@ -1941,6 +2002,8 @@ if (fs.existsSync(distDir)) {
     const baseUrl = `${hostProto}://${hostHeader}`;
     let ogUrl = `${baseUrl}${req.originalUrl || '/'}`;
     let ogImagePath = '/og-image.png';
+    let ogWidth = 1200;
+    let ogHeight = 630;
 
     const examId = typeof req.query.exam === 'string' ? req.query.exam.trim() : '';
     const applyParam = typeof req.query.apply === 'string' ? req.query.apply.trim() : '';
@@ -1964,11 +2027,21 @@ if (fs.existsSync(distDir)) {
 
     if (noticeId) {
       const noticeRow = db
-        .prepare('SELECT id, title, message, examDateTime, zion, active FROM notices WHERE id = ?')
+        .prepare('SELECT id, title, message, examDateTime, zion, priority, active, updatedAt FROM notices WHERE id = ?')
         .get(noticeId) as
-        | { id?: string; title?: string; message?: string; examDateTime?: string; zion?: string; active?: number }
+        | {
+            id?: string;
+            title?: string;
+            message?: string;
+            examDateTime?: string;
+            zion?: string;
+            priority?: string;
+            active?: number;
+            updatedAt?: string;
+          }
         | undefined;
-      if (noticeRow?.title && noticeRow.active) {
+      ogUrl = `${baseUrl}/?notice=${encodeURIComponent(noticeId)}`;
+      if (noticeRow?.id && noticeRow?.title && noticeRow.active) {
         ogTitle = `${noticeRow.title} — ${orgName}`;
         const parts: string[] = [];
         if (noticeRow.examDateTime) {
@@ -1981,9 +2054,31 @@ if (fs.existsSync(distDir)) {
         if (plainBody) parts.push(plainBody);
         const combined = parts.join(' | ');
         ogDesc = combined ? combined.slice(0, 420) + (combined.length > 420 ? '...' : '') : `Read upcoming exam notice on ${orgName}.`;
+        ogImagePath = `/api/og/notice/${encodeURIComponent(noticeId)}.png${
+          noticeRow.updatedAt ? `?v=${encodeURIComponent(noticeRow.updatedAt)}` : ''
+        }`;
+        try {
+          const rendered = await renderNoticeOgImage(
+            {
+              id: noticeRow.id,
+              title: noticeRow.title,
+              message: noticeRow.message || '',
+              examDateTime: noticeRow.examDateTime || '',
+              zion: noticeRow.zion || 'ALL',
+              priority: noticeRow.priority === 'important' ? 'important' : 'normal',
+              updatedAt: noticeRow.updatedAt || '',
+            },
+            orgName,
+            hostHeader.split(':')[0]
+          );
+          ogWidth = rendered.width;
+          ogHeight = rendered.height;
+        } catch {
+          // Keep default dimensions if render fails
+        }
+      } else {
+        ogImagePath = '/og-notice.png';
       }
-      ogUrl = `${baseUrl}/?notice=${encodeURIComponent(noticeId)}`;
-      ogImagePath = '/og-notice.png';
     } else if (examId) {
       const examRow = db
         .prepare('SELECT title, subtitle FROM exams WHERE id = ?')
@@ -2015,6 +2110,8 @@ if (fs.existsSync(distDir)) {
       .replace(/(<meta\s+property="og:description"\s+content=")[^"]*(")/i, `$1${safeDesc}$2`)
       .replace(/(<meta\s+property="og:image"\s+content=")[^"]*(")/i, `$1${safeOgImage}$2`)
       .replace(/(<meta\s+property="og:image:secure_url"\s+content=")[^"]*(")/i, `$1${safeOgImage}$2`)
+      .replace(/(<meta\s+property="og:image:width"\s+content=")[^"]*(")/i, `$1${ogWidth}$2`)
+      .replace(/(<meta\s+property="og:image:height"\s+content=")[^"]*(")/i, `$1${ogHeight}$2`)
       .replace(/(<meta\s+property="og:image:alt"\s+content=")[^"]*(")/i, `$1${safeTitle}$2`)
       .replace(/(<meta\s+name="twitter:title"\s+content=")[^"]*(")/i, `$1${safeTitle}$2`)
       .replace(/(<meta\s+name="twitter:description"\s+content=")[^"]*(")/i, `$1${safeDesc}$2`)

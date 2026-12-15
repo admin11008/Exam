@@ -52,7 +52,6 @@ export function ParticipantsManager({
     prefix: '',
     memberCode: '',
   });
-  const [phone, setPhone] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
@@ -63,7 +62,6 @@ export function ParticipantsManager({
   const [editName, setEditName] = useState('');
   const [editZion, setEditZion] = useState('');
   const [editCode, setEditCode] = useState('');
-  const [editPhone, setEditPhone] = useState('');
 
   // Bulk import modal
   const [bulkOpen, setBulkOpen] = useState(false);
@@ -178,11 +176,9 @@ export function ParticipantsManager({
         fullName: fullName.trim(),
         zion: chosenZion,
         memberCode: '',
-        phone: phone.trim(),
         active: true,
       });
       setFullName('');
-      setPhone('');
       if (zion === '__NEW__') {
         setZion(chosenZion);
         setCustomZion('');
@@ -213,7 +209,6 @@ export function ParticipantsManager({
         fullName: parts[0] || '',
         zion: parts[1] || bulkDefaultZion,
         memberCode: parts[2] || '',
-        phone: parts[3] || '',
       };
     });
     setSubmitting(true);
@@ -237,7 +232,6 @@ export function ParticipantsManager({
     setEditName(p.fullName);
     setEditZion(p.zion);
     setEditCode(p.memberCode || '');
-    setEditPhone(p.phone || '');
   }
 
   async function saveEdit(id: string) {
@@ -247,7 +241,6 @@ export function ParticipantsManager({
         fullName: editName.trim(),
         zion: editZion.trim(),
         memberCode: editCode.trim(),
-        phone: editPhone.trim(),
       });
       setEditingId(null);
       await onRefresh();
@@ -370,7 +363,6 @@ export function ParticipantsManager({
                   </div>
                   <div className="mt-1 flex items-center gap-2 text-xs text-slate-500">
                     <ZionBadge zion={p.zion} />
-                    {p.phone && <span>{p.phone}</span>}
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
@@ -484,34 +476,22 @@ export function ParticipantsManager({
               )}
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="flex items-center justify-between text-xs font-semibold text-slate-700 mb-1">
-                  <span>Member ID</span>
-                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded">
-                    <Sparkles className="h-2.5 w-2.5" />
-                    Auto ({autoCode.prefix || 'Z'})
-                  </span>
-                </label>
-                <div className="relative">
-                  <input
-                    type="text"
-                    readOnly
-                    value={autoCode.memberCode || 'Auto'}
-                    className="w-full rounded-lg border border-indigo-200 bg-indigo-50/50 px-3 py-2 text-sm font-bold text-indigo-900 font-mono-num cursor-not-allowed focus:outline-none"
-                  />
-                  <Lock className="h-3.5 w-3.5 text-indigo-400 absolute right-2.5 top-1/2 -translate-y-1/2" />
-                </div>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Phone (Optional)</label>
+            <div>
+              <label className="flex items-center justify-between text-xs font-semibold text-slate-700 mb-1">
+                <span>Member ID</span>
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded">
+                  <Sparkles className="h-2.5 w-2.5" />
+                  Auto ({autoCode.prefix || 'Z'})
+                </span>
+              </label>
+              <div className="relative">
                 <input
                   type="text"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder="98480..."
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                  readOnly
+                  value={autoCode.memberCode || 'Auto'}
+                  className="w-full rounded-lg border border-indigo-200 bg-indigo-50/50 px-3 py-2 text-sm font-bold text-indigo-900 font-mono-num cursor-not-allowed focus:outline-none"
                 />
+                <Lock className="h-3.5 w-3.5 text-indigo-400 absolute right-2.5 top-1/2 -translate-y-1/2" />
               </div>
             </div>
 
@@ -629,7 +609,7 @@ export function ParticipantsManager({
                   <th className="py-3 px-4">#</th>
                   <th className="py-3 px-4">Full Name (Dropdown Value)</th>
                   <th className="py-3 px-4">Zion</th>
-                  <th className="py-3 px-4">ID / Phone</th>
+                  <th className="py-3 px-4">Member ID</th>
                   <th className="py-3 px-4">Status</th>
                   <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
@@ -673,28 +653,17 @@ export function ParticipantsManager({
                         </td>
                         <td className="py-3 px-4 text-xs text-slate-600">
                           {isEditing ? (
-                            <div className="flex gap-1">
-                              <input
-                                type="text"
-                                value={editCode}
-                                onChange={(e) => setEditCode(e.target.value)}
-                                placeholder="ID"
-                                className="w-20 rounded border border-indigo-400 px-1.5 py-1 text-xs"
-                              />
-                              <input
-                                type="text"
-                                value={editPhone}
-                                onChange={(e) => setEditPhone(e.target.value)}
-                                placeholder="Phone"
-                                className="w-24 rounded border border-indigo-400 px-1.5 py-1 text-xs"
-                              />
-                            </div>
+                            <input
+                              type="text"
+                              value={editCode}
+                              onChange={(e) => setEditCode(e.target.value)}
+                              placeholder="Member ID"
+                              className="w-24 rounded border border-indigo-400 px-1.5 py-1 text-xs"
+                            />
+                          ) : p.memberCode ? (
+                            <div className="font-mono-num text-slate-700">{p.memberCode}</div>
                           ) : (
-                            <div className="space-y-0.5">
-                              {p.memberCode && <div className="font-mono-num text-slate-700">{p.memberCode}</div>}
-                              {p.phone && <div className="text-slate-400">{p.phone}</div>}
-                              {!p.memberCode && !p.phone && <span className="text-slate-300">—</span>}
-                            </div>
+                            <span className="text-slate-300">—</span>
                           )}
                         </td>
                         <td className="py-3 px-4">
@@ -773,7 +742,7 @@ export function ParticipantsManager({
               </button>
             </div>
             <p className="text-xs text-slate-600">
-              Paste one participant per line. Supported format: <code className="bg-slate-100 px-1 py-0.5 rounded">Full Name, Zion, Member ID, Phone</code> (or just <code className="bg-slate-100 px-1 py-0.5 rounded">Full Name</code> to use the default Zion below).
+              Paste one participant per line. Supported format: <code className="bg-slate-100 px-1 py-0.5 rounded">Full Name, Zion, Member ID</code> (or just <code className="bg-slate-100 px-1 py-0.5 rounded">Full Name</code> to use the default Zion below).
             </p>
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Default Zion (if omitted per line)</label>

@@ -23,7 +23,6 @@ export function MemberApplyView({ organizationName, zions, onDone, onApplied }: 
   const [fullName, setFullName] = useState('');
   const [zion, setZion] = useState('');
   const [customZion, setCustomZion] = useState('');
-  const [phone, setPhone] = useState('');
   const [previewId, setPreviewId] = useState<{ prefix: string; memberCode: string }>({
     prefix: '',
     memberCode: '',
@@ -76,7 +75,6 @@ export function MemberApplyView({ organizationName, zions, onDone, onApplied }: 
       const res = await api.applyAsMember({
         fullName: fullName.trim(),
         zion: effectiveZion,
-        phone: phone.trim(),
       });
       setSubmittedResult(res);
       await onApplied();
@@ -92,7 +90,6 @@ export function MemberApplyView({ organizationName, zions, onDone, onApplied }: 
     setFullName('');
     setZion('');
     setCustomZion('');
-    setPhone('');
     setPreviewId({ prefix: '', memberCode: '' });
     setError('');
   }
@@ -247,37 +244,22 @@ export function MemberApplyView({ organizationName, zions, onDone, onApplied }: 
               )}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="flex items-center justify-between text-xs font-semibold text-slate-700 mb-1.5">
-                  <span>Member ID</span>
-                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded">
-                    <Sparkles className="h-2.5 w-2.5" />
-                    Auto ({previewId.prefix || 'Z'})
-                  </span>
-                </label>
-                <div className="relative">
-                  <input
-                    type="text"
-                    readOnly
-                    value={loadingId ? 'Generating...' : previewId.memberCode || 'Auto'}
-                    className="w-full rounded-xl border border-indigo-200 bg-indigo-50/50 px-3.5 py-2.5 text-sm font-extrabold text-indigo-900 font-mono-num cursor-not-allowed focus:outline-none"
-                  />
-                  <Lock className="h-3.5 w-3.5 text-indigo-400 absolute right-3 top-1/2 -translate-y-1/2" />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Phone (Optional)
-                </label>
+            <div>
+              <label className="flex items-center justify-between text-xs font-semibold text-slate-700 mb-1.5">
+                <span>Member ID</span>
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded">
+                  <Sparkles className="h-2.5 w-2.5" />
+                  Auto ({previewId.prefix || 'Z'})
+                </span>
+              </label>
+              <div className="relative">
                 <input
                   type="text"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder="98480..."
-                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-indigo-500 focus:outline-none"
+                  readOnly
+                  value={loadingId ? 'Generating...' : previewId.memberCode || 'Auto'}
+                  className="w-full rounded-xl border border-indigo-200 bg-indigo-50/50 px-3.5 py-2.5 text-sm font-extrabold text-indigo-900 font-mono-num cursor-not-allowed focus:outline-none"
                 />
+                <Lock className="h-3.5 w-3.5 text-indigo-400 absolute right-3 top-1/2 -translate-y-1/2" />
               </div>
             </div>
 
