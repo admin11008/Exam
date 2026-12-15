@@ -21,7 +21,8 @@ interface MemberApplyViewProps {
 
 export function MemberApplyView({ organizationName, zions, onDone, onApplied }: MemberApplyViewProps) {
   const [fullName, setFullName] = useState('');
-  const [zion, setZion] = useState(zions[0]?.name || 'Zion Central');
+  const [zion, setZion] = useState('');
+  const [customZion, setCustomZion] = useState('');
   const [phone, setPhone] = useState('');
   const [previewId, setPreviewId] = useState<{ prefix: string; memberCode: string }>({
     prefix: '',
@@ -35,18 +36,17 @@ export function MemberApplyView({ organizationName, zions, onDone, onApplied }: 
     requireApproval: boolean;
   } | null>(null);
 
-  useEffect(() => {
-    if (!zion && zions.length > 0) {
-      setZion(zions[0].name);
-    }
-  }, [zions, zion]);
+  const effectiveZion = zion === '__OTHER__' ? customZion.trim() || 'Other' : zion.trim();
 
   useEffect(() => {
-    if (!zion) return;
+    if (!effectiveZion) {
+      setPreviewId({ prefix: '', memberCode: '' });
+      return;
+    }
     let active = true;
     setLoadingId(true);
     api
-      .getNextMemberId(zion)
+      .getNextMemberId(effectiveZion)
       .then((res) => {
         if (active) setPreviewId(res);
       })
@@ -57,7 +57,7 @@ export function MemberApplyView({ organizationName, zions, onDone, onApplied }: 
     return () => {
       active = false;
     };
-  }, [zion]);
+  }, [effectiveZion]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -66,7 +66,7 @@ export function MemberApplyView({ organizationName, zions, onDone, onApplied }: 
       setError('Please enter your Full Name.');
       return;
     }
-    if (!zion.trim()) {
+    if (!zion || !effectiveZion) {
       setError('Please select your Zion.');
       return;
     }
@@ -75,7 +75,7 @@ export function MemberApplyView({ organizationName, zions, onDone, onApplied }: 
     try {
       const res = await api.applyAsMember({
         fullName: fullName.trim(),
-        zion: zion.trim(),
+        zion: effectiveZion,
         phone: phone.trim(),
       });
       setSubmittedResult(res);
@@ -90,11 +90,11 @@ export function MemberApplyView({ organizationName, zions, onDone, onApplied }: 
   function resetForAnother() {
     setSubmittedResult(null);
     setFullName('');
+    setZion('');
+    setCustomZion('');
     setPhone('');
+    setPreviewId({ prefix: '', memberCode: '' });
     setError('');
-    if (zion) {
-      void api.getNextMemberId(zion).then(setPreviewId);
-    }
   }
 
   return (
@@ -218,15 +218,33 @@ export function MemberApplyView({ organizationName, zions, onDone, onApplied }: 
               </label>
               <select
                 value={zion}
-                onChange={(e) => setZion(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-medium focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                onChange={(e) => {
+                  setZion(e.target.value);
+                  if (e.target.value !== '__OTHER__') setCustomZion('');
+                }}
+                className={`w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-medium focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 ${
+                  !zion ? 'text-slate-400' : 'text-slate-900'
+                }`}
               >
-                {zions.map((z) => (
-                  <option key={z.id} value={z.name}>
-                    {z.name}
-                  </option>
-                ))}
+                <option value="">Select</option>
+                {zions
+                  .filter((z) => z.name.trim().toLowerCase() !== 'other')
+                  .map((z) => (
+                    <option key={z.id} value={z.name}>
+                      {z.name}
+                    </option>
+                  ))}
+                <option value="__OTHER__">Other</option>
               </select>
+              {zion === '__OTHER__' && (
+                <input
+                  type="text"
+                  value={customZion}
+                  onChange={(e) => setCustomZion(e.target.value)}
+                  placeholder="Enter your Zion / Place name (optional — defaults to Other)"
+                  className="mt-2.5 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                />
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

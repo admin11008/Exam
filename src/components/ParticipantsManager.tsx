@@ -46,7 +46,7 @@ export function ParticipantsManager({
 
   // Add/Edit participant state
   const [fullName, setFullName] = useState('');
-  const [zion, setZion] = useState(zions[0]?.name || 'Zion Central');
+  const [zion, setZion] = useState('');
   const [customZion, setCustomZion] = useState('');
   const [autoCode, setAutoCode] = useState<{ prefix: string; memberCode: string }>({
     prefix: '',
@@ -73,7 +73,7 @@ export function ParticipantsManager({
   // New Zion inline
   const [newZionName, setNewZionName] = useState('');
 
-  const activeTargetZion = (zion === '__NEW__' ? customZion : zion).trim();
+  const activeTargetZion = (zion === '__NEW__' ? customZion.trim() || 'Other' : zion).trim();
 
   useEffect(() => {
     if (!activeTargetZion) {
@@ -162,13 +162,13 @@ export function ParticipantsManager({
     e.preventDefault();
     setError('');
     setSuccessMsg('');
-    const chosenZion = (zion === '__NEW__' ? customZion : zion).trim();
+    const chosenZion = (zion === '__NEW__' ? customZion.trim() || 'Other' : zion).trim();
     if (!fullName.trim()) {
       setError('Please enter Full Name');
       return;
     }
-    if (!chosenZion) {
-      setError('Please select or enter a Zion');
+    if (!zion || !chosenZion) {
+      setError('Please select a Zion');
       return;
     }
 
@@ -455,22 +455,30 @@ export function ParticipantsManager({
               </label>
               <select
                 value={zion}
-                onChange={(e) => setZion(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                onChange={(e) => {
+                  setZion(e.target.value);
+                  if (e.target.value !== '__NEW__') setCustomZion('');
+                }}
+                className={`w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 ${
+                  !zion ? 'text-slate-400' : 'text-slate-900'
+                }`}
               >
-                {zionOptions.map((z) => (
-                  <option key={z} value={z}>
-                    {z}
-                  </option>
-                ))}
-                <option value="__NEW__">+ Enter New Zion...</option>
+                <option value="">Select</option>
+                {zionOptions
+                  .filter((z) => z.trim().toLowerCase() !== 'other')
+                  .map((z) => (
+                    <option key={z} value={z}>
+                      {z}
+                    </option>
+                  ))}
+                <option value="__NEW__">Other</option>
               </select>
               {zion === '__NEW__' && (
                 <input
                   type="text"
                   value={customZion}
                   onChange={(e) => setCustomZion(e.target.value)}
-                  placeholder="Enter new Zion name"
+                  placeholder="Enter Zion name (optional — defaults to Other)"
                   className="mt-2 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                 />
               )}
