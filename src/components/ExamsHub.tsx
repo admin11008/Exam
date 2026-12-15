@@ -13,6 +13,7 @@ import {
   List,
   Play,
   Plus,
+  RotateCcw,
   Search,
   Table2,
   Trash2,
@@ -39,6 +40,7 @@ interface ExamsHubProps {
   onEditExam: (exam: Exam) => void;
   onDeleteExam: (exam: Exam) => void;
   onTakeExam: (exam: Exam) => void;
+  onPracticeExam: (exam: Exam) => void;
   onViewExamScores: (examId: string) => void;
 }
 
@@ -90,6 +92,7 @@ export function ExamsHub({
   onEditExam,
   onDeleteExam,
   onTakeExam,
+  onPracticeExam,
   onViewExamScores,
 }: ExamsHubProps) {
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
@@ -409,14 +412,27 @@ export function ExamsHub({
                                     </td>
                                     <td className="py-3 px-4 text-right whitespace-nowrap">
                                       <div className="inline-flex items-center gap-1.5">
-                                        <button
-                                          type="button"
-                                          onClick={() => onTakeExam(exam)}
-                                          className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 cursor-pointer"
-                                        >
-                                          <Play className="h-3 w-3" />
-                                          {st === 'live' ? 'Start' : 'Open'}
-                                        </button>
+                                        {st === 'ended' && exam.status === 'published' && (
+                                          <button
+                                            type="button"
+                                            onClick={() => onPracticeExam(exam)}
+                                            className="inline-flex items-center gap-1 rounded-lg bg-teal-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-700 cursor-pointer"
+                                            title="Try as Practice Test (not added to scores)"
+                                          >
+                                            <RotateCcw className="h-3 w-3" />
+                                            Practice Test
+                                          </button>
+                                        )}
+                                        {(st !== 'ended' || isAdmin) && (
+                                          <button
+                                            type="button"
+                                            onClick={() => onTakeExam(exam)}
+                                            className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 cursor-pointer"
+                                          >
+                                            <Play className="h-3 w-3" />
+                                            {st === 'live' ? 'Start' : isAdmin ? 'Preview' : 'Open'}
+                                          </button>
+                                        )}
                                         <button
                                           type="button"
                                           onClick={() => copyLink(exam.id)}
@@ -531,14 +547,27 @@ export function ExamsHub({
                                     </button>
                                   </>
                                 )}
-                                <button
-                                  type="button"
-                                  onClick={() => onTakeExam(exam)}
-                                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 cursor-pointer"
-                                >
-                                  <Play className="h-3.5 w-3.5" />
-                                  {st === 'live' ? 'Take Exam' : isAdmin ? 'Preview' : 'Open'}
-                                </button>
+                                {st === 'ended' && exam.status === 'published' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onPracticeExam(exam)}
+                                    className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700 cursor-pointer"
+                                    title="Try as Practice Test (not added to scores)"
+                                  >
+                                    <RotateCcw className="h-3.5 w-3.5" />
+                                    Practice Test
+                                  </button>
+                                )}
+                                {(st !== 'ended' || isAdmin) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onTakeExam(exam)}
+                                    className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 cursor-pointer"
+                                  >
+                                    <Play className="h-3.5 w-3.5" />
+                                    {st === 'live' ? 'Take Exam' : isAdmin ? 'Preview' : 'Open'}
+                                  </button>
+                                )}
                               </div>
                             </div>
                           );
@@ -648,14 +677,29 @@ export function ExamsHub({
                                   )}
                                 </div>
 
-                                <button
-                                  type="button"
-                                  onClick={() => onTakeExam(exam)}
-                                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700 cursor-pointer"
-                                >
-                                  <Play className="h-3.5 w-3.5" />
-                                  {st === 'live' ? 'Take Exam' : isAdmin ? 'Preview' : 'View'}
-                                </button>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  {st === 'ended' && exam.status === 'published' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onPracticeExam(exam)}
+                                      className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-teal-700 cursor-pointer"
+                                      title="Try as Practice Test (not added to scores)"
+                                    >
+                                      <RotateCcw className="h-3.5 w-3.5" />
+                                      Practice Test
+                                    </button>
+                                  )}
+                                  {(st !== 'ended' || isAdmin) && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onTakeExam(exam)}
+                                      className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700 cursor-pointer"
+                                    >
+                                      <Play className="h-3.5 w-3.5" />
+                                      {st === 'live' ? 'Take Exam' : isAdmin ? 'Preview' : 'View'}
+                                    </button>
+                                  )}
+                                </div>
                               </div>
                             </div>
                           );

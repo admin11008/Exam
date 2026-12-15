@@ -113,6 +113,7 @@ export interface SubmissionWithDetails extends Submission {
   details: SubmissionAnswerDetail[];
   resultsLocked?: boolean;
   resultDateTime?: string;
+  isPractice?: boolean;
 }
 
 export interface ScoreCell {

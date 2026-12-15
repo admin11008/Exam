@@ -84,6 +84,7 @@ export function App() {
   // Builder / Runner / Apply / Notice active states
   const [buildingExam, setBuildingExam] = useState<Exam | null | 'new'>(null);
   const [runningExamId, setRunningExamId] = useState<string | null>(null);
+  const [runningExamPractice, setRunningExamPractice] = useState<boolean>(false);
   const [viewingNoticeId, setViewingNoticeId] = useState<string | null>(null);
   const [applyViewOpen, setApplyViewOpen] = useState<boolean>(false);
   const [scoreboardExamFilter, setScoreboardExamFilter] = useState<string | undefined>(undefined);
@@ -201,6 +202,7 @@ export function App() {
       setApplyViewOpen(true);
     } else if (examParam) {
       setIsAdmin(false);
+      setRunningExamPractice(sp.get('practice') === '1' || sp.get('practice') === 'true');
       setRunningExamId(examParam);
     } else if (noticeParam) {
       setViewingNoticeId(noticeParam);
@@ -321,6 +323,7 @@ export function App() {
   function navigateToTab(nextTab: ActiveTab) {
     setBuildingExam(null);
     setRunningExamId(null);
+    setRunningExamPractice(false);
     setViewingNoticeId(null);
     setApplyViewOpen(false);
     if (window.location.search) window.history.replaceState({}, '', '/');
@@ -330,6 +333,7 @@ export function App() {
 
   async function handleOpenNewExam() {
     setRunningExamId(null);
+    setRunningExamPractice(false);
     setViewingNoticeId(null);
     if (window.location.search.includes('notice=')) window.history.replaceState({}, '', '/');
     setBuildingExam('new');
@@ -339,6 +343,7 @@ export function App() {
   async function handleEditExam(exam: Exam) {
     const full = await api.getExam(exam.id, false);
     setRunningExamId(null);
+    setRunningExamPractice(false);
     setViewingNoticeId(null);
     setBuildingExam(full);
     setTab('exams');
@@ -353,12 +358,21 @@ export function App() {
   function handleTakeExam(exam: Exam) {
     setBuildingExam(null);
     setViewingNoticeId(null);
+    setRunningExamPractice(false);
+    setRunningExamId(exam.id);
+  }
+
+  function handlePracticeExam(exam: Exam) {
+    setBuildingExam(null);
+    setViewingNoticeId(null);
+    setRunningExamPractice(true);
     setRunningExamId(exam.id);
   }
 
   function handleViewExamScores(examId: string) {
     setBuildingExam(null);
     setRunningExamId(null);
+    setRunningExamPractice(false);
     setViewingNoticeId(null);
     setScoreboardExamFilter(examId);
     setTab('scoreboard');
@@ -618,9 +632,11 @@ export function App() {
             examId={runningExamId}
             participants={participants}
             isAdmin={isAdmin}
+            initialPracticeMode={runningExamPractice}
             liveRevision={liveRevision}
             onBack={async () => {
               setRunningExamId(null);
+              setRunningExamPractice(false);
               if (window.location.search.includes('exam=')) {
                 window.history.replaceState({}, '', '/');
               }
@@ -628,6 +644,7 @@ export function App() {
             }}
             onViewScoreboard={async () => {
               setRunningExamId(null);
+              setRunningExamPractice(false);
               if (window.location.search.includes('exam=')) {
                 window.history.replaceState({}, '', '/');
               }
@@ -680,6 +697,7 @@ export function App() {
             onEditExam={handleEditExam}
             onDeleteExam={handleDeleteExam}
             onTakeExam={handleTakeExam}
+            onPracticeExam={handlePracticeExam}
             onViewExamScores={handleViewExamScores}
           />
         ) : tab === 'scoreboard' ? (

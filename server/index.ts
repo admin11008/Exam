@@ -955,6 +955,60 @@ app.delete('/api/exams/:id', requireAdmin, (req, res) => {
   res.json({ deleted: true });
 });
 
+// Shared helper to grade exam answers without duplicating logic between real & practice submit
+function gradeExamQuestions(exam: Exam, answers: Record<string, string[]>) {
+  const qRows = db
+    .prepare('SELECT * FROM questions WHERE examId = ? ORDER BY orderIndex ASC')
+    .all(exam.id) as Record<string, unknown>[];
+  const questions = qRows.map((r) => rowToQuestion(r, false));
+
+  let score = 0;
+  let maxScore = 0;
+  let correctCount = 0;
+
+  const details: SubmissionAnswerDetail[] = questions.map((q) => {
+    maxScore += q.points;
+    const selected = Array.isArray(answers[q.id]) ? answers[q.id].map(String) : [];
+    const correctIds = q.options.filter((o) => o.isCorrect).map((o) => o.id);
+    const selectedSet = new Set(selected);
+    const correctSet = new Set(correctIds);
+
+    const isCorrect =
+      selectedSet.size === correctSet.size && [...correctSet].every((id) => selectedSet.has(id));
+
+    const pointsEarned = isCorrect ? q.points : 0;
+    if (isCorrect) {
+      score += q.points;
+      correctCount += 1;
+    }
+
+    return {
+      questionId: q.id,
+      questionText: q.text,
+      pointsEarned,
+      maxPoints: q.points,
+      selectedOptionIds: selected,
+      correctOptionIds: correctIds,
+      isCorrect,
+      explanation: q.explanation,
+      options: q.options,
+    };
+  });
+
+  const percentage = maxScore > 0 ? Math.round((score / maxScore) * 1000) / 10 : 0;
+  const passed = percentage >= exam.passingPercent;
+
+  return {
+    totalQuestions: questions.length,
+    score,
+    maxScore,
+    correctCount,
+    percentage,
+    passed,
+    details,
+  };
+}
+
 // Submit Exam
 app.post('/api/exams/:id/submit', (req, res) => {
   const examRow = db.prepare('SELECT * FROM exams WHERE id = ?').get(req.params.id) as
@@ -1020,47 +1074,8 @@ app.post('/api/exams/:id/submit', (req, res) => {
     }
   }
 
-  const qRows = db
-    .prepare('SELECT * FROM questions WHERE examId = ? ORDER BY orderIndex ASC')
-    .all(exam.id) as Record<string, unknown>[];
-  const questions = qRows.map((r) => rowToQuestion(r, false));
-
   const answers = (req.body?.answers ?? {}) as Record<string, string[]>;
-  let score = 0;
-  let maxScore = 0;
-  let correctCount = 0;
-
-  const details: SubmissionAnswerDetail[] = questions.map((q) => {
-    maxScore += q.points;
-    const selected = Array.isArray(answers[q.id]) ? answers[q.id].map(String) : [];
-    const correctIds = q.options.filter((o) => o.isCorrect).map((o) => o.id);
-    const selectedSet = new Set(selected);
-    const correctSet = new Set(correctIds);
-
-    const isCorrect =
-      selectedSet.size === correctSet.size && [...correctSet].every((id) => selectedSet.has(id));
-
-    const pointsEarned = isCorrect ? q.points : 0;
-    if (isCorrect) {
-      score += q.points;
-      correctCount += 1;
-    }
-
-    return {
-      questionId: q.id,
-      questionText: q.text,
-      pointsEarned,
-      maxPoints: q.points,
-      selectedOptionIds: selected,
-      correctOptionIds: correctIds,
-      isCorrect,
-      explanation: q.explanation,
-      options: q.options,
-    };
-  });
-
-  const percentage = maxScore > 0 ? Math.round((score / maxScore) * 1000) / 10 : 0;
-  const passed = percentage >= exam.passingPercent;
+  const graded = gradeExamQuestions(exam, answers);
   const submittedAt = new Date().toISOString();
   const startedAt = String(req.body?.startedAt || submittedAt);
   const durationSeconds = Math.max(0, Math.round(Number(req.body?.durationSeconds ?? 0) || 0));
@@ -1080,12 +1095,12 @@ app.post('/api/exams/:id/submit', (req, res) => {
     participant.fullName,
     participant.zion,
     JSON.stringify(answers),
-    score,
-    maxScore,
-    percentage,
-    passed ? 1 : 0,
-    correctCount,
-    questions.length,
+    graded.score,
+    graded.maxScore,
+    graded.percentage,
+    graded.passed ? 1 : 0,
+    graded.correctCount,
+    graded.totalQuestions,
     startedAt,
     submittedAt,
     durationSeconds
@@ -1105,22 +1120,86 @@ app.post('/api/exams/:id/submit', (req, res) => {
     participantName: participant.fullName,
     zion: participant.zion,
     answers: resultsLocked ? {} : answers,
-    score: resultsLocked ? 0 : score,
-    maxScore,
-    percentage: resultsLocked ? 0 : percentage,
-    passed: resultsLocked ? false : passed,
-    correctCount: resultsLocked ? 0 : correctCount,
-    totalQuestions: questions.length,
+    score: resultsLocked ? 0 : graded.score,
+    maxScore: graded.maxScore,
+    percentage: resultsLocked ? 0 : graded.percentage,
+    passed: resultsLocked ? false : graded.passed,
+    correctCount: resultsLocked ? 0 : graded.correctCount,
+    totalQuestions: graded.totalQuestions,
     startedAt,
     submittedAt,
     durationSeconds,
-    details: resultsLocked ? [] : details,
+    details: resultsLocked ? [] : graded.details,
     resultsLocked,
     resultDateTime: exam.resultDateTime || '',
   };
 
   broadcastLiveUpdate('submissions');
   res.status(201).json(result);
+});
+
+// Practice Test Submit (ONLY allowed after exam end time; NEVER saved to submissions/scores)
+app.post('/api/exams/:id/practice-submit', (req, res) => {
+  const examRow = db.prepare('SELECT * FROM exams WHERE id = ?').get(req.params.id) as
+    | Record<string, unknown>
+    | undefined;
+  if (!examRow) {
+    res.status(404).json({ error: 'Exam not found' });
+    return;
+  }
+  const exam = rowToExam(examRow);
+
+  if (exam.status !== 'published') {
+    res.status(403).json({ error: 'Practice Test is only available for published exams after they end.' });
+    return;
+  }
+
+  const tzOffset = getSafeTzOffset(req.body?.tzOffsetMinutes);
+  const end = parseAppDateTime(exam.endDateTime, tzOffset);
+  if (Number.isNaN(end.getTime()) || Date.now() <= end.getTime()) {
+    res.status(403).json({ error: 'Practice Test is only available after the exam window has ended.' });
+    return;
+  }
+
+  const rawParticipantId = String(req.body?.participantId ?? '').trim();
+  const participantRow = rawParticipantId
+    ? (db.prepare('SELECT * FROM participants WHERE id = ?').get(rawParticipantId) as
+        | Record<string, unknown>
+        | undefined)
+    : undefined;
+  const participant = participantRow ? rowToParticipant(participantRow) : null;
+
+  const answers = (req.body?.answers ?? {}) as Record<string, string[]>;
+  const graded = gradeExamQuestions(exam, answers);
+  const submittedAt = new Date().toISOString();
+  const startedAt = String(req.body?.startedAt || submittedAt);
+  const durationSeconds = Math.max(0, Math.round(Number(req.body?.durationSeconds ?? 0) || 0));
+
+  const practiceResult: SubmissionWithDetails = {
+    id: `practice-${crypto.randomUUID()}`,
+    examId: exam.id,
+    examTitle: exam.title,
+    examDate: exam.startDateTime.slice(0, 10),
+    participantId: participant?.id || 'practice',
+    participantName: participant?.fullName || 'Practice Attempt',
+    zion: participant?.zion || 'Practice',
+    answers,
+    score: graded.score,
+    maxScore: graded.maxScore,
+    percentage: graded.percentage,
+    passed: graded.passed,
+    correctCount: graded.correctCount,
+    totalQuestions: graded.totalQuestions,
+    startedAt,
+    submittedAt,
+    durationSeconds,
+    details: graded.details,
+    resultsLocked: false,
+    resultDateTime: exam.resultDateTime || '',
+    isPractice: true,
+  };
+
+  res.json(practiceResult);
 });
 
 // Check participant submission status for a given exam

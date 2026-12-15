@@ -9,6 +9,7 @@ import {
   ChevronDown,
   Clock,
   Info,
+  RotateCcw,
   Search,
   Send,
   ShieldAlert,
@@ -26,6 +27,7 @@ interface ExamRunnerProps {
   examId: string;
   participants: Participant[];
   isAdmin: boolean;
+  initialPracticeMode?: boolean;
   liveRevision?: number;
   onBack: () => void;
   onViewScoreboard: () => void;
@@ -51,10 +53,19 @@ function shuffleArray<T>(arr: T[]): T[] {
   return copy;
 }
 
-export function ExamRunner({ examId, participants, isAdmin, liveRevision = 0, onBack, onViewScoreboard }: ExamRunnerProps) {
+export function ExamRunner({
+  examId,
+  participants,
+  isAdmin,
+  initialPracticeMode = false,
+  liveRevision = 0,
+  onBack,
+  onViewScoreboard,
+}: ExamRunnerProps) {
   const [exam, setExam] = useState<Exam | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const [practiceActive, setPracticeActive] = useState(initialPracticeMode);
 
   const [selectedParticipantId, setSelectedParticipantId] = useState('');
   const [nameDropdownOpen, setNameDropdownOpen] = useState(false);
@@ -69,7 +80,7 @@ export function ExamRunner({ examId, participants, isAdmin, liveRevision = 0, on
   } | null>(null);
 
   const [answers, setAnswers] = useState<Record<string, string[]>>({});
-  const [startedAt] = useState(() => new Date().toISOString());
+  const [startedAt, setStartedAt] = useState(() => new Date().toISOString());
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [soundEnabled, setSoundEnabled] = useState(true);
@@ -184,6 +195,10 @@ export function ExamRunner({ examId, participants, isAdmin, liveRevision = 0, on
   }, []);
 
   useEffect(() => {
+    setPracticeActive(initialPracticeMode);
+  }, [examId, initialPracticeMode]);
+
+  useEffect(() => {
     let active = true;
     setLoading(true);
     setLoadError('');
@@ -191,6 +206,8 @@ export function ExamRunner({ examId, participants, isAdmin, liveRevision = 0, on
     setAnswers({});
     setSelectedParticipantId('');
     setAlreadySubmitted(null);
+    setElapsedSeconds(0);
+    setStartedAt(new Date().toISOString());
 
     api
       .getExam(examId, true)
@@ -256,9 +273,16 @@ export function ExamRunner({ examId, participants, isAdmin, liveRevision = 0, on
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [liveRevision]);
 
-  // Check if selected participant already submitted
+  const isPracticeMode = Boolean(
+    practiceActive &&
+      exam &&
+      exam.status === 'published' &&
+      getExamWindowState(exam, new Date(nowMs)) === 'ended'
+  );
+
+  // Check if selected participant already submitted (skipped in Practice Mode)
   useEffect(() => {
-    if (!exam || !selectedParticipantId) {
+    if (!exam || !selectedParticipantId || isPracticeMode) {
       setAlreadySubmitted(null);
       return;
     }
@@ -279,7 +303,7 @@ export function ExamRunner({ examId, participants, isAdmin, liveRevision = 0, on
     return () => {
       active = false;
     };
-  }, [exam, selectedParticipantId]);
+  }, [exam, selectedParticipantId, isPracticeMode]);
 
   // Timer tick
   useEffect(() => {
@@ -298,11 +322,11 @@ export function ExamRunner({ examId, participants, isAdmin, liveRevision = 0, on
 
   const windowRemainingSeconds = useMemo(() => {
     if (!exam?.endDateTime) return null;
-    if (isAdmin && startedOutsideLiveWindow) return null;
+    if (isPracticeMode || (isAdmin && startedOutsideLiveWindow)) return null;
     const endMs = new Date(exam.endDateTime).getTime();
     if (Number.isNaN(endMs)) return null;
     return Math.max(0, Math.ceil((endMs - nowMs) / 1000));
-  }, [exam?.endDateTime, isAdmin, startedOutsideLiveWindow, nowMs]);
+  }, [exam?.endDateTime, isPracticeMode, isAdmin, startedOutsideLiveWindow, nowMs]);
 
   const limitRemainingSeconds = useMemo(() => {
     if (!exam?.timeLimitMinutes) return null;
@@ -368,9 +392,14 @@ export function ExamRunner({ examId, participants, isAdmin, liveRevision = 0, on
     }
   }, [remainingSeconds, soundEnabled, exam, result, alreadySubmitted]);
 
-  // Auto-submit when timer hits 0 if participant selected
+  // Auto-submit when timer hits 0 if participant selected (or anytime in Practice Mode)
   useEffect(() => {
-    if (remainingSeconds === 0 && selectedParticipantId && !alreadySubmitted && !result && !submitting) {
+    if (
+      remainingSeconds === 0 &&
+      (isPracticeMode || (selectedParticipantId && !alreadySubmitted)) &&
+      !result &&
+      !submitting
+    ) {
       void handleSubmit(true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -392,11 +421,22 @@ export function ExamRunner({ examId, participants, isAdmin, liveRevision = 0, on
     });
   }
 
+  function resetForPracticeRetry() {
+    setResult(null);
+    setAnswers({});
+    setElapsedSeconds(0);
+    setStartedAt(new Date().toISOString());
+    setConfirmUnanswered(null);
+    setSubmitError('');
+    lastAlertSecondRef.current = null;
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
   async function handleSubmit(auto = false) {
     if (!exam) return;
     setSubmitError('');
 
-    if (!selectedParticipantId) {
+    if (!isPracticeMode && !selectedParticipantId) {
       setConfirmUnanswered(null);
       setSubmitError('Please select your Full Name from the dropdown at the top before submitting.');
       dropdownRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -414,14 +454,22 @@ export function ExamRunner({ examId, participants, isAdmin, liveRevision = 0, on
     setSubmitting(true);
     try {
       const windowState = getExamWindowState(exam);
-      const res = await api.submitExam(exam.id, {
-        participantId: selectedParticipantId,
-        answers,
-        startedAt,
-        durationSeconds: elapsedSeconds,
-        adminOverride: isAdmin && windowState !== 'live',
-        tzOffsetMinutes: new Date().getTimezoneOffset(),
-      });
+      const res = isPracticeMode
+        ? await api.practiceSubmitExam(exam.id, {
+            participantId: selectedParticipantId || undefined,
+            answers,
+            startedAt,
+            durationSeconds: elapsedSeconds,
+            tzOffsetMinutes: new Date().getTimezoneOffset(),
+          })
+        : await api.submitExam(exam.id, {
+            participantId: selectedParticipantId,
+            answers,
+            startedAt,
+            durationSeconds: elapsedSeconds,
+            adminOverride: isAdmin && windowState !== 'live',
+            tzOffsetMinutes: new Date().getTimezoneOffset(),
+          });
       setResult(res);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
@@ -455,39 +503,57 @@ export function ExamRunner({ examId, participants, isAdmin, liveRevision = 0, on
     );
   }
 
-  const windowState = getExamWindowState(exam);
+  const windowState = getExamWindowState(exam, new Date(nowMs));
   const questions = exam.questions || [];
   const totalPoints = questions.reduce((s, q) => s + q.points, 0);
   const answeredCount = questions.filter((q) => (answers[q.id]?.length ?? 0) > 0).length;
-  const isBlockedByWindow = windowState !== 'live' && !isAdmin;
+  const isBlockedByWindow = !isPracticeMode && windowState !== 'live' && !isAdmin;
 
   // Result View
   if (result) {
+    const isPracticeResult = Boolean(result.isPractice);
+    const showDetailedReview = isPracticeResult || (!result.resultsLocked && exam.showResultImmediately);
     return (
       <div className="max-w-3xl mx-auto space-y-6 pb-16">
         <div className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
-          <div className={`h-2.5 ${result.passed ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+          <div className={`h-2.5 ${isPracticeResult ? 'bg-teal-500' : result.passed ? 'bg-emerald-500' : 'bg-amber-500'}`} />
           <div className="p-6 sm:p-8 text-center space-y-4">
             <div
               className={`mx-auto flex h-16 w-16 items-center justify-center rounded-2xl ${
-                result.passed ? 'bg-emerald-50 text-emerald-600' : 'bg-amber-50 text-amber-600'
+                isPracticeResult
+                  ? 'bg-teal-50 text-teal-600'
+                  : result.passed
+                    ? 'bg-emerald-50 text-emerald-600'
+                    : 'bg-amber-50 text-amber-600'
               }`}
             >
-              <Award className="h-9 w-9" />
+              {isPracticeResult ? <RotateCcw className="h-9 w-9" /> : <Award className="h-9 w-9" />}
             </div>
             <div>
-              <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                Exam Submitted Successfully
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold uppercase tracking-wider ${
+                  isPracticeResult
+                    ? 'bg-teal-50 text-teal-700 border border-teal-200'
+                    : 'text-slate-500'
+                }`}
+              >
+                {isPracticeResult ? 'Practice Test Completed · Score Not Saved' : 'Exam Submitted Successfully'}
               </span>
               <h2 className="text-2xl font-extrabold text-slate-900 mt-1">{exam.title}</h2>
-              <div className="mt-2 flex items-center justify-center gap-2 text-sm text-slate-600">
-                <span className="font-semibold text-slate-900">{result.participantName}</span>
-                <span>·</span>
-                <ZionBadge zion={result.zion} />
-              </div>
+              {isPracticeResult ? (
+                <p className="mt-2 text-xs text-teal-700 font-medium">
+                  This was a practice attempt only. Your result is not added to the Scoreboard. Review correct and wrong answers below.
+                </p>
+              ) : (
+                <div className="mt-2 flex items-center justify-center gap-2 text-sm text-slate-600">
+                  <span className="font-semibold text-slate-900">{result.participantName}</span>
+                  <span>·</span>
+                  <ZionBadge zion={result.zion} />
+                </div>
+              )}
             </div>
 
-            {result.resultsLocked ? (
+            {!isPracticeResult && result.resultsLocked ? (
               <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950 space-y-1">
                 <div className="font-bold">Answers Recorded — Results Scheduled</div>
                 <p className="text-xs text-amber-800">
@@ -495,10 +561,10 @@ export function ExamRunner({ examId, participants, isAdmin, liveRevision = 0, on
                   <strong>{formatDateTime(result.resultDateTime || exam.resultDateTime || '')}</strong>.
                 </p>
               </div>
-            ) : exam.showResultImmediately ? (
+            ) : isPracticeResult || exam.showResultImmediately ? (
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4">
                 <div className="rounded-xl bg-indigo-50 p-3.5 border border-indigo-100">
-                  <div className="text-xs text-indigo-700 font-medium">Score</div>
+                  <div className="text-xs text-indigo-700 font-medium">{isPracticeResult ? 'Practice Score' : 'Score'}</div>
                   <div className="text-2xl font-extrabold text-indigo-900 font-mono-num">
                     {result.score} <span className="text-sm font-semibold text-indigo-500">/ {result.maxScore}</span>
                   </div>
@@ -534,18 +600,29 @@ export function ExamRunner({ examId, participants, isAdmin, liveRevision = 0, on
               >
                 Back to Exams
               </button>
-              <button
-                type="button"
-                onClick={onViewScoreboard}
-                className="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 cursor-pointer"
-              >
-                View Date-by-Date Score
-              </button>
+              {isPracticeResult ? (
+                <button
+                  type="button"
+                  onClick={resetForPracticeRetry}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-teal-700 cursor-pointer"
+                >
+                  <RotateCcw className="h-4 w-4" />
+                  Try Practice Again
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onViewScoreboard}
+                  className="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 cursor-pointer"
+                >
+                  View Date-by-Date Score
+                </button>
+              )}
             </div>
           </div>
         </div>
 
-        {!result.resultsLocked && exam.showResultImmediately && (
+        {showDetailedReview && (
           <div className="space-y-3">
             <h3 className="text-sm font-bold uppercase tracking-wider text-slate-500">Question Review</h3>
             {result.details.map((d, idx) => (
@@ -715,6 +792,19 @@ export function ExamRunner({ examId, participants, isAdmin, liveRevision = 0, on
           </div>
 
           {/* Searchable Full Name Select + Auto-Filled Zion */}
+          {isPracticeMode ? (
+            <div className="rounded-xl border border-teal-200 bg-teal-50/70 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-teal-800">
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Practice Test Mode
+                </div>
+                <p className="text-xs text-teal-900">
+                  For practice only. Scores are <strong>not added</strong> to the Scoreboard. Submit when finished to review all correct and wrong answers.
+                </p>
+              </div>
+            </div>
+          ) : (
           <div className="rounded-xl border border-indigo-100 bg-indigo-50/30 p-4 space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div ref={dropdownRef} className="relative">
@@ -822,11 +912,12 @@ export function ExamRunner({ examId, participants, isAdmin, liveRevision = 0, on
               </div>
             )}
           </div>
+          )}
         </div>
       </div>
 
       {isBlockedByWindow ? (
-        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-6 text-center space-y-2">
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-6 text-center space-y-3">
           <ShieldAlert className="h-8 w-8 text-amber-600 mx-auto" />
           <div className="text-sm font-bold text-amber-950">
             {windowState === 'upcoming'
@@ -838,6 +929,25 @@ export function ExamRunner({ examId, participants, isAdmin, liveRevision = 0, on
           <p className="text-xs text-amber-800">
             Scheduled window: {formatDateTime(exam.startDateTime)} — {formatDateTime(exam.endDateTime)}
           </p>
+          {windowState === 'ended' && exam.status === 'published' && (
+            <div className="pt-2 space-y-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setPracticeActive(true);
+                  setElapsedSeconds(0);
+                  setStartedAt(new Date().toISOString());
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-4 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-teal-700 cursor-pointer"
+              >
+                <RotateCcw className="h-4 w-4" />
+                Start Practice Test
+              </button>
+              <p className="text-[11px] text-amber-800">
+                Practice mode only — score will not be saved to the scoreboard.
+              </p>
+            </div>
+          )}
         </div>
       ) : (
         <>
@@ -847,7 +957,7 @@ export function ExamRunner({ examId, participants, isAdmin, liveRevision = 0, on
             </div>
           )}
 
-          {windowState !== 'live' && isAdmin && (
+          {windowState !== 'live' && isAdmin && !isPracticeMode && (
             <div className="rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-xs text-indigo-800">
               <strong>Admin Preview Mode:</strong> This exam is currently <em>{windowState}</em>, so regular students cannot submit, but Admin override is enabled for testing.
             </div>
@@ -942,30 +1052,40 @@ export function ExamRunner({ examId, participants, isAdmin, liveRevision = 0, on
                 <div className="font-semibold text-slate-900">
                   Progress: {answeredCount} of {questions.length} Questions Answered
                 </div>
-                <div>
-                  Submitting as:{' '}
-                  <strong className="text-indigo-700">
-                    {selectedParticipant ? `${selectedParticipant.fullName} (${selectedParticipant.zion})` : 'No participant selected'}
-                  </strong>
-                </div>
+                {isPracticeMode ? (
+                  <div className="text-teal-700 font-semibold">
+                    Practice Test · Score will NOT be saved
+                  </div>
+                ) : (
+                  <div>
+                    Submitting as:{' '}
+                    <strong className="text-indigo-700">
+                      {selectedParticipant ? `${selectedParticipant.fullName} (${selectedParticipant.zion})` : 'No participant selected'}
+                    </strong>
+                  </div>
+                )}
               </div>
 
               <button
                 type="button"
                 onClick={() => handleSubmit(false)}
-                disabled={submitting || Boolean(alreadySubmitted)}
+                disabled={submitting || (!isPracticeMode && Boolean(alreadySubmitted))}
                 className={`w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl px-7 py-3 text-sm font-bold text-white shadow-sm disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition ${
                   confirmUnanswered !== null
                     ? 'bg-amber-600 hover:bg-amber-700'
-                    : 'bg-emerald-600 hover:bg-emerald-700'
+                    : isPracticeMode
+                      ? 'bg-teal-600 hover:bg-teal-700'
+                      : 'bg-emerald-600 hover:bg-emerald-700'
                 }`}
               >
                 <Send className="h-4 w-4" />
                 {submitting
-                  ? 'Submitting Exam...'
+                  ? 'Submitting...'
                   : confirmUnanswered !== null
                     ? 'Confirm & Submit'
-                    : 'Submit Exam'}
+                    : isPracticeMode
+                      ? 'Submit Practice Test'
+                      : 'Submit Exam'}
               </button>
             </div>
           </div>

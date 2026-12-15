@@ -157,6 +157,21 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  practiceSubmitExam: (
+    examId: string,
+    payload: {
+      participantId?: string;
+      answers: Record<string, string[]>;
+      startedAt: string;
+      durationSeconds: number;
+      tzOffsetMinutes?: number;
+    }
+  ) =>
+    request<SubmissionWithDetails>(`/api/exams/${examId}/practice-submit`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   getSubmissions: (query: ScoreboardQuery = {}) =>
     request<Submission[]>(`/api/submissions${toQueryString(query as Record<string, string | boolean | undefined>)}`),
   getSubmissionDetails: (id: string) => request<SubmissionWithDetails>(`/api/submissions/${id}`),
