@@ -1609,6 +1609,7 @@ if (fs.existsSync(distDir)) {
     const hostHeader = req.get('host') || 'exam.sni.org.in';
     const baseUrl = `${hostProto}://${hostHeader}`;
     let ogUrl = `${baseUrl}${req.originalUrl || '/'}`;
+    let ogImagePath = '/og-image.png';
 
     const examId = typeof req.query.exam === 'string' ? req.query.exam.trim() : '';
     const applyParam = typeof req.query.apply === 'string' ? req.query.apply.trim() : '';
@@ -1624,15 +1625,16 @@ if (fs.existsSync(distDir)) {
       ogUrl = `${baseUrl}/?exam=${encodeURIComponent(examId)}`;
     } else if (applyParam === '1' || applyParam === 'true' || applyParam === 'member') {
       ogTitle = `Member Registration — ${orgName}`;
-      ogDesc = `Apply as a member and get your Zion Member ID on ${orgName}.`;
+      ogDesc = `Select your Zion & enter your Full Name to get your official Zion Member ID.`;
       ogUrl = `${baseUrl}/?apply=1`;
+      ogImagePath = '/og-apply.png';
     }
 
     const safeTitle = escapeMetaAttr(ogTitle);
     const safeDesc = escapeMetaAttr(ogDesc);
     const safeUrl = escapeMetaAttr(ogUrl);
     const safeOrg = escapeMetaAttr(orgName);
-    const safeOgImage = escapeMetaAttr(`${baseUrl}/og-image.png`);
+    const safeOgImage = escapeMetaAttr(`${baseUrl}${ogImagePath}`);
 
     html = html
       .replace(/<title>[\s\S]*?<\/title>/i, `<title>${safeTitle}</title>`)
@@ -1643,6 +1645,7 @@ if (fs.existsSync(distDir)) {
       .replace(/(<meta\s+property="og:description"\s+content=")[^"]*(")/i, `$1${safeDesc}$2`)
       .replace(/(<meta\s+property="og:image"\s+content=")[^"]*(")/i, `$1${safeOgImage}$2`)
       .replace(/(<meta\s+property="og:image:secure_url"\s+content=")[^"]*(")/i, `$1${safeOgImage}$2`)
+      .replace(/(<meta\s+property="og:image:alt"\s+content=")[^"]*(")/i, `$1${safeTitle}$2`)
       .replace(/(<meta\s+name="twitter:title"\s+content=")[^"]*(")/i, `$1${safeTitle}$2`)
       .replace(/(<meta\s+name="twitter:description"\s+content=")[^"]*(")/i, `$1${safeDesc}$2`)
       .replace(/(<meta\s+name="twitter:image"\s+content=")[^"]*(")/i, `$1${safeOgImage}$2`);

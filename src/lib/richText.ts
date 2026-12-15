@@ -226,6 +226,8 @@ export function buildEmbedHtml(info: ParsedEmbedInfo): string {
   let cardTitle = info.domain;
   let cardSubtitle = info.originalUrl;
   let iconUrl = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(info.domain)}&sz=64`;
+  let ctaLabel = 'Open ↗';
+  let extraCardClass = '';
 
   try {
     const u = new URL(info.originalUrl);
@@ -239,9 +241,12 @@ export function buildEmbedHtml(info: ParsedEmbedInfo): string {
       if (u.searchParams.has('exam')) {
         cardTitle = 'Exam — Open Quiz';
         cardSubtitle = `${u.hostname} · Direct Exam Link`;
+        ctaLabel = 'Start ↗';
       } else if (u.searchParams.get('apply')) {
-        cardTitle = 'Exam — Member Registration';
-        cardSubtitle = `${u.hostname} · Apply for Member ID`;
+        cardTitle = 'Member Registration — Exam';
+        cardSubtitle = 'Select Zion & Full Name to get your Member ID';
+        ctaLabel = 'Apply Now ↗';
+        extraCardClass = ' rt-embed-card-apply';
       } else {
         cardTitle = 'Exam';
         cardSubtitle = 'Online Quizzes, Notices & Score Matrix';
@@ -255,7 +260,7 @@ export function buildEmbedHtml(info: ParsedEmbedInfo): string {
     // fallback defaults
   }
 
-  return `<div class="rt-embed-card" contenteditable="false"><a href="${esc(info.originalUrl)}" target="_blank" rel="noopener noreferrer" class="rt-embed-card-link"><img src="${esc(iconUrl)}" alt="${esc(cardTitle)}" class="rt-embed-card-icon" /><span class="rt-embed-card-body"><span class="rt-embed-card-title">${esc(cardTitle)}</span><span class="rt-embed-card-url">${esc(cardSubtitle)}</span></span><span class="rt-embed-card-cta">Open ↗</span></a></div><p><br /></p>`;
+  return `<div class="rt-embed-card" contenteditable="false"><a href="${esc(info.originalUrl)}" target="_blank" rel="noopener noreferrer" class="rt-embed-card-link${extraCardClass}"><img src="${esc(iconUrl)}" alt="${esc(cardTitle)}" class="rt-embed-card-icon" /><span class="rt-embed-card-body"><span class="rt-embed-card-title">${esc(cardTitle)}</span><span class="rt-embed-card-url">${esc(cardSubtitle)}</span></span><span class="rt-embed-card-cta">${esc(ctaLabel)}</span></a></div><p><br /></p>`;
 }
 
 function isSafeSrc(src: string, allowDataImage = false): boolean {
