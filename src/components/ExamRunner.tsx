@@ -317,7 +317,7 @@ export function ExamRunner({ examId, participants, isAdmin, onBack, onViewScoreb
               </div>
             ) : (
               <p className="text-sm text-slate-600 bg-slate-50 rounded-xl p-4">
-                Your submission has been recorded under <strong>{result.participantName}</strong> ({result.zion}). Detailed results will be visible on the Score Matrix.
+                Your submission has been recorded under <strong>{result.participantName}</strong> ({result.zion}). Detailed results will be visible on the Score tab.
               </p>
             )}
 
@@ -334,7 +334,7 @@ export function ExamRunner({ examId, participants, isAdmin, onBack, onViewScoreb
                 onClick={onViewScoreboard}
                 className="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 cursor-pointer"
               >
-                View Date-by-Date Score Matrix
+                View Date-by-Date Score
               </button>
             </div>
           </div>

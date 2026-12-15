@@ -16,40 +16,31 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
-import type { Exam, ExamNotice, ZionGroup } from '../../shared/types';
+import type { Exam } from '../../shared/types';
 import { formatDateTime, getExamWindowState } from '../lib/format';
 import { stripHtmlToText } from '../lib/richText';
 import { ExamStateBadge } from './Badge';
-import { ExamNoticesSection } from './ExamNoticesSection';
 
 interface ExamsHubProps {
   exams: Exam[];
-  notices: ExamNotice[];
-  zions: ZionGroup[];
   isAdmin: boolean;
-  onRefresh: () => Promise<void>;
   onCreateNew: () => void;
   onEditExam: (exam: Exam) => void;
   onDeleteExam: (exam: Exam) => void;
   onTakeExam: (exam: Exam) => void;
   onViewExamScores: (examId: string) => void;
-  onOpenNotice: (notice: ExamNotice) => void;
 }
 
 type ViewMode = 'grid' | 'list' | 'table';
 
 export function ExamsHub({
   exams,
-  notices,
-  zions,
   isAdmin,
-  onRefresh,
   onCreateNew,
   onEditExam,
   onDeleteExam,
   onTakeExam,
   onViewExamScores,
-  onOpenNotice,
 }: ExamsHubProps) {
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
   const [search, setSearch] = useState('');
@@ -83,16 +74,6 @@ export function ExamsHub({
 
   return (
     <div className="space-y-5">
-      <ExamNoticesSection
-        exams={exams}
-        notices={notices}
-        zions={zions}
-        isAdmin={isAdmin}
-        onRefresh={onRefresh}
-        onOpenExam={onTakeExam}
-        onOpenNotice={onOpenNotice}
-      />
-
       {/* Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
         <div className="flex flex-wrap items-center gap-2.5">

@@ -8,6 +8,7 @@ import {
   GraduationCap,
   Lock,
   LogOut,
+  Megaphone,
   Plus,
   Settings,
   Share,
@@ -20,6 +21,8 @@ import {
 } from 'lucide-react';
 import type { AppSettings, Exam, ExamNotice, Participant, ZionGroup } from '../shared/types';
 import { api, getAdminToken } from './lib/api';
+import { getExamWindowState } from './lib/format';
+import { ExamNoticesSection } from './components/ExamNoticesSection';
 import { ExamsHub } from './components/ExamsHub';
 import { ExamBuilder } from './components/ExamBuilder';
 import { ExamRunner } from './components/ExamRunner';
@@ -29,14 +32,20 @@ import { ParticipantsManager } from './components/ParticipantsManager';
 import { ScoreboardView } from './components/ScoreboardView';
 import { SettingsView } from './components/SettingsView';
 
-type ActiveTab = 'exams' | 'scoreboard' | 'participants' | 'settings';
+type ActiveTab = 'notices' | 'exams' | 'scoreboard' | 'participants' | 'settings';
 
 const TAB_STORAGE_KEY = 'exam_active_tab';
 
 function readInitialTab(): ActiveTab {
   try {
     const saved = sessionStorage.getItem(TAB_STORAGE_KEY);
-    if (saved === 'exams' || saved === 'scoreboard' || saved === 'participants' || saved === 'settings') {
+    if (
+      saved === 'notices' ||
+      saved === 'exams' ||
+      saved === 'scoreboard' ||
+      saved === 'participants' ||
+      saved === 'settings'
+    ) {
       return saved;
     }
   } catch {
@@ -185,6 +194,19 @@ export function App() {
   }, [loadAll]);
 
   const pendingCount = participants.filter((p) => p.approvalStatus === 'pending').length;
+  const activeNoticeCount =
+    notices.filter((n) => n.active).length +
+    exams.filter((e) => e.status === 'published' && getExamWindowState(e) === 'upcoming').length;
+
+  function navigateToTab(nextTab: ActiveTab) {
+    setBuildingExam(null);
+    setRunningExamId(null);
+    setViewingNoticeId(null);
+    setApplyViewOpen(false);
+    if (window.location.search) window.history.replaceState({}, '', '/');
+    if (nextTab === 'scoreboard') setScoreboardExamFilter(undefined);
+    setTab(nextTab);
+  }
 
   async function handleOpenNewExam() {
     setRunningExamId(null);
@@ -301,17 +323,28 @@ export function App() {
               </div>
             </button>
 
-            <nav className="hidden md:flex items-center gap-1">
+            <nav className="hidden lg:flex items-center gap-1">
               <button
                 type="button"
-                onClick={() => {
-                  setBuildingExam(null);
-                  setRunningExamId(null);
-                  setViewingNoticeId(null);
-                  setApplyViewOpen(false);
-                  if (window.location.search) window.history.replaceState({}, '', '/');
-                  setTab('exams');
-                }}
+                onClick={() => navigateToTab('notices')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer transition ${
+                  tab === 'notices' && !runningExamId && !applyViewOpen && !viewingNoticeId
+                    ? 'bg-amber-50 text-amber-800'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+              >
+                <Megaphone className="h-4 w-4" />
+                Notice
+                {activeNoticeCount > 0 && (
+                  <span className="rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-white leading-none font-mono-num">
+                    {activeNoticeCount}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => navigateToTab('exams')}
                 className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer transition ${
                   tab === 'exams' && !runningExamId && !applyViewOpen && !viewingNoticeId
                     ? 'bg-indigo-50 text-indigo-700'
@@ -324,15 +357,7 @@ export function App() {
 
               <button
                 type="button"
-                onClick={() => {
-                  setBuildingExam(null);
-                  setRunningExamId(null);
-                  setViewingNoticeId(null);
-                  setApplyViewOpen(false);
-                  if (window.location.search) window.history.replaceState({}, '', '/');
-                  setScoreboardExamFilter(undefined);
-                  setTab('scoreboard');
-                }}
+                onClick={() => navigateToTab('scoreboard')}
                 className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer transition ${
                   tab === 'scoreboard' && !runningExamId && !applyViewOpen && !viewingNoticeId
                     ? 'bg-emerald-50 text-emerald-700'
@@ -340,21 +365,14 @@ export function App() {
                 }`}
               >
                 <FileSpreadsheet className="h-4 w-4" />
-                Score Matrix
+                Score
               </button>
 
               {isAdmin && (
                 <>
                   <button
                     type="button"
-                    onClick={() => {
-                      setBuildingExam(null);
-                      setRunningExamId(null);
-                      setViewingNoticeId(null);
-                      setApplyViewOpen(false);
-                      if (window.location.search) window.history.replaceState({}, '', '/');
-                      setTab('participants');
-                    }}
+                    onClick={() => navigateToTab('participants')}
                     className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer transition ${
                       tab === 'participants' && !runningExamId && !applyViewOpen && !viewingNoticeId
                         ? 'bg-indigo-50 text-indigo-700'
@@ -372,14 +390,7 @@ export function App() {
 
                   <button
                     type="button"
-                    onClick={() => {
-                      setBuildingExam(null);
-                      setRunningExamId(null);
-                      setViewingNoticeId(null);
-                      setApplyViewOpen(false);
-                      if (window.location.search) window.history.replaceState({}, '', '/');
-                      setTab('settings');
-                    }}
+                    onClick={() => navigateToTab('settings')}
                     className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer transition ${
                       tab === 'settings' && !runningExamId && !applyViewOpen && !viewingNoticeId
                         ? 'bg-indigo-50 text-indigo-700'
@@ -463,81 +474,10 @@ export function App() {
           </div>
         </div>
 
-        {/* Mobile Nav */}
-        <div className="md:hidden border-t border-slate-100 px-3 py-2 flex items-center gap-1 overflow-x-auto">
-          <button
-            type="button"
-            onClick={() => {
-              setBuildingExam(null);
-              setRunningExamId(null);
-              setViewingNoticeId(null);
-              setApplyViewOpen(false);
-              if (window.location.search) window.history.replaceState({}, '', '/');
-              setTab('exams');
-            }}
-            className={`rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap ${
-              tab === 'exams' && !viewingNoticeId ? 'bg-indigo-50 text-indigo-700' : 'text-slate-600'
-            }`}
-          >
-            Exams
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setBuildingExam(null);
-              setRunningExamId(null);
-              setViewingNoticeId(null);
-              setApplyViewOpen(false);
-              if (window.location.search) window.history.replaceState({}, '', '/');
-              setTab('scoreboard');
-            }}
-            className={`rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap ${
-              tab === 'scoreboard' && !viewingNoticeId ? 'bg-emerald-50 text-emerald-700' : 'text-slate-600'
-            }`}
-          >
-            Score Matrix
-          </button>
-          {isAdmin && (
-            <>
-              <button
-                type="button"
-                onClick={() => {
-                  setBuildingExam(null);
-                  setRunningExamId(null);
-                  setViewingNoticeId(null);
-                  setApplyViewOpen(false);
-                  if (window.location.search) window.history.replaceState({}, '', '/');
-                  setTab('participants');
-                }}
-                className={`rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap ${
-                  tab === 'participants' && !viewingNoticeId ? 'bg-indigo-50 text-indigo-700' : 'text-slate-600'
-                }`}
-              >
-                Participants & Zions
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setBuildingExam(null);
-                  setRunningExamId(null);
-                  setViewingNoticeId(null);
-                  setApplyViewOpen(false);
-                  if (window.location.search) window.history.replaceState({}, '', '/');
-                  setTab('settings');
-                }}
-                className={`rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap ${
-                  tab === 'settings' && !viewingNoticeId ? 'bg-indigo-50 text-indigo-700' : 'text-slate-600'
-                }`}
-              >
-                Settings
-              </button>
-            </>
-          )}
-        </div>
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 pb-24 lg:pb-8">
         {loading ? (
           <div className="py-24 text-center text-sm text-slate-500">Loading {settings.organizationName}...</div>
         ) : applyViewOpen ? (
@@ -583,7 +523,7 @@ export function App() {
               if (window.location.search.includes('notice=')) {
                 window.history.replaceState({}, '', '/');
               }
-              setTab('exams');
+              setTab('notices');
             }}
           />
         ) : buildingExam ? (
@@ -600,19 +540,25 @@ export function App() {
             }}
             onCancel={() => setBuildingExam(null)}
           />
-        ) : tab === 'exams' ? (
-          <ExamsHub
+        ) : tab === 'notices' ? (
+          <ExamNoticesSection
             exams={exams}
             notices={notices}
             zions={zions}
             isAdmin={isAdmin}
             onRefresh={loadAll}
+            onOpenExam={handleTakeExam}
+            onOpenNotice={(notice) => setViewingNoticeId(notice.id)}
+          />
+        ) : tab === 'exams' ? (
+          <ExamsHub
+            exams={exams}
+            isAdmin={isAdmin}
             onCreateNew={handleOpenNewExam}
             onEditExam={handleEditExam}
             onDeleteExam={handleDeleteExam}
             onTakeExam={handleTakeExam}
             onViewExamScores={handleViewExamScores}
-            onOpenNotice={(notice) => setViewingNoticeId(notice.id)}
           />
         ) : tab === 'scoreboard' ? (
           <ScoreboardView
@@ -634,6 +580,157 @@ export function App() {
           <SettingsView settings={settings} onUpdated={(s) => setSettings(s)} />
         ) : null}
       </main>
+
+      {/* Phone & Tablet Bottom App Navigation Bar */}
+      <nav
+        aria-label="Bottom navigation"
+        className="fixed bottom-0 inset-x-0 z-40 lg:hidden border-t border-slate-200 bg-white/95 backdrop-blur-md shadow-[0_-4px_16px_rgba(15,23,42,0.06)] pb-[env(safe-area-inset-bottom)]"
+      >
+        <div
+          className={`max-w-2xl mx-auto px-2 h-16 grid ${
+            isAdmin ? 'grid-cols-5' : 'grid-cols-3'
+          } items-center`}
+        >
+          <button
+            type="button"
+            onClick={() => navigateToTab('notices')}
+            className="flex flex-col items-center justify-center gap-0.5 py-1 cursor-pointer group"
+          >
+            <div
+              className={`relative px-3.5 py-1 rounded-full transition ${
+                (tab === 'notices' || Boolean(viewingNoticeId)) && !runningExamId && !applyViewOpen
+                  ? 'bg-amber-100 text-amber-800'
+                  : 'text-slate-500 group-hover:text-slate-800'
+              }`}
+            >
+              <Megaphone className="h-4 w-4" />
+              {activeNoticeCount > 0 && (
+                <span className="absolute -top-1 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-amber-500 text-white text-[10px] font-bold flex items-center justify-center leading-none font-mono-num">
+                  {activeNoticeCount}
+                </span>
+              )}
+            </div>
+            <span
+              className={`text-[11px] font-semibold leading-none ${
+                (tab === 'notices' || Boolean(viewingNoticeId)) && !runningExamId && !applyViewOpen
+                  ? 'text-amber-800'
+                  : 'text-slate-500'
+              }`}
+            >
+              Notice
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigateToTab('exams')}
+            className="flex flex-col items-center justify-center gap-0.5 py-1 cursor-pointer group"
+          >
+            <div
+              className={`px-3.5 py-1 rounded-full transition ${
+                tab === 'exams' && !runningExamId && !applyViewOpen && !viewingNoticeId
+                  ? 'bg-indigo-100 text-indigo-700'
+                  : 'text-slate-500 group-hover:text-slate-800'
+              }`}
+            >
+              <FileText className="h-4 w-4" />
+            </div>
+            <span
+              className={`text-[11px] font-semibold leading-none ${
+                tab === 'exams' && !runningExamId && !applyViewOpen && !viewingNoticeId
+                  ? 'text-indigo-700'
+                  : 'text-slate-500'
+              }`}
+            >
+              Exams
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigateToTab('scoreboard')}
+            className="flex flex-col items-center justify-center gap-0.5 py-1 cursor-pointer group"
+          >
+            <div
+              className={`px-3.5 py-1 rounded-full transition ${
+                tab === 'scoreboard' && !runningExamId && !applyViewOpen && !viewingNoticeId
+                  ? 'bg-emerald-100 text-emerald-700'
+                  : 'text-slate-500 group-hover:text-slate-800'
+              }`}
+            >
+              <FileSpreadsheet className="h-4 w-4" />
+            </div>
+            <span
+              className={`text-[11px] font-semibold leading-none ${
+                tab === 'scoreboard' && !runningExamId && !applyViewOpen && !viewingNoticeId
+                  ? 'text-emerald-700'
+                  : 'text-slate-500'
+              }`}
+            >
+              Score
+            </span>
+          </button>
+
+          {isAdmin && (
+            <>
+              <button
+                type="button"
+                onClick={() => navigateToTab('participants')}
+                className="flex flex-col items-center justify-center gap-0.5 py-1 cursor-pointer group"
+              >
+                <div
+                  className={`relative px-3.5 py-1 rounded-full transition ${
+                    tab === 'participants' && !runningExamId && !applyViewOpen && !viewingNoticeId
+                      ? 'bg-indigo-100 text-indigo-700'
+                      : 'text-slate-500 group-hover:text-slate-800'
+                  }`}
+                >
+                  <Users className="h-4 w-4" />
+                  {pendingCount > 0 && (
+                    <span className="absolute -top-1 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-amber-500 text-white text-[10px] font-bold flex items-center justify-center leading-none font-mono-num">
+                      {pendingCount}
+                    </span>
+                  )}
+                </div>
+                <span
+                  className={`text-[11px] font-semibold leading-none ${
+                    tab === 'participants' && !runningExamId && !applyViewOpen && !viewingNoticeId
+                      ? 'text-indigo-700'
+                      : 'text-slate-500'
+                  }`}
+                >
+                  Members
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => navigateToTab('settings')}
+                className="flex flex-col items-center justify-center gap-0.5 py-1 cursor-pointer group"
+              >
+                <div
+                  className={`px-3.5 py-1 rounded-full transition ${
+                    tab === 'settings' && !runningExamId && !applyViewOpen && !viewingNoticeId
+                      ? 'bg-indigo-100 text-indigo-700'
+                      : 'text-slate-500 group-hover:text-slate-800'
+                  }`}
+                >
+                  <Settings className="h-4 w-4" />
+                </div>
+                <span
+                  className={`text-[11px] font-semibold leading-none ${
+                    tab === 'settings' && !runningExamId && !applyViewOpen && !viewingNoticeId
+                      ? 'text-indigo-700'
+                      : 'text-slate-500'
+                  }`}
+                >
+                  Settings
+                </span>
+              </button>
+            </>
+          )}
+        </div>
+      </nav>
 
       {/* Install App Instructions Modal (iOS / Fallback) */}
       {installHelpOpen && (

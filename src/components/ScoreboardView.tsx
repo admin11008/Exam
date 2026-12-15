@@ -393,7 +393,7 @@ export function ScoreboardView({ exams, zions, isAdmin, initialExamId }: Scorebo
       {/* Main Content */}
       {loading ? (
         <div className="rounded-2xl border border-slate-200 bg-white py-16 text-center text-sm text-slate-500">
-          Loading score matrix...
+          Loading score...
         </div>
       ) : !matrix || sortedRows.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white py-16 text-center space-y-2">
