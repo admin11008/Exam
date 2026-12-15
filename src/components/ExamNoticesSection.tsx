@@ -3,6 +3,8 @@ import {
   Bell,
   Calendar,
   Check,
+  ChevronDown,
+  ChevronRight,
   Clock,
   Copy,
   Edit3,
@@ -18,8 +20,17 @@ import {
 import type { Exam, ExamNotice, ZionGroup } from '../../shared/types';
 import { api } from '../lib/api';
 import { formatDateTime, getExamWindowState } from '../lib/format';
+import {
+  formatDateGroupHeader,
+  getLocalDateKey,
+  getTodayKey,
+  groupAndSortByDate,
+  type DateSortOrder,
+  type DateTrackedEntry,
+} from '../lib/dateTracking';
 import { stripHtmlToText } from '../lib/richText';
 import { ZionBadge } from './Badge';
+import { DateCalendarFilter, type DateMarkerInfo } from './DateCalendarFilter';
 import { RichContent } from './RichContent';
 import { RichTextEditor } from './RichTextEditor';
 
@@ -58,6 +69,9 @@ export function ExamNoticesSection({
   onOpenNotice,
 }: ExamNoticesSectionProps) {
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const [sortOrder, setSortOrder] = useState<DateSortOrder>('desc');
+  const [expandedDates, setExpandedDates] = useState<Record<string, boolean>>({});
   const [copiedNoticeId, setCopiedNoticeId] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingNotice, setEditingNotice] = useState<ExamNotice | null>(null);
@@ -72,7 +86,7 @@ export function ExamNoticesSection({
   const [error, setError] = useState('');
 
   useEffect(() => {
-    const timer = setInterval(() => setNowMs(Date.now()), 30000);
+    const timer = setInterval(() => setNowMs(Date.now()), 10000);
     return () => clearInterval(timer);
   }, []);
 
@@ -88,6 +102,60 @@ export function ExamNoticesSection({
     () => (isAdmin ? notices : notices.filter((n) => n.active)),
     [notices, isAdmin]
   );
+
+  type NoticeFeedItem =
+    | { kind: 'notice'; notice: ExamNotice }
+    | { kind: 'upcoming-exam'; exam: Exam };
+
+  const allEntries = useMemo<DateTrackedEntry<NoticeFeedItem>[]>(() => {
+    const entries: DateTrackedEntry<NoticeFeedItem>[] = [];
+    for (const n of visibleNotices) {
+      const refStr = n.examDateTime || n.createdAt;
+      const refMs = refStr ? new Date(refStr).getTime() : nowMs;
+      const hasExplicitTarget = Boolean(n.examDateTime);
+      const isPassed = hasExplicitTarget && !Number.isNaN(refMs) ? refMs < nowMs : false;
+      const dateKey = getLocalDateKey(refStr);
+      entries.push({
+        item: { kind: 'notice', notice: n },
+        dateKey,
+        primaryMs: Number.isNaN(refMs) ? nowMs : refMs,
+        isPassed,
+        isLive: n.priority === 'important' && !isPassed,
+      });
+    }
+    for (const exam of upcomingExams) {
+      const startMs = new Date(exam.startDateTime).getTime();
+      const endMs = new Date(exam.endDateTime).getTime();
+      const isPassed = !Number.isNaN(endMs) ? endMs < nowMs : false;
+      entries.push({
+        item: { kind: 'upcoming-exam', exam },
+        dateKey: getLocalDateKey(exam.startDateTime),
+        primaryMs: Number.isNaN(startMs) ? nowMs : startMs,
+        isPassed,
+        isLive: false,
+      });
+    }
+    return entries;
+  }, [visibleNotices, upcomingExams, nowMs]);
+
+  const dateMarkers = useMemo<Record<string, DateMarkerInfo>>(() => {
+    const map: Record<string, DateMarkerInfo> = {};
+    for (const entry of allEntries) {
+      if (entry.dateKey === 'undated') continue;
+      const cur = map[entry.dateKey] || { total: 0, hasLive: false, hasUpcoming: false };
+      cur.total += 1;
+      if (!entry.isPassed) cur.hasUpcoming = true;
+      map[entry.dateKey] = cur;
+    }
+    return map;
+  }, [allEntries]);
+
+  const dateGroups = useMemo(() => {
+    const filteredEntries = selectedDate ? allEntries.filter((e) => e.dateKey === selectedDate) : allEntries;
+    return groupAndSortByDate(filteredEntries, sortOrder);
+  }, [allEntries, selectedDate, sortOrder]);
+
+  const todayKey = getTodayKey(nowMs);
 
   function openCreate() {
     setEditingNotice(null);
@@ -179,15 +247,11 @@ export function ExamNoticesSection({
     copyNoticeLink(n);
   }
 
-  const hasContent = upcomingExams.length > 0 || visibleNotices.length > 0;
-
-  if (!isAdmin && !hasContent) {
-    return null;
-  }
+  const hasContent = allEntries.length > 0;
 
   return (
-    <div className="rounded-2xl border border-amber-200/80 bg-gradient-to-br from-amber-50/80 via-white to-indigo-50/40 p-4 shadow-xs space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="rounded-2xl border border-amber-200/80 bg-gradient-to-br from-amber-50/80 via-white to-indigo-50/40 p-4 shadow-xs space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex items-center gap-2">
           <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-500 text-white">
             <Megaphone className="h-4 w-4" />
@@ -200,206 +264,285 @@ export function ExamNoticesSection({
           )}
         </div>
 
-        {isAdmin && (
-          <button
-            type="button"
-            onClick={openCreate}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 cursor-pointer"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Add Notice
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <DateCalendarFilter
+            selectedDate={selectedDate}
+            onSelectDate={setSelectedDate}
+            sortOrder={sortOrder}
+            onToggleSort={() => setSortOrder((s) => (s === 'desc' ? 'asc' : 'desc'))}
+            dateMarkers={dateMarkers}
+          />
+
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={openCreate}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Add Notice
+            </button>
+          )}
+        </div>
       </div>
 
       {!hasContent ? (
-        <div className="rounded-xl border border-dashed border-amber-200 bg-white/70 px-4 py-4 text-xs text-slate-500 flex items-center justify-between">
-          <span>No upcoming exam notices yet.</span>
+        <div className="rounded-xl border border-dashed border-amber-200 bg-white/70 px-4 py-8 text-center text-xs text-slate-500">
+          No upcoming exam notices yet.
+        </div>
+      ) : dateGroups.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-amber-200 bg-white/70 px-4 py-8 text-center text-xs text-slate-500">
+          No notices scheduled on the selected calendar date.
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {/* Custom Admin Exam Notices */}
-          {visibleNotices.map((n) => {
-            const countdown = n.examDateTime ? formatCountdown(n.examDateTime, nowMs) : null;
+        <div className="space-y-3">
+          {dateGroups.map((group) => {
+            const isExpanded =
+              selectedDate === group.dateKey
+                ? true
+                : expandedDates[group.dateKey] !== undefined
+                  ? expandedDates[group.dateKey]
+                  : group.hasActiveOrUpcoming;
+            const headerInfo = formatDateGroupHeader(group.dateKey, todayKey);
+
             return (
               <div
-                key={n.id}
-                className={`rounded-xl border bg-white p-4 shadow-2xs space-y-2 transition ${
-                  !n.active
-                    ? 'opacity-60 border-slate-200'
-                    : n.priority === 'important'
-                      ? 'border-amber-300 ring-1 ring-amber-200/70'
-                      : 'border-slate-200'
+                key={group.dateKey}
+                className={`rounded-xl border bg-white/80 overflow-hidden transition ${
+                  group.hasActiveOrUpcoming ? 'border-amber-200' : 'border-slate-200 opacity-90'
                 }`}
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {n.priority === 'important' ? (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-bold text-rose-700 border border-rose-200">
-                        <Bell className="h-3 w-3" />
-                        Important
-                      </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setExpandedDates((prev) => ({ ...prev, [group.dateKey]: !isExpanded }))
+                  }
+                  className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 bg-slate-50/80 hover:bg-slate-100/70 transition cursor-pointer text-left"
+                >
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    {isExpanded ? (
+                      <ChevronDown className="h-4 w-4 text-slate-500 shrink-0" />
                     ) : (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 border border-indigo-200">
-                        Notice
+                      <ChevronRight className="h-4 w-4 text-slate-500 shrink-0" />
+                    )}
+                    <span className="text-xs font-bold text-slate-900">{headerInfo.label}</span>
+                    {headerInfo.tag && (
+                      <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700 border border-indigo-200">
+                        {headerInfo.tag}
                       </span>
                     )}
-                    {n.zion !== 'ALL' ? (
-                      <ZionBadge zion={n.zion} />
-                    ) : (
-                      <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
-                        All Zions
+                    {group.hasActiveOrUpcoming ? (
+                      <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                        Upcoming
                       </span>
-                    )}
-                    {!n.active && (
-                      <span className="rounded-md bg-slate-200 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
-                        Hidden
+                    ) : (
+                      <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                        Passed
                       </span>
                     )}
                   </div>
 
-                  {countdown && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-800 border border-amber-200 font-mono-num shrink-0">
-                      <Clock className="h-3 w-3" />
-                      In {countdown}
-                    </span>
-                  )}
-                </div>
+                  <span className="rounded-md bg-white px-2 py-0.5 text-[11px] font-bold text-slate-600 border border-slate-200 font-mono-num shrink-0">
+                    {group.entries.length}
+                  </span>
+                </button>
 
-                <div>
-                  <button
-                    type="button"
-                    onClick={() => onOpenNotice?.(n)}
-                    className="text-left text-sm font-bold text-slate-900 hover:text-indigo-700 cursor-pointer"
-                  >
-                    {n.title}
-                  </button>
-                  {n.message && <RichContent html={n.message} className="text-xs text-slate-600 mt-1.5" />}
-                </div>
+                {isExpanded && (
+                  <div className="p-3 grid grid-cols-1 md:grid-cols-2 gap-3 border-t border-slate-100">
+                    {group.entries.map((entry) => {
+                      if (entry.item.kind === 'upcoming-exam') {
+                        const exam = entry.item.exam;
+                        const countdown = formatCountdown(exam.startDateTime, nowMs);
+                        return (
+                          <div
+                            key={`upcoming-${exam.id}`}
+                            onClick={() => onOpenExam?.(exam)}
+                            className={`rounded-xl border border-amber-200 bg-white p-4 shadow-2xs space-y-2 ${
+                              onOpenExam ? 'cursor-pointer hover:border-indigo-300 transition' : ''
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-800 border border-amber-200">
+                                Upcoming Exam
+                              </span>
+                              {countdown && (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-bold text-indigo-700 font-mono-num">
+                                  <Clock className="h-3 w-3" />
+                                  Starts in {countdown}
+                                </span>
+                              )}
+                            </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                  {n.examDateTime ? (
-                    <div className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
-                      <Calendar className="h-3.5 w-3.5 text-amber-600" />
-                      <span>{formatDateTime(n.examDateTime)}</span>
-                    </div>
-                  ) : (
-                    <div />
-                  )}
+                            <div>
+                              <h3 className="text-sm font-bold text-slate-900">{exam.title}</h3>
+                              {exam.subtitle && <p className="text-xs text-slate-500 mt-0.5">{exam.subtitle}</p>}
+                              {exam.note && <p className="text-xs text-slate-600 mt-1 line-clamp-2">{stripHtmlToText(exam.note)}</p>}
+                            </div>
 
-                  <div className="flex items-center gap-1">
-                    {onOpenNotice && (
-                      <button
-                        type="button"
-                        onClick={() => onOpenNotice(n)}
-                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 hover:text-indigo-700 cursor-pointer"
-                        title="Open full notice"
-                      >
-                        <ExternalLink className="h-3 w-3" />
-                        Open
-                      </button>
-                    )}
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 pt-1">
+                              <span className="inline-flex items-center gap-1.5 font-medium">
+                                <Calendar className="h-3.5 w-3.5 text-indigo-600" />
+                                {formatDateTime(exam.startDateTime)}
+                              </span>
+                              <span className="font-mono-num font-semibold text-indigo-700">
+                                {exam.questionCount ?? 0} Qs · {exam.totalPoints ?? 0} pts
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      }
 
-                    <button
-                      type="button"
-                      onClick={() => copyNoticeLink(n)}
-                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 hover:text-amber-700 cursor-pointer"
-                      title="Copy notice link"
-                    >
-                      {copiedNoticeId === n.id ? (
-                        <>
-                          <Check className="h-3 w-3 text-emerald-600" />
-                          <span className="text-emerald-700">Copied</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="h-3 w-3" />
-                          <span>Link</span>
-                        </>
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => shareNoticeLink(n)}
-                      className="rounded p-1 text-slate-500 hover:bg-amber-50 hover:text-amber-700 cursor-pointer"
-                      title="Share notice link"
-                    >
-                      <Share2 className="h-3.5 w-3.5" />
-                    </button>
-
-                    {isAdmin && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => toggleNoticeActive(n)}
-                          className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
-                          title={n.active ? 'Hide notice' : 'Show notice'}
+                      const n = entry.item.notice;
+                      const countdown = n.examDateTime ? formatCountdown(n.examDateTime, nowMs) : null;
+                      return (
+                        <div
+                          key={n.id}
+                          className={`rounded-xl border bg-white p-4 shadow-2xs space-y-2 transition ${
+                            !n.active
+                              ? 'opacity-60 border-slate-200'
+                              : entry.isPassed
+                                ? 'border-slate-200 bg-slate-50/40'
+                                : n.priority === 'important'
+                                  ? 'border-amber-300 ring-1 ring-amber-200/70'
+                                  : 'border-slate-200'
+                          }`}
                         >
-                          {n.active ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => openEdit(n)}
-                          className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-indigo-600 cursor-pointer"
-                          title="Edit notice"
-                        >
-                          <Edit3 className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDelete(n)}
-                          className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 cursor-pointer"
-                          title="Delete notice"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </>
-                    )}
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {n.priority === 'important' ? (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-bold text-rose-700 border border-rose-200">
+                                  <Bell className="h-3 w-3" />
+                                  Important
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 border border-indigo-200">
+                                  Notice
+                                </span>
+                              )}
+                              {n.zion !== 'ALL' ? (
+                                <ZionBadge zion={n.zion} />
+                              ) : (
+                                <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                                  All Zions
+                                </span>
+                              )}
+                              {entry.isPassed && (
+                                <span className="rounded-md bg-slate-200 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                                  Passed
+                                </span>
+                              )}
+                              {!n.active && (
+                                <span className="rounded-md bg-slate-200 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                                  Hidden
+                                </span>
+                              )}
+                            </div>
+
+                            {countdown && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-800 border border-amber-200 font-mono-num shrink-0">
+                                <Clock className="h-3 w-3" />
+                                In {countdown}
+                              </span>
+                            )}
+                          </div>
+
+                          <div>
+                            <button
+                              type="button"
+                              onClick={() => onOpenNotice?.(n)}
+                              className="text-left text-sm font-bold text-slate-900 hover:text-indigo-700 cursor-pointer"
+                            >
+                              {n.title}
+                            </button>
+                            {n.message && <RichContent html={n.message} className="text-xs text-slate-600 mt-1.5" />}
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                            {n.examDateTime ? (
+                              <div className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
+                                <Calendar className="h-3.5 w-3.5 text-amber-600" />
+                                <span>{formatDateTime(n.examDateTime)}</span>
+                              </div>
+                            ) : (
+                              <div />
+                            )}
+
+                            <div className="flex items-center gap-1">
+                              {onOpenNotice && (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenNotice(n)}
+                                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 hover:text-indigo-700 cursor-pointer"
+                                  title="Open full notice"
+                                >
+                                  <ExternalLink className="h-3 w-3" />
+                                  Open
+                                </button>
+                              )}
+
+                              <button
+                                type="button"
+                                onClick={() => copyNoticeLink(n)}
+                                className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 hover:text-amber-700 cursor-pointer"
+                                title="Copy notice link"
+                              >
+                                {copiedNoticeId === n.id ? (
+                                  <>
+                                    <Check className="h-3 w-3 text-emerald-600" />
+                                    <span className="text-emerald-700">Copied</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="h-3 w-3" />
+                                    <span>Link</span>
+                                  </>
+                                )}
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => shareNoticeLink(n)}
+                                className="rounded p-1 text-slate-500 hover:bg-amber-50 hover:text-amber-700 cursor-pointer"
+                                title="Share notice link"
+                              >
+                                <Share2 className="h-3.5 w-3.5" />
+                              </button>
+
+                              {isAdmin && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleNoticeActive(n)}
+                                    className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+                                    title={n.active ? 'Hide notice' : 'Show notice'}
+                                  >
+                                    {n.active ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => openEdit(n)}
+                                    className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-indigo-600 cursor-pointer"
+                                    title="Edit notice"
+                                  >
+                                    <Edit3 className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDelete(n)}
+                                    className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 cursor-pointer"
+                                    title="Delete notice"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
-                </div>
-              </div>
-            );
-          })}
-
-          {/* Automatically Detected Upcoming Scheduled Exams */}
-          {upcomingExams.map((exam) => {
-            const countdown = formatCountdown(exam.startDateTime, nowMs);
-            return (
-              <div
-                key={`upcoming-${exam.id}`}
-                onClick={() => onOpenExam?.(exam)}
-                className={`rounded-xl border border-amber-200 bg-white p-4 shadow-2xs space-y-2 ${
-                  onOpenExam ? 'cursor-pointer hover:border-indigo-300 transition' : ''
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-800 border border-amber-200">
-                    Upcoming Exam
-                  </span>
-                  {countdown && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-bold text-indigo-700 font-mono-num">
-                      <Clock className="h-3 w-3" />
-                      Starts in {countdown}
-                    </span>
-                  )}
-                </div>
-
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900">{exam.title}</h3>
-                  {exam.subtitle && <p className="text-xs text-slate-500 mt-0.5">{exam.subtitle}</p>}
-                  {exam.note && <p className="text-xs text-slate-600 mt-1 line-clamp-2">{stripHtmlToText(exam.note)}</p>}
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 pt-1">
-                  <span className="inline-flex items-center gap-1.5 font-medium">
-                    <Calendar className="h-3.5 w-3.5 text-indigo-600" />
-                    {formatDateTime(exam.startDateTime)}
-                  </span>
-                  <span className="font-mono-num font-semibold text-indigo-700">
-                    {exam.questionCount ?? 0} Qs · {exam.totalPoints ?? 0} pts
-                  </span>
-                </div>
+                )}
               </div>
             );
           })}

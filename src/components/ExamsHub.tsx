@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calendar,
   Check,
+  ChevronDown,
+  ChevronRight,
   Clock,
   Copy,
   Edit3,
@@ -18,8 +20,17 @@ import {
 } from 'lucide-react';
 import type { Exam } from '../../shared/types';
 import { formatDateTime, getExamWindowState } from '../lib/format';
+import {
+  formatDateGroupHeader,
+  getLocalDateKey,
+  getTodayKey,
+  groupAndSortByDate,
+  type DateSortOrder,
+  type DateTrackedEntry,
+} from '../lib/dateTracking';
 import { stripHtmlToText } from '../lib/richText';
 import { ExamStateBadge } from './Badge';
+import { DateCalendarFilter, type DateMarkerInfo } from './DateCalendarFilter';
 
 interface ExamsHubProps {
   exams: Exam[];
@@ -83,6 +94,9 @@ export function ExamsHub({
 }: ExamsHubProps) {
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
   const [search, setSearch] = useState('');
+  const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const [sortOrder, setSortOrder] = useState<DateSortOrder>('desc');
+  const [expandedDates, setExpandedDates] = useState<Record<string, boolean>>({});
   const [nowMs, setNowMs] = useState(() => Date.now());
   const autoState = useMemo(() => computeAutoExamFilter(exams, nowMs, isAdmin), [exams, nowMs, isAdmin]);
   const [manualFilter, setManualFilter] = useState<ExamFilterState | null>(null);
@@ -106,6 +120,23 @@ export function ExamsHub({
   const stateFilter: ExamFilterState =
     manualFilter && (isAdmin || manualFilter !== 'draft') ? manualFilter : autoState;
 
+  const dateMarkers = useMemo<Record<string, DateMarkerInfo>>(() => {
+    const map: Record<string, DateMarkerInfo> = {};
+    const now = new Date(nowMs);
+    for (const e of exams) {
+      if (!isAdmin && e.status !== 'published') continue;
+      const key = getLocalDateKey(e.startDateTime);
+      if (key === 'undated') continue;
+      const st = getExamWindowState(e, now);
+      const cur = map[key] || { total: 0, hasLive: false, hasUpcoming: false };
+      cur.total += 1;
+      if (st === 'live') cur.hasLive = true;
+      if (st === 'upcoming') cur.hasUpcoming = true;
+      map[key] = cur;
+    }
+    return map;
+  }, [exams, isAdmin, nowMs]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     const now = new Date(nowMs);
@@ -113,6 +144,7 @@ export function ExamsHub({
       if (!isAdmin && e.status !== 'published') return false;
       const st = getExamWindowState(e, now);
       if (stateFilter !== 'ALL' && st !== stateFilter) return false;
+      if (selectedDate && getLocalDateKey(e.startDateTime) !== selectedDate) return false;
       if (
         q &&
         !e.title.toLowerCase().includes(q) &&
@@ -123,7 +155,25 @@ export function ExamsHub({
       }
       return true;
     });
-  }, [exams, isAdmin, search, stateFilter, nowMs]);
+  }, [exams, isAdmin, search, stateFilter, selectedDate, nowMs]);
+
+  const dateGroups = useMemo(() => {
+    const now = new Date(nowMs);
+    const entries: DateTrackedEntry<Exam>[] = filtered.map((exam) => {
+      const st = getExamWindowState(exam, now);
+      const startMs = new Date(exam.startDateTime).getTime();
+      return {
+        item: exam,
+        dateKey: getLocalDateKey(exam.startDateTime),
+        primaryMs: Number.isNaN(startMs) ? nowMs : startMs,
+        isPassed: st === 'ended',
+        isLive: st === 'live',
+      };
+    });
+    return groupAndSortByDate(entries, sortOrder);
+  }, [filtered, nowMs, sortOrder]);
+
+  const todayKey = getTodayKey(nowMs);
 
   function copyLink(examId: string) {
     const url = `${window.location.origin}/?exam=${examId}`;
@@ -167,7 +217,20 @@ export function ExamsHub({
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <DateCalendarFilter
+            selectedDate={selectedDate}
+            onSelectDate={(d) => {
+              setSelectedDate(d);
+              if (d) {
+                setManualFilter('ALL');
+              }
+            }}
+            sortOrder={sortOrder}
+            onToggleSort={() => setSortOrder((s) => (s === 'desc' ? 'asc' : 'desc'))}
+            dateMarkers={dateMarkers}
+          />
+
           {/* Table / List / Grid Switcher */}
           <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
             <button
@@ -234,286 +297,373 @@ export function ExamsHub({
             </button>
           )}
         </div>
-      ) : viewMode === 'table' ? (
-        <div className="rounded-xl border border-slate-200 bg-white shadow-xs">
-          <div className="overflow-x-auto rounded-xl">
-            <table className="min-w-full text-left border-collapse text-sm">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500 whitespace-nowrap">
-                  <th className="py-3 px-4">Exam Title</th>
-                  <th className="py-3 px-4">Status</th>
-                  <th className="py-3 px-4">Start Date & Time</th>
-                  <th className="py-3 px-4">End Date & Time</th>
-                  <th className="py-3 px-4">Questions / Pts</th>
-                  <th className="py-3 px-4">Attended</th>
-                  <th className="py-3 px-4 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filtered.map((exam) => {
-                  const st = getExamWindowState(exam, new Date(nowMs));
-                  return (
-                    <tr key={exam.id} className="hover:bg-slate-50/80">
-                      <td className="py-3 px-4">
-                        <div className="font-semibold text-slate-900">{exam.title}</div>
-                        {exam.subtitle && <div className="text-xs text-slate-500">{exam.subtitle}</div>}
-                      </td>
-                      <td className="py-3 px-4">
-                        <ExamStateBadge state={st} />
-                      </td>
-                      <td className="py-3 px-4 text-xs text-slate-600 whitespace-nowrap">
-                        {formatDateTime(exam.startDateTime)}
-                      </td>
-                      <td className="py-3 px-4 text-xs text-slate-600 whitespace-nowrap">
-                        {formatDateTime(exam.endDateTime)}
-                      </td>
-                      <td className="py-3 px-4 text-xs font-mono-num text-slate-700">
-                        {exam.questionCount ?? 0} Qs · <strong>{exam.totalPoints ?? 0} pts</strong>
-                      </td>
-                      <td className="py-3 px-4">
-                        <button
-                          type="button"
-                          onClick={() => onViewExamScores(exam.id)}
-                          className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-indigo-50 hover:text-indigo-700 cursor-pointer"
-                        >
-                          <Users className="h-3.5 w-3.5" />
-                          {exam.submissionCount ?? 0}
-                        </button>
-                      </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => onTakeExam(exam)}
-                            className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 cursor-pointer"
-                          >
-                            <Play className="h-3 w-3" />
-                            {st === 'live' ? 'Start' : 'Open'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => copyLink(exam.id)}
-                            className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 cursor-pointer"
-                            title="Copy direct exam link"
-                          >
-                            {copiedId === exam.id ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                          </button>
-                          {isAdmin && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => onEditExam(exam)}
-                                className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 cursor-pointer"
-                                title="Edit Exam"
-                              >
-                                <Edit3 className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => onDeleteExam(exam)}
-                                className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-600 cursor-pointer"
-                                title="Delete Exam"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      ) : viewMode === 'list' ? (
-        <div className="space-y-3">
-          {filtered.map((exam) => {
-            const st = getExamWindowState(exam, new Date(nowMs));
-            return (
-              <div
-                key={exam.id}
-                className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4 hover:border-indigo-200 transition"
-              >
-                <div className="space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <ExamStateBadge state={st} />
-                    <h3 className="text-base font-bold text-slate-900">{exam.title}</h3>
-                  </div>
-                  {exam.subtitle && <p className="text-sm text-slate-600">{exam.subtitle}</p>}
-                  <div className="flex flex-wrap items-center gap-4 text-xs text-slate-500 pt-1">
-                    <span className="inline-flex items-center gap-1">
-                      <Calendar className="h-3.5 w-3.5" />
-                      {formatDateTime(exam.startDateTime)} → {formatDateTime(exam.endDateTime)}
-                    </span>
-                    <span className="font-mono-num font-semibold text-slate-700">
-                      {exam.questionCount ?? 0} Questions · {exam.totalPoints ?? 0} Points (Default {exam.defaultPoints} pts)
-                    </span>
-                    {exam.timeLimitMinutes && (
-                      <span className="inline-flex items-center gap-1">
-                        <Clock className="h-3.5 w-3.5" />
-                        {exam.timeLimitMinutes}m timer
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => onViewExamScores(exam.id)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                  >
-                    <Users className="h-3.5 w-3.5" />
-                    Scores ({exam.submissionCount ?? 0})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => copyLink(exam.id)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                  >
-                    {copiedId === exam.id ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <ExternalLink className="h-3.5 w-3.5" />}
-                    {copiedId === exam.id ? 'Copied Link' : 'Share Link'}
-                  </button>
-                  {isAdmin && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => onEditExam(exam)}
-                        className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50 cursor-pointer"
-                        title="Edit"
-                      >
-                        <Edit3 className="h-4 w-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onDeleteExam(exam)}
-                        className="rounded-lg border border-slate-200 p-2 text-slate-500 hover:bg-red-50 hover:text-red-600 cursor-pointer"
-                        title="Delete"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => onTakeExam(exam)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 cursor-pointer"
-                  >
-                    <Play className="h-3.5 w-3.5" />
-                    {st === 'live' ? 'Take Exam' : isAdmin ? 'Preview' : 'Open'}
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-          {filtered.map((exam) => {
-            const st = getExamWindowState(exam, new Date(nowMs));
+        <div className="space-y-4">
+          {dateGroups.map((group) => {
+            const isExpanded =
+              selectedDate === group.dateKey || search.trim().length > 0
+                ? true
+                : expandedDates[group.dateKey] !== undefined
+                  ? expandedDates[group.dateKey]
+                  : group.hasActiveOrUpcoming;
+            const headerInfo = formatDateGroupHeader(group.dateKey, todayKey);
+            const groupExams = group.entries.map((e) => e.item);
+
             return (
               <div
-                key={exam.id}
-                className="rounded-2xl border border-slate-200 bg-white shadow-xs flex flex-col justify-between overflow-hidden hover:border-indigo-300 hover:shadow-sm transition"
+                key={group.dateKey}
+                className={`rounded-2xl border bg-white overflow-hidden shadow-2xs transition ${
+                  group.hasLive
+                    ? 'border-emerald-200'
+                    : group.hasActiveOrUpcoming
+                      ? 'border-indigo-200'
+                      : 'border-slate-200'
+                }`}
               >
-                <div>
-                  <div className={`h-1.5 ${st === 'live' ? 'bg-emerald-500' : st === 'upcoming' ? 'bg-amber-400' : 'bg-slate-300'}`} />
-                  <div className="p-5 space-y-3">
-                    <div className="flex items-start justify-between gap-2">
-                      <ExamStateBadge state={st} />
-                      <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-bold text-indigo-700 font-mono-num">
-                        {exam.totalPoints ?? 0} pts
+                <button
+                  type="button"
+                  onClick={() =>
+                    setExpandedDates((prev) => ({ ...prev, [group.dateKey]: !isExpanded }))
+                  }
+                  className="w-full px-4 py-3 flex items-center justify-between gap-2 bg-slate-50/90 hover:bg-slate-100/80 transition cursor-pointer text-left"
+                >
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    {isExpanded ? (
+                      <ChevronDown className="h-4 w-4 text-slate-500 shrink-0" />
+                    ) : (
+                      <ChevronRight className="h-4 w-4 text-slate-500 shrink-0" />
+                    )}
+                    <span className="text-xs sm:text-sm font-bold text-slate-900">{headerInfo.label}</span>
+                    {headerInfo.tag && (
+                      <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700 border border-indigo-200">
+                        {headerInfo.tag}
                       </span>
-                    </div>
-
-                    <div>
-                      <h3 className="text-base font-bold text-slate-900 line-clamp-2">{exam.title}</h3>
-                      {exam.subtitle && <p className="text-xs text-slate-500 mt-1 line-clamp-1">{exam.subtitle}</p>}
-                    </div>
-
-                    {exam.note && (
-                      <div className="rounded-lg bg-slate-50 p-2.5 text-xs text-slate-600 border border-slate-100">
-                        <p className="line-clamp-2 leading-relaxed">{stripHtmlToText(exam.note)}</p>
-                      </div>
                     )}
+                    {group.hasLive ? (
+                      <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                        Live
+                      </span>
+                    ) : group.hasActiveOrUpcoming ? (
+                      <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                        Upcoming
+                      </span>
+                    ) : (
+                      <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                        Passed
+                      </span>
+                    )}
+                  </div>
 
-                    <div className="space-y-1 text-xs text-slate-500 pt-1">
-                      <div className="flex items-center justify-between">
-                        <span>Start:</span>
-                        <span className="font-medium text-slate-700">{formatDateTime(exam.startDateTime)}</span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span>End:</span>
-                        <span className="font-medium text-slate-700">{formatDateTime(exam.endDateTime)}</span>
-                      </div>
-                      {exam.resultDateTime && (
-                        <div className="flex items-center justify-between">
-                          <span>Result:</span>
-                          <span className="font-medium text-emerald-700">{formatDateTime(exam.resultDateTime)}</span>
+                  <span className="rounded-md bg-white px-2.5 py-0.5 text-[11px] font-bold text-slate-600 border border-slate-200 font-mono-num shrink-0">
+                    {groupExams.length}
+                  </span>
+                </button>
+
+                {isExpanded && (
+                  <div className="border-t border-slate-100 p-3 sm:p-4">
+                    {viewMode === 'table' ? (
+                      <div className="rounded-xl border border-slate-200 bg-white">
+                        <div className="overflow-x-auto rounded-xl">
+                          <table className="min-w-full text-left border-collapse text-sm">
+                            <thead>
+                              <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500 whitespace-nowrap">
+                                <th className="py-3 px-4">Exam Title</th>
+                                <th className="py-3 px-4">Status</th>
+                                <th className="py-3 px-4">Start Date &amp; Time</th>
+                                <th className="py-3 px-4">End Date &amp; Time</th>
+                                <th className="py-3 px-4">Questions / Pts</th>
+                                <th className="py-3 px-4">Attended</th>
+                                <th className="py-3 px-4 text-right">Actions</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {groupExams.map((exam) => {
+                                const st = getExamWindowState(exam, new Date(nowMs));
+                                return (
+                                  <tr key={exam.id} className="hover:bg-slate-50/80">
+                                    <td className="py-3 px-4">
+                                      <div className="font-semibold text-slate-900">{exam.title}</div>
+                                      {exam.subtitle && <div className="text-xs text-slate-500">{exam.subtitle}</div>}
+                                    </td>
+                                    <td className="py-3 px-4">
+                                      <ExamStateBadge state={st} />
+                                    </td>
+                                    <td className="py-3 px-4 text-xs text-slate-600 whitespace-nowrap">
+                                      {formatDateTime(exam.startDateTime)}
+                                    </td>
+                                    <td className="py-3 px-4 text-xs text-slate-600 whitespace-nowrap">
+                                      {formatDateTime(exam.endDateTime)}
+                                    </td>
+                                    <td className="py-3 px-4 text-xs font-mono-num text-slate-700">
+                                      {exam.questionCount ?? 0} Qs · <strong>{exam.totalPoints ?? 0} pts</strong>
+                                    </td>
+                                    <td className="py-3 px-4">
+                                      <button
+                                        type="button"
+                                        onClick={() => onViewExamScores(exam.id)}
+                                        className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-indigo-50 hover:text-indigo-700 cursor-pointer"
+                                      >
+                                        <Users className="h-3.5 w-3.5" />
+                                        {exam.submissionCount ?? 0}
+                                      </button>
+                                    </td>
+                                    <td className="py-3 px-4 text-right whitespace-nowrap">
+                                      <div className="inline-flex items-center gap-1.5">
+                                        <button
+                                          type="button"
+                                          onClick={() => onTakeExam(exam)}
+                                          className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 cursor-pointer"
+                                        >
+                                          <Play className="h-3 w-3" />
+                                          {st === 'live' ? 'Start' : 'Open'}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => copyLink(exam.id)}
+                                          className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 cursor-pointer"
+                                          title="Copy direct exam link"
+                                        >
+                                          {copiedId === exam.id ? (
+                                            <Check className="h-3.5 w-3.5 text-emerald-600" />
+                                          ) : (
+                                            <Copy className="h-3.5 w-3.5" />
+                                          )}
+                                        </button>
+                                        {isAdmin && (
+                                          <>
+                                            <button
+                                              type="button"
+                                              onClick={() => onEditExam(exam)}
+                                              className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 cursor-pointer"
+                                              title="Edit Exam"
+                                            >
+                                              <Edit3 className="h-3.5 w-3.5" />
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => onDeleteExam(exam)}
+                                              className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-600 cursor-pointer"
+                                              title="Delete Exam"
+                                            >
+                                              <Trash2 className="h-3.5 w-3.5" />
+                                            </button>
+                                          </>
+                                        )}
+                                      </div>
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
                         </div>
-                      )}
-                      <div className="flex items-center justify-between">
-                        <span>Questions:</span>
-                        <span className="font-mono-num font-medium text-slate-700">
-                          {exam.questionCount ?? 0} ({exam.defaultPoints} pts default)
-                        </span>
                       </div>
-                    </div>
-                  </div>
-                </div>
+                    ) : viewMode === 'list' ? (
+                      <div className="space-y-3">
+                        {groupExams.map((exam) => {
+                          const st = getExamWindowState(exam, new Date(nowMs));
+                          return (
+                            <div
+                              key={exam.id}
+                              className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-4 hover:border-indigo-200 transition"
+                            >
+                              <div className="space-y-1.5">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <ExamStateBadge state={st} />
+                                  <h3 className="text-base font-bold text-slate-900">{exam.title}</h3>
+                                </div>
+                                {exam.subtitle && <p className="text-sm text-slate-600">{exam.subtitle}</p>}
+                                <div className="flex flex-wrap items-center gap-4 text-xs text-slate-500 pt-1">
+                                  <span className="inline-flex items-center gap-1">
+                                    <Calendar className="h-3.5 w-3.5" />
+                                    {formatDateTime(exam.startDateTime)} → {formatDateTime(exam.endDateTime)}
+                                  </span>
+                                  <span className="font-mono-num font-semibold text-slate-700">
+                                    {exam.questionCount ?? 0} Questions · {exam.totalPoints ?? 0} Points (Default {exam.defaultPoints} pts)
+                                  </span>
+                                  {exam.timeLimitMinutes && (
+                                    <span className="inline-flex items-center gap-1">
+                                      <Clock className="h-3.5 w-3.5" />
+                                      {exam.timeLimitMinutes}m timer
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
 
-                <div className="border-t border-slate-100 bg-slate-50/60 px-5 py-3 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => onViewExamScores(exam.id)}
-                      className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-600 hover:bg-white hover:text-indigo-700 cursor-pointer"
-                      title="View Scores"
-                    >
-                      <Users className="h-3.5 w-3.5" />
-                      {exam.submissionCount ?? 0}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => copyLink(exam.id)}
-                      className="rounded-lg p-1.5 text-slate-500 hover:bg-white hover:text-indigo-700 cursor-pointer"
-                      title="Copy Direct Exam Link"
-                    >
-                      {copiedId === exam.id ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                    </button>
-                    {isAdmin && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => onEditExam(exam)}
-                          className="rounded-lg p-1.5 text-slate-500 hover:bg-white hover:text-indigo-700 cursor-pointer"
-                          title="Edit"
-                        >
-                          <Edit3 className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onDeleteExam(exam)}
-                          className="rounded-lg p-1.5 text-slate-500 hover:bg-white hover:text-red-600 cursor-pointer"
-                          title="Delete"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </>
+                              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => onViewExamScores(exam.id)}
+                                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                                >
+                                  <Users className="h-3.5 w-3.5" />
+                                  Scores ({exam.submissionCount ?? 0})
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => copyLink(exam.id)}
+                                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                                >
+                                  {copiedId === exam.id ? (
+                                    <Check className="h-3.5 w-3.5 text-emerald-600" />
+                                  ) : (
+                                    <ExternalLink className="h-3.5 w-3.5" />
+                                  )}
+                                  {copiedId === exam.id ? 'Copied Link' : 'Share Link'}
+                                </button>
+                                {isAdmin && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => onEditExam(exam)}
+                                      className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50 cursor-pointer"
+                                      title="Edit"
+                                    >
+                                      <Edit3 className="h-4 w-4" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => onDeleteExam(exam)}
+                                      className="rounded-lg border border-slate-200 p-2 text-slate-500 hover:bg-red-50 hover:text-red-600 cursor-pointer"
+                                      title="Delete"
+                                    >
+                                      <Trash2 className="h-4 w-4" />
+                                    </button>
+                                  </>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => onTakeExam(exam)}
+                                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 cursor-pointer"
+                                >
+                                  <Play className="h-3.5 w-3.5" />
+                                  {st === 'live' ? 'Take Exam' : isAdmin ? 'Preview' : 'Open'}
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                        {groupExams.map((exam) => {
+                          const st = getExamWindowState(exam, new Date(nowMs));
+                          return (
+                            <div
+                              key={exam.id}
+                              className="rounded-2xl border border-slate-200 bg-white shadow-2xs flex flex-col justify-between overflow-hidden hover:border-indigo-300 hover:shadow-sm transition"
+                            >
+                              <div>
+                                <div
+                                  className={`h-1.5 ${
+                                    st === 'live' ? 'bg-emerald-500' : st === 'upcoming' ? 'bg-amber-400' : 'bg-slate-300'
+                                  }`}
+                                />
+                                <div className="p-5 space-y-3">
+                                  <div className="flex items-start justify-between gap-2">
+                                    <ExamStateBadge state={st} />
+                                    <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-bold text-indigo-700 font-mono-num">
+                                      {exam.totalPoints ?? 0} pts
+                                    </span>
+                                  </div>
+
+                                  <div>
+                                    <h3 className="text-base font-bold text-slate-900 line-clamp-2">{exam.title}</h3>
+                                    {exam.subtitle && <p className="text-xs text-slate-500 mt-1 line-clamp-1">{exam.subtitle}</p>}
+                                  </div>
+
+                                  {exam.note && (
+                                    <div className="rounded-lg bg-slate-50 p-2.5 text-xs text-slate-600 border border-slate-100">
+                                      <p className="line-clamp-2 leading-relaxed">{stripHtmlToText(exam.note)}</p>
+                                    </div>
+                                  )}
+
+                                  <div className="space-y-1 text-xs text-slate-500 pt-1">
+                                    <div className="flex items-center justify-between">
+                                      <span>Start:</span>
+                                      <span className="font-medium text-slate-700">{formatDateTime(exam.startDateTime)}</span>
+                                    </div>
+                                    <div className="flex items-center justify-between">
+                                      <span>End:</span>
+                                      <span className="font-medium text-slate-700">{formatDateTime(exam.endDateTime)}</span>
+                                    </div>
+                                    {exam.resultDateTime && (
+                                      <div className="flex items-center justify-between">
+                                        <span>Result:</span>
+                                        <span className="font-medium text-emerald-700">{formatDateTime(exam.resultDateTime)}</span>
+                                      </div>
+                                    )}
+                                    <div className="flex items-center justify-between">
+                                      <span>Questions:</span>
+                                      <span className="font-mono-num font-medium text-slate-700">
+                                        {exam.questionCount ?? 0} ({exam.defaultPoints} pts default)
+                                      </span>
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="border-t border-slate-100 bg-slate-50/60 px-5 py-3 flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => onViewExamScores(exam.id)}
+                                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-600 hover:bg-white hover:text-indigo-700 cursor-pointer"
+                                    title="View Scores"
+                                  >
+                                    <Users className="h-3.5 w-3.5" />
+                                    {exam.submissionCount ?? 0}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => copyLink(exam.id)}
+                                    className="rounded-lg p-1.5 text-slate-500 hover:bg-white hover:text-indigo-700 cursor-pointer"
+                                    title="Copy Direct Exam Link"
+                                  >
+                                    {copiedId === exam.id ? (
+                                      <Check className="h-3.5 w-3.5 text-emerald-600" />
+                                    ) : (
+                                      <Copy className="h-3.5 w-3.5" />
+                                    )}
+                                  </button>
+                                  {isAdmin && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => onEditExam(exam)}
+                                        className="rounded-lg p-1.5 text-slate-500 hover:bg-white hover:text-indigo-700 cursor-pointer"
+                                        title="Edit"
+                                      >
+                                        <Edit3 className="h-3.5 w-3.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => onDeleteExam(exam)}
+                                        className="rounded-lg p-1.5 text-slate-500 hover:bg-white hover:text-red-600 cursor-pointer"
+                                        title="Delete"
+                                      >
+                                        <Trash2 className="h-3.5 w-3.5" />
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+
+                                <button
+                                  type="button"
+                                  onClick={() => onTakeExam(exam)}
+                                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700 cursor-pointer"
+                                >
+                                  <Play className="h-3.5 w-3.5" />
+                                  {st === 'live' ? 'Take Exam' : isAdmin ? 'Preview' : 'View'}
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
                     )}
                   </div>
-
-                  <button
-                    type="button"
-                    onClick={() => onTakeExam(exam)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700 cursor-pointer"
-                  >
-                    <Play className="h-3.5 w-3.5" />
-                    {st === 'live' ? 'Take Exam' : isAdmin ? 'Preview' : 'View'}
-                  </button>
-                </div>
+                )}
               </div>
             );
           })}
