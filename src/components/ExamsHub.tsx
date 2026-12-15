@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calendar,
   Check,
@@ -32,6 +32,45 @@ interface ExamsHubProps {
 }
 
 type ViewMode = 'grid' | 'list' | 'table';
+type ExamFilterState = 'ALL' | 'live' | 'upcoming' | 'ended' | 'draft';
+
+const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
+
+function computeAutoExamFilter(
+  exams: Exam[],
+  nowMs: number,
+  isAdmin: boolean
+): 'ALL' | 'live' | 'upcoming' | 'ended' {
+  const now = new Date(nowMs);
+  const visible = isAdmin ? exams : exams.filter((e) => e.status === 'published');
+
+  let hasLive = false;
+  let hasUpcoming = false;
+  let latestEndedMs = -Infinity;
+
+  for (const exam of visible) {
+    const st = getExamWindowState(exam, now);
+    if (st === 'live') {
+      hasLive = true;
+      break;
+    }
+    if (st === 'upcoming') {
+      hasUpcoming = true;
+    } else if (st === 'ended') {
+      const endMs = new Date(exam.endDateTime).getTime();
+      if (!Number.isNaN(endMs) && endMs > latestEndedMs) {
+        latestEndedMs = endMs;
+      }
+    }
+  }
+
+  if (hasLive) return 'live';
+  if (hasUpcoming) return 'upcoming';
+  if (latestEndedMs > -Infinity) {
+    return nowMs - latestEndedMs >= TWENTY_FOUR_HOURS_MS ? 'ALL' : 'ended';
+  }
+  return 'ALL';
+}
 
 export function ExamsHub({
   exams,
@@ -44,14 +83,35 @@ export function ExamsHub({
 }: ExamsHubProps) {
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
   const [search, setSearch] = useState('');
-  const [stateFilter, setStateFilter] = useState<'ALL' | 'live' | 'upcoming' | 'ended' | 'draft'>('ALL');
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const autoState = useMemo(() => computeAutoExamFilter(exams, nowMs, isAdmin), [exams, nowMs, isAdmin]);
+  const [manualFilter, setManualFilter] = useState<ExamFilterState | null>(null);
+  const prevAutoStateRef = useRef<'ALL' | 'live' | 'upcoming' | 'ended'>(autoState);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setNowMs(Date.now());
+    }, 5000);
+    return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (prevAutoStateRef.current !== autoState) {
+      prevAutoStateRef.current = autoState;
+      setManualFilter(null);
+    }
+  }, [autoState]);
+
+  const stateFilter: ExamFilterState =
+    manualFilter && (isAdmin || manualFilter !== 'draft') ? manualFilter : autoState;
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
+    const now = new Date(nowMs);
     return exams.filter((e) => {
       if (!isAdmin && e.status !== 'published') return false;
-      const st = getExamWindowState(e);
+      const st = getExamWindowState(e, now);
       if (stateFilter !== 'ALL' && st !== stateFilter) return false;
       if (
         q &&
@@ -63,7 +123,7 @@ export function ExamsHub({
       }
       return true;
     });
-  }, [exams, isAdmin, search, stateFilter]);
+  }, [exams, isAdmin, search, stateFilter, nowMs]);
 
   function copyLink(examId: string) {
     const url = `${window.location.origin}/?exam=${examId}`;
@@ -93,7 +153,10 @@ export function ExamsHub({
               <button
                 key={st}
                 type="button"
-                onClick={() => setStateFilter(st as typeof stateFilter)}
+                onClick={() => {
+                  const next = st as ExamFilterState;
+                  setManualFilter(next === autoState ? null : next);
+                }}
                 className={`rounded-md px-2.5 py-1.5 text-xs font-semibold capitalize cursor-pointer transition ${
                   stateFilter === st ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'
                 }`}
@@ -188,7 +251,7 @@ export function ExamsHub({
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filtered.map((exam) => {
-                  const st = getExamWindowState(exam);
+                  const st = getExamWindowState(exam, new Date(nowMs));
                   return (
                     <tr key={exam.id} className="hover:bg-slate-50/80">
                       <td className="py-3 px-4">
@@ -267,7 +330,7 @@ export function ExamsHub({
       ) : viewMode === 'list' ? (
         <div className="space-y-3">
           {filtered.map((exam) => {
-            const st = getExamWindowState(exam);
+            const st = getExamWindowState(exam, new Date(nowMs));
             return (
               <div
                 key={exam.id}
@@ -349,7 +412,7 @@ export function ExamsHub({
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
           {filtered.map((exam) => {
-            const st = getExamWindowState(exam);
+            const st = getExamWindowState(exam, new Date(nowMs));
             return (
               <div
                 key={exam.id}
