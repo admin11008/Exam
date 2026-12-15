@@ -228,6 +228,7 @@ export function buildEmbedHtml(info: ParsedEmbedInfo): string {
   let iconUrl = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(info.domain)}&sz=64`;
   let ctaLabel = 'Open ↗';
   let extraCardClass = '';
+  let noticeDataAttr = '';
 
   try {
     const u = new URL(info.originalUrl);
@@ -238,7 +239,14 @@ export function buildEmbedHtml(info: ParsedEmbedInfo): string {
 
     if (isExamSite) {
       iconUrl = '/icon-192.png';
-      if (u.searchParams.has('exam')) {
+      const nId = u.searchParams.get('notice');
+      if (nId) {
+        cardTitle = 'Upcoming Exam Notice';
+        cardSubtitle = 'Tap to view full notice, syllabus & media';
+        ctaLabel = 'View Notice ↗';
+        extraCardClass = ' rt-embed-card-notice';
+        noticeDataAttr = ` data-notice-id="${esc(nId)}"`;
+      } else if (u.searchParams.has('exam')) {
         cardTitle = 'Exam — Open Quiz';
         cardSubtitle = `${u.hostname} · Direct Exam Link`;
         ctaLabel = 'Start ↗';
@@ -260,7 +268,7 @@ export function buildEmbedHtml(info: ParsedEmbedInfo): string {
     // fallback defaults
   }
 
-  return `<div class="rt-embed-card" contenteditable="false"><a href="${esc(info.originalUrl)}" target="_blank" rel="noopener noreferrer" class="rt-embed-card-link${extraCardClass}"><img src="${esc(iconUrl)}" alt="${esc(cardTitle)}" class="rt-embed-card-icon" /><span class="rt-embed-card-body"><span class="rt-embed-card-title">${esc(cardTitle)}</span><span class="rt-embed-card-url">${esc(cardSubtitle)}</span></span><span class="rt-embed-card-cta">${esc(ctaLabel)}</span></a></div><p><br /></p>`;
+  return `<div class="rt-embed-card" contenteditable="false"${noticeDataAttr}><a href="${esc(info.originalUrl)}" target="_blank" rel="noopener noreferrer" class="rt-embed-card-link${extraCardClass}"><img src="${esc(iconUrl)}" alt="${esc(cardTitle)}" class="rt-embed-card-icon" /><span class="rt-embed-card-body"><span class="rt-embed-card-title">${esc(cardTitle)}</span><span class="rt-embed-card-url">${esc(cardSubtitle)}</span></span><span class="rt-embed-card-cta">${esc(ctaLabel)}</span></a></div><p><br /></p>`;
 }
 
 function isSafeSrc(src: string, allowDataImage = false): boolean {
@@ -390,7 +398,7 @@ export function sanitizeRichHtml(raw: string): string {
         if ((tag === 'img' || tag === 'video' || tag === 'source') && (name === 'src' || name === 'alt' || name === 'controls' || name === 'playsinline' || name === 'preload' || name === 'type')) continue;
         if (tag === 'iframe' && (name === 'src' || name === 'title' || name === 'loading' || name === 'allowfullscreen')) continue;
         if (tag === 'font' && (name === 'face' || name === 'size' || name === 'color')) continue;
-        if (name === 'data-checklist' || name === 'data-checked') continue;
+        if (name === 'data-checklist' || name === 'data-checked' || name === 'data-notice-id') continue;
 
         el.removeAttribute(attr.name);
       }

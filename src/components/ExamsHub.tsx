@@ -33,6 +33,7 @@ interface ExamsHubProps {
   onDeleteExam: (exam: Exam) => void;
   onTakeExam: (exam: Exam) => void;
   onViewExamScores: (examId: string) => void;
+  onOpenNotice: (notice: ExamNotice) => void;
 }
 
 type ViewMode = 'grid' | 'list' | 'table';
@@ -48,6 +49,7 @@ export function ExamsHub({
   onDeleteExam,
   onTakeExam,
   onViewExamScores,
+  onOpenNotice,
 }: ExamsHubProps) {
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
   const [search, setSearch] = useState('');
@@ -88,6 +90,7 @@ export function ExamsHub({
         isAdmin={isAdmin}
         onRefresh={onRefresh}
         onOpenExam={onTakeExam}
+        onOpenNotice={onOpenNotice}
       />
 
       {/* Toolbar */}

@@ -168,6 +168,7 @@ export const api = {
 
   getNotices: (activeOnly = false) =>
     request<ExamNotice[]>(`/api/notices${activeOnly ? '?activeOnly=true' : ''}`),
+  getNotice: (id: string) => request<ExamNotice>(`/api/notices/${id}`),
   createNotice: (payload: Omit<ExamNotice, 'id' | 'createdAt' | 'updatedAt'>) =>
     request<ExamNotice>('/api/notices', { method: 'POST', body: JSON.stringify(payload) }),
   updateNotice: (id: string, payload: Partial<ExamNotice>) =>

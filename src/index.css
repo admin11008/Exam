@@ -206,6 +206,21 @@
   background: #d1fae5;
 }
 
+.rich-content .rt-embed-card-link.rt-embed-card-notice {
+  border-color: #fcd34d;
+  background: linear-gradient(135deg, #ffffff 0%, #fffbeb 100%);
+}
+
+.rich-content .rt-embed-card-link.rt-embed-card-notice:hover {
+  border-color: #f59e0b;
+  background: #fef3c7;
+}
+
+.rich-content .rt-embed-card-link.rt-embed-card-notice .rt-embed-card-cta {
+  color: #b45309;
+  background: #fef3c7;
+}
+
 .rich-content .rt-embed-card-icon {
   width: 40px;
   height: 40px;

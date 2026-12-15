@@ -2,12 +2,16 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Bell,
   Calendar,
+  Check,
   Clock,
+  Copy,
   Edit3,
+  ExternalLink,
   Eye,
   EyeOff,
   Megaphone,
   Plus,
+  Share2,
   Trash2,
   X,
 } from 'lucide-react';
@@ -26,6 +30,7 @@ interface ExamNoticesSectionProps {
   isAdmin: boolean;
   onRefresh: () => Promise<void>;
   onOpenExam?: (exam: Exam) => void;
+  onOpenNotice?: (notice: ExamNotice) => void;
 }
 
 function formatCountdown(targetDateStr: string, nowMs: number): string | null {
@@ -50,8 +55,10 @@ export function ExamNoticesSection({
   isAdmin,
   onRefresh,
   onOpenExam,
+  onOpenNotice,
 }: ExamNoticesSectionProps) {
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [copiedNoticeId, setCopiedNoticeId] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingNotice, setEditingNotice] = useState<ExamNotice | null>(null);
 
@@ -148,6 +155,30 @@ export function ExamNoticesSection({
     await onRefresh();
   }
 
+  function copyNoticeLink(n: ExamNotice) {
+    const url = `${window.location.origin}/?notice=${encodeURIComponent(n.id)}`;
+    navigator.clipboard?.writeText(url);
+    setCopiedNoticeId(n.id);
+    setTimeout(() => setCopiedNoticeId(null), 2000);
+  }
+
+  async function shareNoticeLink(n: ExamNotice) {
+    const url = `${window.location.origin}/?notice=${encodeURIComponent(n.id)}`;
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: n.title,
+          text: stripHtmlToText(n.message || '') || n.title,
+          url,
+        });
+        return;
+      } catch {
+        // fallback to copy
+      }
+    }
+    copyNoticeLink(n);
+  }
+
   const hasContent = upcomingExams.length > 0 || visibleNotices.length > 0;
 
   if (!isAdmin && !hasContent) {
@@ -236,11 +267,17 @@ export function ExamNoticesSection({
                 </div>
 
                 <div>
-                  <h3 className="text-sm font-bold text-slate-900">{n.title}</h3>
+                  <button
+                    type="button"
+                    onClick={() => onOpenNotice?.(n)}
+                    className="text-left text-sm font-bold text-slate-900 hover:text-indigo-700 cursor-pointer"
+                  >
+                    {n.title}
+                  </button>
                   {n.message && <RichContent html={n.message} className="text-xs text-slate-600 mt-1.5" />}
                 </div>
 
-                <div className="flex items-center justify-between gap-2 pt-1">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                   {n.examDateTime ? (
                     <div className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
                       <Calendar className="h-3.5 w-3.5 text-amber-600" />
@@ -250,34 +287,76 @@ export function ExamNoticesSection({
                     <div />
                   )}
 
-                  {isAdmin && (
-                    <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-1">
+                    {onOpenNotice && (
                       <button
                         type="button"
-                        onClick={() => toggleNoticeActive(n)}
-                        className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
-                        title={n.active ? 'Hide notice' : 'Show notice'}
+                        onClick={() => onOpenNotice(n)}
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 hover:text-indigo-700 cursor-pointer"
+                        title="Open full notice"
                       >
-                        {n.active ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+                        <ExternalLink className="h-3 w-3" />
+                        Open
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => openEdit(n)}
-                        className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-indigo-600 cursor-pointer"
-                        title="Edit notice"
-                      >
-                        <Edit3 className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDelete(n)}
-                        className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 cursor-pointer"
-                        title="Delete notice"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  )}
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => copyNoticeLink(n)}
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 hover:text-amber-700 cursor-pointer"
+                      title="Copy notice link"
+                    >
+                      {copiedNoticeId === n.id ? (
+                        <>
+                          <Check className="h-3 w-3 text-emerald-600" />
+                          <span className="text-emerald-700">Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3 w-3" />
+                          <span>Link</span>
+                        </>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => shareNoticeLink(n)}
+                      className="rounded p-1 text-slate-500 hover:bg-amber-50 hover:text-amber-700 cursor-pointer"
+                      title="Share notice link"
+                    >
+                      <Share2 className="h-3.5 w-3.5" />
+                    </button>
+
+                    {isAdmin && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => toggleNoticeActive(n)}
+                          className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+                          title={n.active ? 'Hide notice' : 'Show notice'}
+                        >
+                          {n.active ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEdit(n)}
+                          className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-indigo-600 cursor-pointer"
+                          title="Edit notice"
+                        >
+                          <Edit3 className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(n)}
+                          className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 cursor-pointer"
+                          title="Delete notice"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
               </div>
             );

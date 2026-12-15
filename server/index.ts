@@ -1496,6 +1496,21 @@ app.get('/api/notices', (req, res) => {
   res.json(rows.map(rowToNotice));
 });
 
+app.get('/api/notices/:id', (req, res) => {
+  const row = db.prepare('SELECT * FROM notices WHERE id = ?').get(req.params.id) as
+    | Record<string, unknown>
+    | undefined;
+  if (!row) {
+    res.status(404).json({ error: 'Notice not found' });
+    return;
+  }
+  if (!row.active && !isRequestAdmin(req)) {
+    res.status(404).json({ error: 'Notice not found' });
+    return;
+  }
+  res.json(rowToNotice(row));
+});
+
 app.post('/api/notices', requireAdmin, (req, res) => {
   const title = String(req.body?.title ?? '').trim();
   const message = String(req.body?.message ?? '').trim();
@@ -1613,8 +1628,47 @@ if (fs.existsSync(distDir)) {
 
     const examId = typeof req.query.exam === 'string' ? req.query.exam.trim() : '';
     const applyParam = typeof req.query.apply === 'string' ? req.query.apply.trim() : '';
+    const noticeId = typeof req.query.notice === 'string' ? req.query.notice.trim() : '';
 
-    if (examId) {
+    const stripHtmlForMeta = (raw: string) =>
+      raw
+        .replace(/<\/(p|div|li|h1|h2|h3|h4|blockquote)>/gi, ' · ')
+        .replace(/<br\s*\/?>/gi, ' · ')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/&amp;/gi, '&')
+        .replace(/&lt;/gi, '<')
+        .replace(/&gt;/gi, '>')
+        .replace(/&quot;/gi, '"')
+        .replace(/\u200B/g, '')
+        .replace(/(\s*·\s*)+/g, ' · ')
+        .replace(/\s+/g, ' ')
+        .replace(/^·\s*|\s*·$/g, '')
+        .trim();
+
+    if (noticeId) {
+      const noticeRow = db
+        .prepare('SELECT id, title, message, examDateTime, zion, active FROM notices WHERE id = ?')
+        .get(noticeId) as
+        | { id?: string; title?: string; message?: string; examDateTime?: string; zion?: string; active?: number }
+        | undefined;
+      if (noticeRow?.title && noticeRow.active) {
+        ogTitle = `${noticeRow.title} — ${orgName}`;
+        const parts: string[] = [];
+        if (noticeRow.examDateTime) {
+          parts.push(`Date: ${noticeRow.examDateTime.replace('T', ' ')}`);
+        }
+        if (noticeRow.zion && noticeRow.zion !== 'ALL') {
+          parts.push(`Zion: ${noticeRow.zion}`);
+        }
+        const plainBody = stripHtmlForMeta(noticeRow.message || '');
+        if (plainBody) parts.push(plainBody);
+        const combined = parts.join(' | ');
+        ogDesc = combined ? combined.slice(0, 420) + (combined.length > 420 ? '...' : '') : `Read upcoming exam notice on ${orgName}.`;
+      }
+      ogUrl = `${baseUrl}/?notice=${encodeURIComponent(noticeId)}`;
+      ogImagePath = '/og-notice.png';
+    } else if (examId) {
       const examRow = db
         .prepare('SELECT title, subtitle FROM exams WHERE id = ?')
         .get(examId) as { title?: string; subtitle?: string } | undefined;

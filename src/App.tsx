@@ -24,6 +24,7 @@ import { ExamsHub } from './components/ExamsHub';
 import { ExamBuilder } from './components/ExamBuilder';
 import { ExamRunner } from './components/ExamRunner';
 import { MemberApplyView } from './components/MemberApplyView';
+import { NoticeDetailView } from './components/NoticeDetailView';
 import { ParticipantsManager } from './components/ParticipantsManager';
 import { ScoreboardView } from './components/ScoreboardView';
 import { SettingsView } from './components/SettingsView';
@@ -67,9 +68,10 @@ export function App() {
   const [zions, setZions] = useState<ZionGroup[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // Builder / Runner / Apply active states
+  // Builder / Runner / Apply / Notice active states
   const [buildingExam, setBuildingExam] = useState<Exam | null | 'new'>(null);
   const [runningExamId, setRunningExamId] = useState<string | null>(null);
+  const [viewingNoticeId, setViewingNoticeId] = useState<string | null>(null);
   const [applyViewOpen, setApplyViewOpen] = useState<boolean>(false);
   const [scoreboardExamFilter, setScoreboardExamFilter] = useState<string | undefined>(undefined);
 
@@ -139,6 +141,7 @@ export function App() {
   useEffect(() => {
     const sp = new URLSearchParams(window.location.search);
     const examParam = sp.get('exam');
+    const noticeParam = sp.get('notice');
     const applyParam = sp.get('apply');
     const isApplyLink = applyParam === '1' || applyParam === 'true' || applyParam === 'member';
 
@@ -148,6 +151,8 @@ export function App() {
     } else if (examParam) {
       setIsAdmin(false);
       setRunningExamId(examParam);
+    } else if (noticeParam) {
+      setViewingNoticeId(noticeParam);
     }
 
     (async () => {
@@ -163,13 +168,13 @@ export function App() {
             api.adminLogout();
           }
           setHasAdminSession(session.authenticated);
-          if (session.authenticated && !isApplyLink && !examParam) {
+          if (session.authenticated && !isApplyLink && !examParam && !noticeParam) {
             setIsAdmin(true);
           }
         } else if (token) {
           // Offline or temporary network glitch: keep token and admin mode if not a public link
           setHasAdminSession(true);
-          if (!isApplyLink && !examParam) {
+          if (!isApplyLink && !examParam && !noticeParam) {
             setIsAdmin(true);
           }
         }
@@ -183,6 +188,8 @@ export function App() {
 
   async function handleOpenNewExam() {
     setRunningExamId(null);
+    setViewingNoticeId(null);
+    if (window.location.search.includes('notice=')) window.history.replaceState({}, '', '/');
     setBuildingExam('new');
     setTab('exams');
   }
@@ -190,6 +197,7 @@ export function App() {
   async function handleEditExam(exam: Exam) {
     const full = await api.getExam(exam.id, false);
     setRunningExamId(null);
+    setViewingNoticeId(null);
     setBuildingExam(full);
     setTab('exams');
   }
@@ -202,12 +210,14 @@ export function App() {
 
   function handleTakeExam(exam: Exam) {
     setBuildingExam(null);
+    setViewingNoticeId(null);
     setRunningExamId(exam.id);
   }
 
   function handleViewExamScores(examId: string) {
     setBuildingExam(null);
     setRunningExamId(null);
+    setViewingNoticeId(null);
     setScoreboardExamFilter(examId);
     setTab('scoreboard');
   }
@@ -274,7 +284,9 @@ export function App() {
               onClick={() => {
                 setBuildingExam(null);
                 setRunningExamId(null);
+                setViewingNoticeId(null);
                 setApplyViewOpen(false);
+                if (window.location.search) window.history.replaceState({}, '', '/');
                 setTab('exams');
               }}
               className="flex items-center gap-2.5 text-left cursor-pointer"
@@ -295,11 +307,13 @@ export function App() {
                 onClick={() => {
                   setBuildingExam(null);
                   setRunningExamId(null);
+                  setViewingNoticeId(null);
                   setApplyViewOpen(false);
+                  if (window.location.search) window.history.replaceState({}, '', '/');
                   setTab('exams');
                 }}
                 className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer transition ${
-                  tab === 'exams' && !runningExamId && !applyViewOpen
+                  tab === 'exams' && !runningExamId && !applyViewOpen && !viewingNoticeId
                     ? 'bg-indigo-50 text-indigo-700'
                     : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                 }`}
@@ -313,12 +327,14 @@ export function App() {
                 onClick={() => {
                   setBuildingExam(null);
                   setRunningExamId(null);
+                  setViewingNoticeId(null);
                   setApplyViewOpen(false);
+                  if (window.location.search) window.history.replaceState({}, '', '/');
                   setScoreboardExamFilter(undefined);
                   setTab('scoreboard');
                 }}
                 className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer transition ${
-                  tab === 'scoreboard' && !runningExamId && !applyViewOpen
+                  tab === 'scoreboard' && !runningExamId && !applyViewOpen && !viewingNoticeId
                     ? 'bg-emerald-50 text-emerald-700'
                     : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                 }`}
@@ -334,11 +350,13 @@ export function App() {
                     onClick={() => {
                       setBuildingExam(null);
                       setRunningExamId(null);
+                      setViewingNoticeId(null);
                       setApplyViewOpen(false);
+                      if (window.location.search) window.history.replaceState({}, '', '/');
                       setTab('participants');
                     }}
                     className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer transition ${
-                      tab === 'participants' && !runningExamId && !applyViewOpen
+                      tab === 'participants' && !runningExamId && !applyViewOpen && !viewingNoticeId
                         ? 'bg-indigo-50 text-indigo-700'
                         : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                     }`}
@@ -357,11 +375,13 @@ export function App() {
                     onClick={() => {
                       setBuildingExam(null);
                       setRunningExamId(null);
+                      setViewingNoticeId(null);
                       setApplyViewOpen(false);
+                      if (window.location.search) window.history.replaceState({}, '', '/');
                       setTab('settings');
                     }}
                     className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer transition ${
-                      tab === 'settings' && !runningExamId && !applyViewOpen
+                      tab === 'settings' && !runningExamId && !applyViewOpen && !viewingNoticeId
                         ? 'bg-indigo-50 text-indigo-700'
                         : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                     }`}
@@ -450,11 +470,13 @@ export function App() {
             onClick={() => {
               setBuildingExam(null);
               setRunningExamId(null);
+              setViewingNoticeId(null);
               setApplyViewOpen(false);
+              if (window.location.search) window.history.replaceState({}, '', '/');
               setTab('exams');
             }}
             className={`rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap ${
-              tab === 'exams' ? 'bg-indigo-50 text-indigo-700' : 'text-slate-600'
+              tab === 'exams' && !viewingNoticeId ? 'bg-indigo-50 text-indigo-700' : 'text-slate-600'
             }`}
           >
             Exams
@@ -464,11 +486,13 @@ export function App() {
             onClick={() => {
               setBuildingExam(null);
               setRunningExamId(null);
+              setViewingNoticeId(null);
               setApplyViewOpen(false);
+              if (window.location.search) window.history.replaceState({}, '', '/');
               setTab('scoreboard');
             }}
             className={`rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap ${
-              tab === 'scoreboard' ? 'bg-emerald-50 text-emerald-700' : 'text-slate-600'
+              tab === 'scoreboard' && !viewingNoticeId ? 'bg-emerald-50 text-emerald-700' : 'text-slate-600'
             }`}
           >
             Score Matrix
@@ -480,11 +504,13 @@ export function App() {
                 onClick={() => {
                   setBuildingExam(null);
                   setRunningExamId(null);
+                  setViewingNoticeId(null);
                   setApplyViewOpen(false);
+                  if (window.location.search) window.history.replaceState({}, '', '/');
                   setTab('participants');
                 }}
                 className={`rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap ${
-                  tab === 'participants' ? 'bg-indigo-50 text-indigo-700' : 'text-slate-600'
+                  tab === 'participants' && !viewingNoticeId ? 'bg-indigo-50 text-indigo-700' : 'text-slate-600'
                 }`}
               >
                 Participants & Zions
@@ -494,11 +520,13 @@ export function App() {
                 onClick={() => {
                   setBuildingExam(null);
                   setRunningExamId(null);
+                  setViewingNoticeId(null);
                   setApplyViewOpen(false);
+                  if (window.location.search) window.history.replaceState({}, '', '/');
                   setTab('settings');
                 }}
                 className={`rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap ${
-                  tab === 'settings' ? 'bg-indigo-50 text-indigo-700' : 'text-slate-600'
+                  tab === 'settings' && !viewingNoticeId ? 'bg-indigo-50 text-indigo-700' : 'text-slate-600'
                 }`}
               >
                 Settings
@@ -546,6 +574,18 @@ export function App() {
               setTab('scoreboard');
             }}
           />
+        ) : viewingNoticeId ? (
+          <NoticeDetailView
+            noticeId={viewingNoticeId}
+            notices={notices}
+            onBack={() => {
+              setViewingNoticeId(null);
+              if (window.location.search.includes('notice=')) {
+                window.history.replaceState({}, '', '/');
+              }
+              setTab('exams');
+            }}
+          />
         ) : buildingExam ? (
           <ExamBuilder
             initialExam={buildingExam === 'new' ? null : buildingExam}
@@ -572,6 +612,7 @@ export function App() {
             onDeleteExam={handleDeleteExam}
             onTakeExam={handleTakeExam}
             onViewExamScores={handleViewExamScores}
+            onOpenNotice={(notice) => setViewingNoticeId(notice.id)}
           />
         ) : tab === 'scoreboard' ? (
           <ScoreboardView
