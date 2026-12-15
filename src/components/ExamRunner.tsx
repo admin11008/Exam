@@ -59,6 +59,7 @@ export function ExamRunner({ examId, participants, isAdmin, onBack, onViewScoreb
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
+  const [confirmUnanswered, setConfirmUnanswered] = useState<number | null>(null);
   const [result, setResult] = useState<SubmissionWithDetails | null>(null);
 
   const activeParticipants = useMemo(
@@ -175,6 +176,7 @@ export function ExamRunner({ examId, participants, isAdmin, onBack, onViewScoreb
   }, [remainingSeconds]);
 
   function selectOption(q: Question, optId: string) {
+    setConfirmUnanswered(null);
     setAnswers((prev) => {
       if (q.type === 'multiple') {
         const cur = prev[q.id] || [];
@@ -193,20 +195,20 @@ export function ExamRunner({ examId, participants, isAdmin, onBack, onViewScoreb
     setSubmitError('');
 
     if (!selectedParticipantId) {
-      setSubmitError('Please select your Full Name from the dropdown before submitting.');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      setConfirmUnanswered(null);
+      setSubmitError('Please select your Full Name from the dropdown at the top before submitting.');
+      dropdownRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
 
     const questions = exam.questions || [];
     const unanswered = questions.filter((q) => !(answers[q.id] && answers[q.id].length > 0)).length;
-    if (!auto && unanswered > 0) {
-      const ok = window.confirm(
-        `You have ${unanswered} unanswered question(s). Do you still want to submit your exam?`
-      );
-      if (!ok) return;
+    if (!auto && unanswered > 0 && confirmUnanswered !== unanswered) {
+      setConfirmUnanswered(unanswered);
+      return;
     }
 
+    setConfirmUnanswered(null);
     setSubmitting(true);
     try {
       const windowState = getExamWindowState(exam);
@@ -216,6 +218,7 @@ export function ExamRunner({ examId, participants, isAdmin, onBack, onViewScoreb
         startedAt,
         durationSeconds: elapsedSeconds,
         adminOverride: isAdmin && windowState !== 'live',
+        tzOffsetMinutes: new Date().getTimezoneOffset(),
       });
       setResult(res);
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -684,28 +687,60 @@ export function ExamRunner({ examId, participants, isAdmin, onBack, onViewScoreb
           </div>
 
           {/* Last Lo Submit Option (Bottom Submit Bar) */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-4">
-            <div className="text-xs text-slate-600 space-y-0.5 text-center sm:text-left">
-              <div className="font-semibold text-slate-900">
-                Progress: {answeredCount} of {questions.length} Questions Answered
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
+            {submitError && (
+              <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">
+                {submitError}
               </div>
-              <div>
-                Submitting as:{' '}
-                <strong className="text-indigo-700">
-                  {selectedParticipant ? `${selectedParticipant.fullName} (${selectedParticipant.zion})` : 'No participant selected'}
-                </strong>
-              </div>
-            </div>
+            )}
 
-            <button
-              type="button"
-              onClick={() => handleSubmit(false)}
-              disabled={submitting || Boolean(alreadySubmitted)}
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-7 py-3 text-sm font-bold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition"
-            >
-              <Send className="h-4 w-4" />
-              {submitting ? 'Submitting Exam...' : 'Submit Exam'}
-            </button>
+            {confirmUnanswered !== null && (
+              <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-950 flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  You have <strong>{confirmUnanswered}</strong> unanswered question(s). Tap{' '}
+                  <strong>Confirm &amp; Submit</strong> to submit anyway.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setConfirmUnanswered(null)}
+                  className="text-amber-800 underline font-semibold cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
+              <div className="text-xs text-slate-600 space-y-0.5 text-center sm:text-left">
+                <div className="font-semibold text-slate-900">
+                  Progress: {answeredCount} of {questions.length} Questions Answered
+                </div>
+                <div>
+                  Submitting as:{' '}
+                  <strong className="text-indigo-700">
+                    {selectedParticipant ? `${selectedParticipant.fullName} (${selectedParticipant.zion})` : 'No participant selected'}
+                  </strong>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => handleSubmit(false)}
+                disabled={submitting || Boolean(alreadySubmitted)}
+                className={`w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl px-7 py-3 text-sm font-bold text-white shadow-sm disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition ${
+                  confirmUnanswered !== null
+                    ? 'bg-amber-600 hover:bg-amber-700'
+                    : 'bg-emerald-600 hover:bg-emerald-700'
+                }`}
+              >
+                <Send className="h-4 w-4" />
+                {submitting
+                  ? 'Submitting Exam...'
+                  : confirmUnanswered !== null
+                    ? 'Confirm & Submit'
+                    : 'Submit Exam'}
+              </button>
+            </div>
           </div>
         </>
       )}

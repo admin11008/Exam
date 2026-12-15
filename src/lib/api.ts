@@ -149,6 +149,7 @@ export const api = {
       startedAt: string;
       durationSeconds: number;
       adminOverride?: boolean;
+      tzOffsetMinutes?: number;
     }
   ) =>
     request<SubmissionWithDetails>(`/api/exams/${examId}/submit`, {

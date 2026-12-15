@@ -160,6 +160,29 @@ function getIsoWeekRange(isoWeekStr: string): { start: string; end: string } | n
   return { start: fmt(targetMonday), end: fmt(targetSunday) };
 }
 
+function parseAppDateTime(value: string, tzOffsetMinutes = -330): Date {
+  const trimmed = String(value || '').trim();
+  if (!trimmed) return new Date(NaN);
+  if (/Z$|[+-]\d{2}:?\d{2}$/i.test(trimmed)) {
+    return new Date(trimmed);
+  }
+  const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?/.exec(trimmed);
+  if (m) {
+    const [, y, mo, d, h, mi, s = '0'] = m;
+    const utcWallMs = Date.UTC(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi), Number(s));
+    return new Date(utcWallMs + tzOffsetMinutes * 60 * 1000);
+  }
+  return new Date(trimmed);
+}
+
+function getSafeTzOffset(raw: unknown): number {
+  const n = Number(raw);
+  if (Number.isFinite(n) && n >= -840 && n <= 840) {
+    return n;
+  }
+  return -330; // Default IST (+05:30)
+}
+
 function matchesDateFilter(
   examDate: string,
   query: {
@@ -904,16 +927,18 @@ app.post('/api/exams/:id/submit', (req, res) => {
   }
 
   // Enforce window unless adminOverride is explicitly passed from Admin preview
+  const tzOffset = getSafeTzOffset(req.body?.tzOffsetMinutes);
   const isAdminPreview = Boolean(req.body?.adminOverride) && isRequestAdmin(req);
   if (!isAdminPreview) {
-    const now = new Date();
-    const start = new Date(exam.startDateTime);
-    const end = new Date(exam.endDateTime);
-    if (!Number.isNaN(start.getTime()) && now < start) {
+    const nowMs = Date.now();
+    const start = parseAppDateTime(exam.startDateTime, tzOffset);
+    const end = parseAppDateTime(exam.endDateTime, tzOffset);
+    if (!Number.isNaN(start.getTime()) && nowMs < start.getTime()) {
       res.status(403).json({ error: 'This exam has not started yet.' });
       return;
     }
-    if (!Number.isNaN(end.getTime()) && now > end) {
+    // 2-minute network submission grace period after scheduled end time
+    if (!Number.isNaN(end.getTime()) && nowMs > end.getTime() + 2 * 60 * 1000) {
       res.status(403).json({ error: 'This exam window has already ended.' });
       return;
     }
@@ -1002,9 +1027,9 @@ app.post('/api/exams/:id/submit', (req, res) => {
     durationSeconds
   );
 
-  const resultDateObj = exam.resultDateTime ? new Date(exam.resultDateTime) : null;
+  const resultDateObj = exam.resultDateTime ? parseAppDateTime(exam.resultDateTime, tzOffset) : null;
   const resultsLocked = Boolean(
-    !isAdminPreview && resultDateObj && !Number.isNaN(resultDateObj.getTime()) && new Date() < resultDateObj
+    !isAdminPreview && resultDateObj && !Number.isNaN(resultDateObj.getTime()) && Date.now() < resultDateObj.getTime()
   );
 
   const result: SubmissionWithDetails = {
@@ -1279,8 +1304,8 @@ function buildScoreMatrix(query: {
       const pct = Number(chosen.percentage);
       const passed = Boolean(chosen.passed);
 
-      const resDt = exam.resultDateTime ? new Date(exam.resultDateTime) : null;
-      const resultsReleased = !resDt || Number.isNaN(resDt.getTime()) || new Date() >= resDt;
+      const resDt = exam.resultDateTime ? parseAppDateTime(exam.resultDateTime) : null;
+      const resultsReleased = !resDt || Number.isNaN(resDt.getTime()) || Date.now() >= resDt.getTime();
       const lockedForViewer = !query.isAdmin && !resultsReleased;
 
       cells[exam.id] = {
@@ -1342,8 +1367,8 @@ function buildScoreMatrix(query: {
   const columns: ScoreMatrixExamColumn[] = filteredExams.map((exam) => {
     const qs = qStatsMap.get(exam.id);
     const maxPoints = qs?.maxPts ?? 0;
-    const resDt = exam.resultDateTime ? new Date(exam.resultDateTime) : null;
-    const resultsReleased = !resDt || Number.isNaN(resDt.getTime()) || new Date() >= resDt;
+    const resDt = exam.resultDateTime ? parseAppDateTime(exam.resultDateTime) : null;
+    const resultsReleased = !resDt || Number.isNaN(resDt.getTime()) || Date.now() >= resDt.getTime();
     const examScores = rows.map((r) => r.cells[exam.id]).filter((c) => c && !c.resultsLocked);
     const subCount = rows.map((r) => r.cells[exam.id]).filter(Boolean).length;
     const avgScore =
@@ -1598,6 +1623,148 @@ app.put('/api/notices/:id', requireAdmin, (req, res) => {
 app.delete('/api/notices/:id', requireAdmin, (req, res) => {
   db.prepare('DELETE FROM notices WHERE id = ?').run(req.params.id);
   res.json({ deleted: true });
+});
+
+// Exact-ID backup restoration so existing open exam/participant links keep working after deploys
+app.post('/api/admin/restore-snapshot', requireAdmin, (req, res) => {
+  const { settings: snapSettings, zions, participants, exams, notices, submissions } = req.body ?? {};
+  db.exec('BEGIN');
+  try {
+    if (snapSettings && typeof snapSettings === 'object') {
+      updateSettings({
+        organizationName: snapSettings.organizationName,
+        defaultQuestionPoints: snapSettings.defaultQuestionPoints,
+        requireMemberApproval: snapSettings.requireMemberApproval,
+      });
+    }
+    if (Array.isArray(zions)) {
+      const insZ = db.prepare(
+        'INSERT OR IGNORE INTO zions (id, name, description, codePrefix, createdAt) VALUES (?, ?, ?, ?, ?)'
+      );
+      for (const z of zions) {
+        insZ.run(z.id, z.name, z.description || '', z.codePrefix || deriveZionPrefix(z.name), z.createdAt || new Date().toISOString());
+      }
+    }
+    if (Array.isArray(participants)) {
+      const insP = db.prepare(
+        'INSERT OR IGNORE INTO participants (id, fullName, zion, memberCode, phone, active, approvalStatus, appliedViaLink, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      );
+      for (const p of participants) {
+        insP.run(
+          p.id,
+          p.fullName,
+          p.zion,
+          p.memberCode || '',
+          p.phone || '',
+          p.active ? 1 : 0,
+          p.approvalStatus || 'approved',
+          p.appliedViaLink ? 1 : 0,
+          p.createdAt || new Date().toISOString()
+        );
+      }
+    }
+    if (Array.isArray(exams)) {
+      const insE = db.prepare(
+        `INSERT OR IGNORE INTO exams (
+          id, title, subtitle, note, startDateTime, endDateTime, resultDateTime,
+          defaultPoints, timeLimitMinutes, passingPercent,
+          shuffleQuestions, shuffleOptions, allowRetake, scorePolicy,
+          showResultImmediately, status, createdAt, updatedAt
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      const insQ = db.prepare(
+        'INSERT OR IGNORE INTO questions (id, examId, orderIndex, text, type, points, explanation, optionsJson) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      );
+      for (const ex of exams) {
+        insE.run(
+          ex.id,
+          ex.title,
+          ex.subtitle || '',
+          ex.note || '',
+          ex.startDateTime,
+          ex.endDateTime,
+          ex.resultDateTime || '',
+          Number(ex.defaultPoints ?? 5),
+          ex.timeLimitMinutes ?? null,
+          Number(ex.passingPercent ?? 40),
+          ex.shuffleQuestions ? 1 : 0,
+          ex.shuffleOptions ? 1 : 0,
+          ex.allowRetake ? 1 : 0,
+          ex.scorePolicy === 'latest' ? 'latest' : 'highest',
+          ex.showResultImmediately !== false ? 1 : 0,
+          ex.status || 'published',
+          ex.createdAt || new Date().toISOString(),
+          ex.updatedAt || new Date().toISOString()
+        );
+        if (Array.isArray(ex.questions)) {
+          for (let i = 0; i < ex.questions.length; i++) {
+            const q = ex.questions[i];
+            insQ.run(
+              q.id,
+              ex.id,
+              Number(q.orderIndex ?? i),
+              q.text,
+              q.type || 'single',
+              Number(q.points ?? ex.defaultPoints ?? 5),
+              q.explanation || '',
+              JSON.stringify(q.options || [])
+            );
+          }
+        }
+      }
+    }
+    if (Array.isArray(notices)) {
+      const insN = db.prepare(
+        'INSERT OR IGNORE INTO notices (id, title, message, examDateTime, zion, priority, active, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      );
+      for (const n of notices) {
+        insN.run(
+          n.id,
+          n.title,
+          n.message || '',
+          n.examDateTime || '',
+          n.zion || 'ALL',
+          n.priority === 'important' ? 'important' : 'normal',
+          n.active !== false ? 1 : 0,
+          n.createdAt || new Date().toISOString(),
+          n.updatedAt || new Date().toISOString()
+        );
+      }
+    }
+    if (Array.isArray(submissions)) {
+      const insS = db.prepare(
+        `INSERT OR IGNORE INTO submissions (
+          id, examId, participantId, participantName, zion, answersJson,
+          score, maxScore, percentage, passed, correctCount, totalQuestions,
+          startedAt, submittedAt, durationSeconds
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      for (const s of submissions) {
+        insS.run(
+          s.id,
+          s.examId,
+          s.participantId,
+          s.participantName,
+          s.zion,
+          JSON.stringify(s.answers || {}),
+          Number(s.score ?? 0),
+          Number(s.maxScore ?? 0),
+          Number(s.percentage ?? 0),
+          s.passed ? 1 : 0,
+          Number(s.correctCount ?? 0),
+          Number(s.totalQuestions ?? 0),
+          s.startedAt,
+          s.submittedAt,
+          Number(s.durationSeconds ?? 0)
+        );
+      }
+    }
+    db.exec('COMMIT');
+    res.json({ ok: true });
+  } catch (err) {
+    db.exec('ROLLBACK');
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Restore failed' });
+  }
 });
 
 // Serve built frontend in production with dynamic Open Graph embed metadata
