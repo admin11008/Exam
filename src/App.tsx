@@ -84,21 +84,34 @@ export function App() {
   const [applyViewOpen, setApplyViewOpen] = useState<boolean>(false);
   const [scoreboardExamFilter, setScoreboardExamFilter] = useState<string | undefined>(undefined);
 
+  const INSTALL_POPUP_DISMISS_KEY = 'exam_install_popup_dismissed';
+
   // PWA Install state
   const [installPromptReady, setInstallPromptReady] = useState<boolean>(() => Boolean(window.__deferredInstallPrompt));
   const [isStandalone, setIsStandalone] = useState<boolean>(() => {
     const nav = window.navigator as Navigator & { standalone?: boolean };
     return window.matchMedia('(display-mode: standalone)').matches || Boolean(nav.standalone);
   });
+  const [installBannerOpen, setInstallBannerOpen] = useState(false);
   const [installHelpOpen, setInstallHelpOpen] = useState(false);
 
   const isIos = /iphone|ipad|ipod/i.test(window.navigator.userAgent);
 
   useEffect(() => {
-    const onAvailable = () => setInstallPromptReady(true);
+    const onAvailable = () => {
+      setInstallPromptReady(true);
+      try {
+        if (!sessionStorage.getItem(INSTALL_POPUP_DISMISS_KEY) && !isStandalone) {
+          setInstallBannerOpen(true);
+        }
+      } catch {
+        // ignore storage errors
+      }
+    };
     const onInstalled = () => {
       setIsStandalone(true);
       setInstallPromptReady(false);
+      setInstallBannerOpen(false);
       setInstallHelpOpen(false);
       window.__deferredInstallPrompt = null;
     };
@@ -108,9 +121,34 @@ export function App() {
       window.removeEventListener('pwa-install-available', onAvailable);
       window.removeEventListener('appinstalled', onInstalled);
     };
-  }, []);
+  }, [isStandalone]);
+
+  useEffect(() => {
+    if (loading || isStandalone) return;
+    let dismissed = false;
+    try {
+      dismissed = Boolean(sessionStorage.getItem(INSTALL_POPUP_DISMISS_KEY));
+    } catch {
+      dismissed = false;
+    }
+    if (dismissed) return;
+    const t = setTimeout(() => {
+      setInstallBannerOpen(true);
+    }, 600);
+    return () => clearTimeout(t);
+  }, [loading, isStandalone]);
+
+  function dismissInstallPopup() {
+    setInstallBannerOpen(false);
+    try {
+      sessionStorage.setItem(INSTALL_POPUP_DISMISS_KEY, '1');
+    } catch {
+      // ignore storage errors
+    }
+  }
 
   async function handleInstallApp() {
+    dismissInstallPopup();
     const promptEvent = window.__deferredInstallPrompt;
     if (promptEvent) {
       await promptEvent.prompt();
@@ -731,6 +769,45 @@ export function App() {
           )}
         </div>
       </nav>
+
+      {/* Browser Install App Popup */}
+      {!isStandalone && installBannerOpen && !installHelpOpen && (
+        <div
+          role="dialog"
+          aria-label="Install Exam App"
+          className="fixed bottom-20 lg:bottom-6 left-3 right-3 sm:left-auto sm:right-6 sm:w-[360px] z-40 rounded-2xl border border-indigo-200 bg-white/95 backdrop-blur-md p-3.5 shadow-[0_12px_36px_rgba(79,70,229,0.18)] flex items-center gap-3"
+        >
+          <img
+            src="/icon-192.png"
+            alt={settings.organizationName}
+            className="h-11 w-11 rounded-xl shadow-xs shrink-0"
+          />
+          <div className="flex-1 min-w-0">
+            <div className="text-sm font-extrabold text-slate-900 truncate leading-tight">
+              {settings.organizationName}
+            </div>
+            <div className="text-[11px] text-slate-500 mt-0.5 truncate">
+              Install app on your device
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleInstallApp}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-indigo-700 cursor-pointer shrink-0 transition"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Install
+          </button>
+          <button
+            type="button"
+            onClick={dismissInstallPopup}
+            aria-label="Close install popup"
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer shrink-0"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
 
       {/* Install App Instructions Modal (iOS / Fallback) */}
       {installHelpOpen && (
