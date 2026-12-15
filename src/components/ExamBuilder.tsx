@@ -18,6 +18,8 @@ import {
 import type { Exam, Participant, Question, QuestionOption, QuestionType, ZionGroup } from '../../shared/types';
 import { api } from '../lib/api';
 import { toLocalDateTimeInput } from '../lib/format';
+import { stripHtmlToText } from '../lib/richText';
+import { RichTextEditor } from './RichTextEditor';
 
 interface ExamBuilderProps {
   initialExam?: Exam | null;
@@ -262,7 +264,8 @@ export function ExamBuilder({
 
     for (let i = 0; i < questions.length; i++) {
       const q = questions[i];
-      if (!q.text.trim()) {
+      const hasContent = Boolean(stripHtmlToText(q.text) || /<(img|video|iframe)\b/i.test(q.text));
+      if (!hasContent) {
         setError(`Question ${i + 1} cannot be empty.`);
         return;
       }
@@ -404,12 +407,12 @@ export function ExamBuilder({
               <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1.5">
                 Note :
               </label>
-              <textarea
-                rows={2}
+              <RichTextEditor
                 value={note}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder="Instructions or special note shown at the top of the exam..."
-                className="w-full rounded-xl border border-slate-300 px-4 py-2 text-sm text-slate-800 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                onChange={setNote}
+                placeholder="Instructions, photos, videos, links, or special note shown at the top of the exam..."
+                minHeightClass="min-h-[110px]"
+                variant="full"
               />
             </div>
 
@@ -704,12 +707,12 @@ export function ExamBuilder({
             </div>
 
             <div>
-              <textarea
-                rows={2}
+              <RichTextEditor
                 value={q.text}
-                onChange={(e) => updateQuestion(q.id, { text: e.target.value })}
-                placeholder={`Enter Question ${qIdx + 1}...`}
-                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-medium text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                onChange={(html) => updateQuestion(q.id, { text: html })}
+                placeholder={`Enter Question ${qIdx + 1} (supports text formatting, photos, videos, and embedded links)...`}
+                minHeightClass="min-h-[82px]"
+                variant="compact"
               />
             </div>
 
@@ -778,12 +781,12 @@ export function ExamBuilder({
                 <HelpCircle className="h-3.5 w-3.5" />
                 Answer Explanation (Optional — shown after submission)
               </div>
-              <input
-                type="text"
+              <RichTextEditor
                 value={q.explanation || ''}
-                onChange={(e) => updateQuestion(q.id, { explanation: e.target.value })}
-                placeholder="Brief explanation for the correct answer..."
-                className="w-full rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-1.5 text-xs text-slate-700 focus:border-indigo-400 focus:bg-white focus:outline-none"
+                onChange={(html) => updateQuestion(q.id, { explanation: html })}
+                placeholder="Brief explanation, photo, video, or reference link for the correct answer..."
+                minHeightClass="min-h-[64px]"
+                variant="compact"
               />
             </div>
           </div>

@@ -31,9 +31,56 @@ import type {
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3001;
+const UPLOADS_DIR = path.resolve(process.cwd(), 'data', 'uploads');
+if (!fs.existsSync(UPLOADS_DIR)) {
+  fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+}
+
+const MIME_TO_EXT: Record<string, { ext: string; kind: 'image' | 'video' }> = {
+  'image/png': { ext: 'png', kind: 'image' },
+  'image/jpeg': { ext: 'jpg', kind: 'image' },
+  'image/jpg': { ext: 'jpg', kind: 'image' },
+  'image/gif': { ext: 'gif', kind: 'image' },
+  'image/webp': { ext: 'webp', kind: 'image' },
+  'video/mp4': { ext: 'mp4', kind: 'video' },
+  'video/webm': { ext: 'webm', kind: 'video' },
+  'video/quicktime': { ext: 'mov', kind: 'video' },
+  'video/x-m4v': { ext: 'm4v', kind: 'video' },
+  'video/ogg': { ext: 'ogv', kind: 'video' },
+};
 
 app.use(cors());
 app.use(express.json({ limit: '5mb' }));
+app.use('/uploads', express.static(UPLOADS_DIR, { maxAge: '30d' }));
+
+app.post(
+  '/api/media/upload',
+  requireAdmin,
+  express.raw({ type: ['image/*', 'video/*'], limit: '50mb' }),
+  (req, res) => {
+    const contentType = String(req.headers['content-type'] || '')
+      .split(';')[0]
+      .trim()
+      .toLowerCase();
+    const mapped = MIME_TO_EXT[contentType];
+    if (!mapped) {
+      res.status(400).json({ error: 'Unsupported file type. Upload PNG, JPG, GIF, WEBP, MP4, WEBM, or MOV.' });
+      return;
+    }
+    if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+      res.status(400).json({ error: 'Empty media file' });
+      return;
+    }
+    const filename = `${crypto.randomUUID()}.${mapped.ext}`;
+    fs.writeFileSync(path.join(UPLOADS_DIR, filename), req.body);
+    res.status(201).json({
+      url: `/uploads/${filename}`,
+      kind: mapped.kind,
+      mimeType: contentType,
+      size: req.body.length,
+    });
+  }
+);
 
 // --- Helpers ---
 
@@ -1543,7 +1590,7 @@ const distDir = path.resolve(process.cwd(), 'dist');
 if (fs.existsSync(distDir)) {
   app.use(express.static(distDir));
   app.get('/{*splat}', (req, res, next) => {
-    if (req.path.startsWith('/api')) return next();
+    if (req.path.startsWith('/api') || req.path.startsWith('/uploads')) return next();
     res.sendFile(path.join(distDir, 'index.html'));
   });
 }

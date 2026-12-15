@@ -173,4 +173,23 @@ export const api = {
   updateNotice: (id: string, payload: Partial<ExamNotice>) =>
     request<ExamNotice>(`/api/notices/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
   deleteNotice: (id: string) => request<{ deleted: boolean }>(`/api/notices/${id}`, { method: 'DELETE' }),
+
+  uploadMedia: async (
+    file: File
+  ): Promise<{ url: string; kind: 'image' | 'video'; mimeType: string; size: number }> => {
+    const token = getAdminToken();
+    const res = await fetch('/api/media/upload', {
+      method: 'POST',
+      headers: {
+        'Content-Type': file.type || 'application/octet-stream',
+        ...(token ? { 'x-admin-token': token } : {}),
+      },
+      body: file,
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.error || `Upload failed (${res.status})`);
+    }
+    return res.json();
+  },
 };

@@ -14,7 +14,10 @@ import {
 import type { Exam, ExamNotice, ZionGroup } from '../../shared/types';
 import { api } from '../lib/api';
 import { formatDateTime, getExamWindowState } from '../lib/format';
+import { stripHtmlToText } from '../lib/richText';
 import { ZionBadge } from './Badge';
+import { RichContent } from './RichContent';
+import { RichTextEditor } from './RichTextEditor';
 
 interface ExamNoticesSectionProps {
   exams: Exam[];
@@ -234,9 +237,7 @@ export function ExamNoticesSection({
 
                 <div>
                   <h3 className="text-sm font-bold text-slate-900">{n.title}</h3>
-                  {n.message && (
-                    <p className="text-xs text-slate-600 mt-1 whitespace-pre-line leading-relaxed">{n.message}</p>
-                  )}
+                  {n.message && <RichContent html={n.message} className="text-xs text-slate-600 mt-1.5" />}
                 </div>
 
                 <div className="flex items-center justify-between gap-2 pt-1">
@@ -308,7 +309,7 @@ export function ExamNoticesSection({
                 <div>
                   <h3 className="text-sm font-bold text-slate-900">{exam.title}</h3>
                   {exam.subtitle && <p className="text-xs text-slate-500 mt-0.5">{exam.subtitle}</p>}
-                  {exam.note && <p className="text-xs text-slate-600 mt-1 line-clamp-2">{exam.note}</p>}
+                  {exam.note && <p className="text-xs text-slate-600 mt-1 line-clamp-2">{stripHtmlToText(exam.note)}</p>}
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 pt-1">
@@ -328,8 +329,11 @@ export function ExamNoticesSection({
 
       {/* Add / Edit Notice Modal */}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
-          <form onSubmit={handleSave} className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl space-y-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-4 backdrop-blur-xs">
+          <form
+            onSubmit={handleSave}
+            className="w-full max-w-3xl max-h-[92vh] overflow-y-auto rounded-2xl bg-white p-5 sm:p-6 shadow-xl space-y-4"
+          >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 font-bold text-slate-900 text-sm">
                 <Megaphone className="h-4 w-4 text-amber-600" />
@@ -391,15 +395,15 @@ export function ExamNoticesSection({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                 Syllabus / Details / Instructions
               </label>
-              <textarea
-                rows={3}
+              <RichTextEditor
                 value={message}
-                onChange={(e) => setMessage(e.target.value)}
-                placeholder="Chapters, timing, or preparation notes..."
-                className="w-full rounded-xl border border-slate-300 p-3 text-sm focus:border-indigo-500 focus:outline-none"
+                onChange={setMessage}
+                placeholder="Chapters, timing, preparation notes, photos, videos, or pasted links..."
+                minHeightClass="min-h-[210px]"
+                variant="full"
               />
             </div>
 

@@ -30,6 +30,7 @@ import {
   getTodayDateInput,
 } from '../lib/format';
 import { ZionBadge } from './Badge';
+import { RichContent } from './RichContent';
 
 interface ScoreboardViewProps {
   exams: Exam[];
@@ -899,15 +900,16 @@ export function ScoreboardView({ exams, zions, isAdmin, initialExamId }: Scorebo
                     {inspectingSubmission.details.map((d, idx) => (
                       <div key={d.questionId} className="rounded-xl border border-slate-200 p-4 space-y-2">
                         <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-start gap-2 text-sm font-semibold text-slate-900">
+                          <div className="flex items-start gap-2 text-sm font-semibold text-slate-900 flex-1 min-w-0">
                             {d.isCorrect ? (
                               <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
                             ) : (
                               <XCircle className="h-4 w-4 text-red-500 shrink-0 mt-0.5" />
                             )}
-                            <span>
-                              Q{idx + 1}. {d.questionText}
-                            </span>
+                            <div className="min-w-0 flex-1">
+                              <span className="mr-1.5">Q{idx + 1}.</span>
+                              <RichContent html={d.questionText} className="inline-block align-top w-full" />
+                            </div>
                           </div>
                           <span className="shrink-0 font-mono-num text-xs font-bold text-slate-700">
                             +{d.pointsEarned}/{d.maxPoints}

@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import type { Exam, ExamNotice, ZionGroup } from '../../shared/types';
 import { formatDateTime, getExamWindowState } from '../lib/format';
+import { stripHtmlToText } from '../lib/richText';
 import { ExamStateBadge } from './Badge';
 import { ExamNoticesSection } from './ExamNoticesSection';
 
@@ -63,7 +64,7 @@ export function ExamsHub({
         q &&
         !e.title.toLowerCase().includes(q) &&
         !(e.subtitle || '').toLowerCase().includes(q) &&
-        !(e.note || '').toLowerCase().includes(q)
+        !stripHtmlToText(e.note || '').toLowerCase().includes(q)
       ) {
         return false;
       }
@@ -387,7 +388,7 @@ export function ExamsHub({
 
                     {exam.note && (
                       <div className="rounded-lg bg-slate-50 p-2.5 text-xs text-slate-600 border border-slate-100">
-                        <p className="line-clamp-2 leading-relaxed">{exam.note}</p>
+                        <p className="line-clamp-2 leading-relaxed">{stripHtmlToText(exam.note)}</p>
                       </div>
                     )}
 
