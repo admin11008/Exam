@@ -255,6 +255,54 @@ function requireAdmin(req: express.Request, res: express.Response, next: express
 
 // --- Routes ---
 
+type LiveScope = 'all' | 'settings' | 'zions' | 'participants' | 'exams' | 'submissions' | 'notices';
+const liveClients = new Set<express.Response>();
+
+function broadcastLiveUpdate(scope: LiveScope) {
+  if (liveClients.size === 0) return;
+  const payload = `event: update\ndata: ${JSON.stringify({ scope, ts: Date.now() })}\n\n`;
+  for (const client of liveClients) {
+    try {
+      client.write(payload);
+    } catch {
+      liveClients.delete(client);
+    }
+  }
+}
+
+// Keep API responses uncached so live updates always reflect latest DB state
+app.use('/api', (req, res, next) => {
+  if (req.path !== '/live-events') {
+    res.setHeader('Cache-Control', 'no-store');
+  }
+  next();
+});
+
+app.get('/api/live-events', (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  res.write(`event: connected\ndata: ${JSON.stringify({ ts: Date.now() })}\n\n`);
+  liveClients.add(res);
+
+  const keepAlive = setInterval(() => {
+    try {
+      res.write(': ping\n\n');
+    } catch {
+      clearInterval(keepAlive);
+      liveClients.delete(res);
+    }
+  }, 25000);
+
+  req.on('close', () => {
+    clearInterval(keepAlive);
+    liveClients.delete(res);
+  });
+});
+
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, time: new Date().toISOString() });
 });
@@ -285,6 +333,7 @@ app.get('/api/settings', (_req, res) => {
 
 app.put('/api/settings', requireAdmin, (req, res) => {
   const updated = updateSettings(req.body ?? {});
+  broadcastLiveUpdate('settings');
   res.json(updated);
 });
 
@@ -329,11 +378,13 @@ app.post('/api/zions', requireAdmin, (req, res) => {
     codePrefix,
     item.createdAt
   );
+  broadcastLiveUpdate('zions');
   res.status(201).json(item);
 });
 
 app.delete('/api/zions/:id', requireAdmin, (req, res) => {
   db.prepare('DELETE FROM zions WHERE id = ?').run(req.params.id);
+  broadcastLiveUpdate('zions');
   res.json({ deleted: true });
 });
 
@@ -407,6 +458,7 @@ app.post('/api/participants', requireAdmin, (req, res) => {
     participant.createdAt
   );
 
+  broadcastLiveUpdate('participants');
   res.status(201).json(participant);
 });
 
@@ -471,6 +523,7 @@ app.post('/api/participants/apply', (req, res) => {
     participant.createdAt
   );
 
+  broadcastLiveUpdate('participants');
   res.status(201).json({ participant, requireApproval });
 });
 
@@ -478,6 +531,7 @@ app.post('/api/participants/approve-all', requireAdmin, (_req, res) => {
   const info = db
     .prepare("UPDATE participants SET approvalStatus = 'approved', active = 1 WHERE approvalStatus = 'pending'")
     .run();
+  broadcastLiveUpdate('participants');
   res.json({ approvedCount: Number(info.changes) });
 });
 
@@ -489,6 +543,7 @@ app.post('/api/participants/:id/approve', requireAdmin, (req, res) => {
   }
   db.prepare("UPDATE participants SET approvalStatus = 'approved', active = 1 WHERE id = ?").run(req.params.id);
   const updated = db.prepare('SELECT * FROM participants WHERE id = ?').get(req.params.id) as Record<string, unknown>;
+  broadcastLiveUpdate('participants');
   res.json(rowToParticipant(updated));
 });
 
@@ -499,6 +554,7 @@ app.post('/api/participants/:id/reject', requireAdmin, (req, res) => {
     return;
   }
   db.prepare('DELETE FROM participants WHERE id = ?').run(req.params.id);
+  broadcastLiveUpdate('participants');
   res.json({ deleted: true });
 });
 
@@ -540,6 +596,9 @@ app.post('/api/participants/bulk', requireAdmin, (req, res) => {
     added.push(p);
   }
 
+  if (added.length > 0) {
+    broadcastLiveUpdate('participants');
+  }
   res.status(201).json({ added, skipped });
 });
 
@@ -585,11 +644,13 @@ app.put('/api/participants/:id', requireAdmin, (req, res) => {
   );
 
   const updated = db.prepare('SELECT * FROM participants WHERE id = ?').get(req.params.id) as Record<string, unknown>;
+  broadcastLiveUpdate('participants');
   res.json(rowToParticipant(updated));
 });
 
 app.delete('/api/participants/:id', requireAdmin, (req, res) => {
   db.prepare('DELETE FROM participants WHERE id = ?').run(req.params.id);
+  broadcastLiveUpdate('participants');
   res.json({ deleted: true });
 });
 
@@ -755,6 +816,7 @@ app.post('/api/exams', requireAdmin, (req, res) => {
     unknown
   >[];
   const savedQuestions = qRows.map((qr) => rowToQuestion(qr, false));
+  broadcastLiveUpdate('exams');
   res.status(201).json({
     ...rowToExam(created),
     questions: savedQuestions,
@@ -878,6 +940,7 @@ app.put('/api/exams/:id', requireAdmin, (req, res) => {
     .prepare('SELECT * FROM questions WHERE examId = ? ORDER BY orderIndex ASC')
     .all(req.params.id) as Record<string, unknown>[];
   const savedQuestions = qRows.map((qr) => rowToQuestion(qr, false));
+  broadcastLiveUpdate('exams');
   res.json({
     ...rowToExam(updated),
     questions: savedQuestions,
@@ -888,6 +951,7 @@ app.put('/api/exams/:id', requireAdmin, (req, res) => {
 
 app.delete('/api/exams/:id', requireAdmin, (req, res) => {
   db.prepare('DELETE FROM exams WHERE id = ?').run(req.params.id);
+  broadcastLiveUpdate('exams');
   res.json({ deleted: true });
 });
 
@@ -1055,6 +1119,7 @@ app.post('/api/exams/:id/submit', (req, res) => {
     resultDateTime: exam.resultDateTime || '',
   };
 
+  broadcastLiveUpdate('submissions');
   res.status(201).json(result);
 });
 
@@ -1205,6 +1270,7 @@ app.get('/api/submissions/:id', (req, res) => {
 
 app.delete('/api/submissions/:id', requireAdmin, (req, res) => {
   db.prepare('DELETE FROM submissions WHERE id = ?').run(req.params.id);
+  broadcastLiveUpdate('submissions');
   res.json({ deleted: true });
 });
 
@@ -1576,6 +1642,7 @@ app.post('/api/notices', requireAdmin, (req, res) => {
     notice.updatedAt
   );
 
+  broadcastLiveUpdate('notices');
   res.status(201).json(notice);
 });
 
@@ -1617,11 +1684,13 @@ app.put('/api/notices/:id', requireAdmin, (req, res) => {
   ).run(title, message, examDateTime, zion, priority, active ? 1 : 0, now, req.params.id);
 
   const updated = db.prepare('SELECT * FROM notices WHERE id = ?').get(req.params.id) as Record<string, unknown>;
+  broadcastLiveUpdate('notices');
   res.json(rowToNotice(updated));
 });
 
 app.delete('/api/notices/:id', requireAdmin, (req, res) => {
   db.prepare('DELETE FROM notices WHERE id = ?').run(req.params.id);
+  broadcastLiveUpdate('notices');
   res.json({ deleted: true });
 });
 
@@ -1760,6 +1829,7 @@ app.post('/api/admin/restore-snapshot', requireAdmin, (req, res) => {
       }
     }
     db.exec('COMMIT');
+    broadcastLiveUpdate('all');
     res.json({ ok: true });
   } catch (err) {
     db.exec('ROLLBACK');

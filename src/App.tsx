@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Download,
   Eye,
@@ -76,6 +76,10 @@ export function App() {
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [zions, setZions] = useState<ZionGroup[]>([]);
   const [loading, setLoading] = useState(true);
+  const [liveRevision, setLiveRevision] = useState(0);
+  const [liveConnected, setLiveConnected] = useState(false);
+  const syncTimerRef = useRef<number | null>(null);
+  const syncingRef = useRef(false);
 
   // Builder / Runner / Apply / Notice active states
   const [buildingExam, setBuildingExam] = useState<Exam | null | 'new'>(null);
@@ -230,6 +234,84 @@ export function App() {
       }
     })();
   }, [loadAll]);
+
+  // Real-time Server-Sent Events subscription + focus/visibility & offline fallback sync
+  useEffect(() => {
+    let closed = false;
+
+    const triggerLiveSync = () => {
+      if (closed) return;
+      if (syncTimerRef.current !== null) {
+        window.clearTimeout(syncTimerRef.current);
+      }
+      syncTimerRef.current = window.setTimeout(() => {
+        syncTimerRef.current = null;
+        if (closed || syncingRef.current) return;
+        syncingRef.current = true;
+        void loadAll()
+          .then(() => {
+            if (!closed) setLiveRevision((r) => r + 1);
+          })
+          .catch(() => {
+            // ignore transient network glitches during background sync
+          })
+          .finally(() => {
+            syncingRef.current = false;
+          });
+      }, 150);
+    };
+
+    let es: EventSource | null = null;
+    if (typeof EventSource !== 'undefined') {
+      es = new EventSource('/api/live-events');
+      es.addEventListener('connected', () => {
+        if (!closed) setLiveConnected(true);
+      });
+      es.addEventListener('update', () => {
+        triggerLiveSync();
+      });
+      es.onopen = () => {
+        if (!closed) setLiveConnected(true);
+      };
+      es.onerror = () => {
+        if (!closed) setLiveConnected(false);
+      };
+    }
+
+    const onVisibleOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        triggerLiveSync();
+      }
+    };
+
+    window.addEventListener('focus', onVisibleOrFocus);
+    document.addEventListener('visibilitychange', onVisibleOrFocus);
+
+    return () => {
+      closed = true;
+      if (syncTimerRef.current !== null) {
+        window.clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = null;
+      }
+      if (es) {
+        es.close();
+      }
+      window.removeEventListener('focus', onVisibleOrFocus);
+      document.removeEventListener('visibilitychange', onVisibleOrFocus);
+    };
+  }, [loadAll]);
+
+  // Fallback polling only if SSE stream is disconnected
+  useEffect(() => {
+    if (liveConnected) return;
+    const id = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      void loadAll()
+        .then(() => setLiveRevision((r) => r + 1))
+        .catch(() => undefined);
+    }, 20000);
+    return () => window.clearInterval(id);
+  }, [liveConnected, loadAll]);
 
   const pendingCount = participants.filter((p) => p.approvalStatus === 'pending').length;
   const activeNoticeCount =
@@ -536,6 +618,7 @@ export function App() {
             examId={runningExamId}
             participants={participants}
             isAdmin={isAdmin}
+            liveRevision={liveRevision}
             onBack={async () => {
               setRunningExamId(null);
               if (window.location.search.includes('exam=')) {
@@ -556,6 +639,7 @@ export function App() {
           <NoticeDetailView
             noticeId={viewingNoticeId}
             notices={notices}
+            liveRevision={liveRevision}
             onBack={() => {
               setViewingNoticeId(null);
               if (window.location.search.includes('notice=')) {
@@ -604,6 +688,7 @@ export function App() {
             zions={zions}
             isAdmin={isAdmin}
             initialExamId={scoreboardExamFilter}
+            liveRevision={liveRevision}
           />
         ) : tab === 'participants' && isAdmin ? (
           <ParticipantsManager

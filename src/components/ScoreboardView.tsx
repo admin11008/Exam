@@ -37,13 +37,14 @@ interface ScoreboardViewProps {
   zions: ZionGroup[];
   isAdmin: boolean;
   initialExamId?: string;
+  liveRevision?: number;
 }
 
 type FilterMode = 'all' | 'date' | 'week' | 'month' | 'range';
 type ViewMode = 'sheet' | 'list' | 'grid';
 type SortKey = 'rank' | 'name' | 'zion' | 'avg';
 
-export function ScoreboardView({ exams, zions, isAdmin, initialExamId }: ScoreboardViewProps) {
+export function ScoreboardView({ exams, zions, isAdmin, initialExamId, liveRevision = 0 }: ScoreboardViewProps) {
   const [viewMode, setViewMode] = useState<ViewMode>('sheet');
   const [filterMode, setFilterMode] = useState<FilterMode>('all');
   const [dateVal, setDateVal] = useState(getTodayDateInput());
@@ -85,20 +86,26 @@ export function ScoreboardView({ exams, zions, isAdmin, initialExamId }: Scorebo
     [filterMode, dateVal, weekVal, monthVal, fromDate, toDate, zionFilter, examFilter, search, isAdmin]
   );
 
-  async function fetchMatrix() {
-    setLoading(true);
+  async function fetchMatrix(silent = false) {
+    if (!silent) setLoading(true);
     try {
       const data = await api.getScoreboard(queryParams);
       setMatrix(data);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }
 
   useEffect(() => {
-    void fetchMatrix();
+    void fetchMatrix(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queryParams]);
+
+  useEffect(() => {
+    if (!liveRevision) return;
+    void fetchMatrix(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveRevision]);
 
   const sortedRows: ScoreMatrixRow[] = useMemo(() => {
     if (!matrix) return [];

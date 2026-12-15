@@ -19,6 +19,7 @@ import { RichContent } from './RichContent';
 interface NoticeDetailViewProps {
   noticeId: string;
   notices: ExamNotice[];
+  liveRevision?: number;
   onBack: () => void;
 }
 
@@ -37,7 +38,7 @@ function formatCountdown(targetDateStr: string): string | null {
   return `${Math.max(1, mins)}m`;
 }
 
-export function NoticeDetailView({ noticeId, notices, onBack }: NoticeDetailViewProps) {
+export function NoticeDetailView({ noticeId, notices, liveRevision = 0, onBack }: NoticeDetailViewProps) {
   const cached = notices.find((n) => n.id === noticeId) || null;
   const [notice, setNotice] = useState<ExamNotice | null>(cached);
   const [loading, setLoading] = useState(!cached);
@@ -68,6 +69,22 @@ export function NoticeDetailView({ noticeId, notices, onBack }: NoticeDetailView
       active = false;
     };
   }, [noticeId, cached]);
+
+  useEffect(() => {
+    if (!liveRevision) return;
+    let active = true;
+    api
+      .getNotice(noticeId)
+      .then((res) => {
+        if (active) setNotice(res);
+      })
+      .catch(() => {
+        // ignore transient refresh failure
+      });
+    return () => {
+      active = false;
+    };
+  }, [noticeId, liveRevision]);
 
   const shareUrl = `${window.location.origin}/?notice=${encodeURIComponent(noticeId)}`;
 

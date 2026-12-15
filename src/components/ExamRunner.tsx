@@ -12,6 +12,8 @@ import {
   Search,
   Send,
   ShieldAlert,
+  Volume2,
+  VolumeX,
   XCircle,
 } from 'lucide-react';
 import type { Exam, Participant, Question, SubmissionWithDetails } from '../../shared/types';
@@ -24,8 +26,20 @@ interface ExamRunnerProps {
   examId: string;
   participants: Participant[];
   isAdmin: boolean;
+  liveRevision?: number;
   onBack: () => void;
   onViewScoreboard: () => void;
+}
+
+function formatCountdown(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const rem = s % 60;
+  if (h > 0) {
+    return `${h}:${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+  }
+  return `${m}:${String(rem).padStart(2, '0')}`;
 }
 
 function shuffleArray<T>(arr: T[]): T[] {
@@ -37,7 +51,7 @@ function shuffleArray<T>(arr: T[]): T[] {
   return copy;
 }
 
-export function ExamRunner({ examId, participants, isAdmin, onBack, onViewScoreboard }: ExamRunnerProps) {
+export function ExamRunner({ examId, participants, isAdmin, liveRevision = 0, onBack, onViewScoreboard }: ExamRunnerProps) {
   const [exam, setExam] = useState<Exam | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -57,10 +71,83 @@ export function ExamRunner({ examId, participants, isAdmin, onBack, onViewScoreb
   const [answers, setAnswers] = useState<Record<string, string[]>>({});
   const [startedAt] = useState(() => new Date().toISOString());
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const lastAlertSecondRef = useRef<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const [confirmUnanswered, setConfirmUnanswered] = useState<number | null>(null);
   const [result, setResult] = useState<SubmissionWithDetails | null>(null);
+
+  function unlockAudio() {
+    if (typeof window === 'undefined') return;
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      if (!audioCtxRef.current) {
+        audioCtxRef.current = new AudioCtx();
+      }
+      if (audioCtxRef.current.state === 'suspended') {
+        void audioCtxRef.current.resume();
+      }
+    } catch {
+      // ignore Web Audio restrictions
+    }
+  }
+
+  function playAlarmBeep(urgent: boolean, isFinal: boolean) {
+    const ctx = audioCtxRef.current;
+    if (!ctx) return;
+    try {
+      if (ctx.state === 'suspended') {
+        void ctx.resume();
+      }
+      const triggerTone = (startOffset: number, freq: number, duration: number, peakGain: number) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const t0 = ctx.currentTime + startOffset;
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, t0);
+        gain.gain.setValueAtTime(0.0001, t0);
+        gain.gain.exponentialRampToValueAtTime(peakGain, t0 + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(t0);
+        osc.stop(t0 + duration + 0.02);
+      };
+
+      if (isFinal) {
+        triggerTone(0, 660, 0.2, 0.2);
+        triggerTone(0.22, 880, 0.35, 0.22);
+      } else if (urgent) {
+        triggerTone(0, 980, 0.1, 0.18);
+        triggerTone(0.14, 980, 0.1, 0.18);
+      } else {
+        triggerTone(0, 820, 0.13, 0.15);
+      }
+    } catch {
+      // ignore audio playback errors
+    }
+  }
+
+  function speakCountdown(text: string) {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    try {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = 'en-US';
+      utter.rate = text.length <= 2 ? 1.15 : 1.05;
+      utter.pitch = 1.0;
+      utter.volume = 1.0;
+      window.speechSynthesis.speak(utter);
+    } catch {
+      // ignore speech synthesis errors
+    }
+  }
 
   const activeParticipants = useMemo(
     () =>
@@ -128,6 +215,47 @@ export function ExamRunner({ examId, participants, isAdmin, onBack, onViewScoreb
     };
   }, [examId]);
 
+  // Silent live refresh when server broadcasts updates
+  useEffect(() => {
+    if (!liveRevision || loading) return;
+    let active = true;
+    api
+      .getExam(examId, true)
+      .then((data) => {
+        if (!active) return;
+        setExam((prev) => {
+          if (!prev) return data;
+          const incoming = data.questions || [];
+          const prevQs = prev.questions || [];
+          const incomingById = new Map(incoming.map((q) => [q.id, q]));
+          const sameIds =
+            incoming.length === prevQs.length && prevQs.every((q) => incomingById.has(q.id));
+          if (sameIds) {
+            const mergedQs = prevQs.map((pq) => {
+              const latestQ = incomingById.get(pq.id)!;
+              const optOrder = new Map(latestQ.options.map((o) => [o.id, o]));
+              const sameOpts =
+                latestQ.options.length === pq.options.length &&
+                pq.options.every((o) => optOrder.has(o.id));
+              return {
+                ...latestQ,
+                options: sameOpts ? pq.options.map((o) => optOrder.get(o.id)!) : latestQ.options,
+              };
+            });
+            return { ...data, questions: mergedQs };
+          }
+          return data;
+        });
+      })
+      .catch(() => {
+        // ignore transient refresh failure
+      });
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveRevision]);
+
   // Check if selected participant already submitted
   useEffect(() => {
     if (!exam || !selectedParticipantId) {
@@ -158,14 +286,87 @@ export function ExamRunner({ examId, participants, isAdmin, onBack, onViewScoreb
     if (!exam || result) return;
     const timer = setInterval(() => {
       setElapsedSeconds((s) => s + 1);
+      setNowMs(Date.now());
     }, 1000);
     return () => clearInterval(timer);
   }, [exam, result]);
 
-  const remainingSeconds = useMemo(() => {
+  const startedOutsideLiveWindow = useMemo(() => {
+    if (!exam) return false;
+    return getExamWindowState(exam, new Date(startedAt)) !== 'live';
+  }, [exam, startedAt]);
+
+  const windowRemainingSeconds = useMemo(() => {
+    if (!exam?.endDateTime) return null;
+    if (isAdmin && startedOutsideLiveWindow) return null;
+    const endMs = new Date(exam.endDateTime).getTime();
+    if (Number.isNaN(endMs)) return null;
+    return Math.max(0, Math.ceil((endMs - nowMs) / 1000));
+  }, [exam?.endDateTime, isAdmin, startedOutsideLiveWindow, nowMs]);
+
+  const limitRemainingSeconds = useMemo(() => {
     if (!exam?.timeLimitMinutes) return null;
     return Math.max(0, exam.timeLimitMinutes * 60 - elapsedSeconds);
   }, [exam?.timeLimitMinutes, elapsedSeconds]);
+
+  const remainingSeconds = useMemo(() => {
+    if (limitRemainingSeconds !== null && windowRemainingSeconds !== null) {
+      return Math.min(limitRemainingSeconds, windowRemainingSeconds);
+    }
+    if (limitRemainingSeconds !== null) return limitRemainingSeconds;
+    if (windowRemainingSeconds !== null) return windowRemainingSeconds;
+    return null;
+  }, [limitRemainingSeconds, windowRemainingSeconds]);
+
+  const showCountdownPill =
+    limitRemainingSeconds !== null ||
+    (windowRemainingSeconds !== null && windowRemainingSeconds <= 3600);
+
+  // Stop any playing speech / close audio context cleanly on unmount or finish
+  useEffect(() => {
+    if (result || alreadySubmitted || !soundEnabled) {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    }
+  }, [result, alreadySubmitted, soundEnabled]);
+
+  useEffect(() => {
+    return () => {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+      if (audioCtxRef.current) {
+        void audioCtxRef.current.close().catch(() => undefined);
+        audioCtxRef.current = null;
+      }
+    };
+  }, []);
+
+  // Last 30 seconds continuous alarm beep + voice countdown
+  useEffect(() => {
+    if (!exam || result || alreadySubmitted || remainingSeconds === null) return;
+    if (remainingSeconds > 30) {
+      lastAlertSecondRef.current = null;
+      return;
+    }
+    if (lastAlertSecondRef.current === remainingSeconds) return;
+    lastAlertSecondRef.current = remainingSeconds;
+
+    if (!soundEnabled) return;
+    unlockAudio();
+    playAlarmBeep(remainingSeconds <= 10, remainingSeconds === 0);
+
+    if (remainingSeconds === 30) {
+      speakCountdown('30 seconds remaining');
+    } else if (remainingSeconds === 20) {
+      speakCountdown('20 seconds remaining');
+    } else if (remainingSeconds <= 10 && remainingSeconds >= 1) {
+      speakCountdown(String(remainingSeconds));
+    } else if (remainingSeconds === 0) {
+      speakCountdown('Time up');
+    }
+  }, [remainingSeconds, soundEnabled, exam, result, alreadySubmitted]);
 
   // Auto-submit when timer hits 0 if participant selected
   useEffect(() => {
@@ -176,6 +377,7 @@ export function ExamRunner({ examId, participants, isAdmin, onBack, onViewScoreb
   }, [remainingSeconds]);
 
   function selectOption(q: Question, optId: string) {
+    unlockAudio();
     setConfirmUnanswered(null);
     setAnswers((prev) => {
       if (q.type === 'multiple') {
@@ -413,23 +615,45 @@ export function ExamRunner({ examId, participants, isAdmin, onBack, onViewScoreb
           Back to Exams
         </button>
 
-        {remainingSeconds !== null ? (
-          <div
-            className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold font-mono-num border ${
-              remainingSeconds < 120
-                ? 'bg-red-50 text-red-700 border-red-200 animate-pulse'
-                : 'bg-white text-slate-800 border-slate-200'
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              const next = !soundEnabled;
+              setSoundEnabled(next);
+              if (next) unlockAudio();
+            }}
+            title={soundEnabled ? 'Mute 30s countdown alarm & voice' : 'Unmute 30s countdown alarm & voice'}
+            aria-label={soundEnabled ? 'Mute alarm sound' : 'Unmute alarm sound'}
+            className={`inline-flex items-center justify-center rounded-full border p-1.5 transition cursor-pointer ${
+              soundEnabled
+                ? 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-indigo-600'
+                : 'border-slate-200 bg-slate-100 text-slate-400 hover:bg-slate-200'
             }`}
           >
-            <Clock className="h-3.5 w-3.5" />
-            Time Left: {Math.floor(remainingSeconds / 60)}:{String(remainingSeconds % 60).padStart(2, '0')}
-          </div>
-        ) : (
-          <div className="inline-flex items-center gap-1.5 rounded-full bg-white border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 font-mono-num">
-            <Clock className="h-3.5 w-3.5 text-indigo-500" />
-            Elapsed: {formatDuration(elapsedSeconds)}
-          </div>
-        )}
+            {soundEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+          </button>
+
+          {showCountdownPill && remainingSeconds !== null ? (
+            <div
+              className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold font-mono-num border ${
+                remainingSeconds <= 30
+                  ? 'bg-red-600 text-white border-red-700 animate-pulse shadow-sm'
+                  : remainingSeconds < 120
+                    ? 'bg-red-50 text-red-700 border-red-200 animate-pulse'
+                    : 'bg-white text-slate-800 border-slate-200'
+              }`}
+            >
+              <Clock className="h-3.5 w-3.5" />
+              Time Left: {formatCountdown(remainingSeconds)}
+            </div>
+          ) : (
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-white border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 font-mono-num">
+              <Clock className="h-3.5 w-3.5 text-indigo-500" />
+              Elapsed: {formatDuration(elapsedSeconds)}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Exam Header Card */}
@@ -499,7 +723,10 @@ export function ExamRunner({ examId, participants, isAdmin, onBack, onViewScoreb
                 </label>
                 <button
                   type="button"
-                  onClick={() => setNameDropdownOpen((o) => !o)}
+                  onClick={() => {
+                    unlockAudio();
+                    setNameDropdownOpen((o) => !o);
+                  }}
                   aria-haspopup="listbox"
                   aria-expanded={nameDropdownOpen}
                   className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-900 flex items-center justify-between gap-2 hover:border-indigo-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 cursor-pointer text-left"
