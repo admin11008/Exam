@@ -1585,13 +1585,69 @@ app.delete('/api/notices/:id', requireAdmin, (req, res) => {
   res.json({ deleted: true });
 });
 
-// Serve built frontend in production
+// Serve built frontend in production with dynamic Open Graph embed metadata
 const distDir = path.resolve(process.cwd(), 'dist');
 if (fs.existsSync(distDir)) {
-  app.use(express.static(distDir));
+  const indexHtmlPath = path.join(distDir, 'index.html');
+  const escapeMetaAttr = (s: string) =>
+    s
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+
+  app.use(express.static(distDir, { index: false }));
   app.get('/{*splat}', (req, res, next) => {
     if (req.path.startsWith('/api') || req.path.startsWith('/uploads')) return next();
-    res.sendFile(path.join(distDir, 'index.html'));
+
+    let html = fs.readFileSync(indexHtmlPath, 'utf8');
+    const settings = getSettings();
+    const orgName = settings.organizationName || 'Exam';
+    let ogTitle = orgName;
+    let ogDesc = 'Online quizzes, upcoming exam notices, and date-by-date score matrix.';
+    const hostProto = (req.headers['x-forwarded-proto'] as string) || req.protocol || 'https';
+    const hostHeader = req.get('host') || 'exam.sni.org.in';
+    const baseUrl = `${hostProto}://${hostHeader}`;
+    let ogUrl = `${baseUrl}${req.originalUrl || '/'}`;
+
+    const examId = typeof req.query.exam === 'string' ? req.query.exam.trim() : '';
+    const applyParam = typeof req.query.apply === 'string' ? req.query.apply.trim() : '';
+
+    if (examId) {
+      const examRow = db
+        .prepare('SELECT title, subtitle FROM exams WHERE id = ?')
+        .get(examId) as { title?: string; subtitle?: string } | undefined;
+      if (examRow?.title) {
+        ogTitle = `${examRow.title} — ${orgName}`;
+        ogDesc = examRow.subtitle?.trim() || `Take ${examRow.title} online on ${orgName}.`;
+      }
+      ogUrl = `${baseUrl}/?exam=${encodeURIComponent(examId)}`;
+    } else if (applyParam === '1' || applyParam === 'true' || applyParam === 'member') {
+      ogTitle = `Member Registration — ${orgName}`;
+      ogDesc = `Apply as a member and get your Zion Member ID on ${orgName}.`;
+      ogUrl = `${baseUrl}/?apply=1`;
+    }
+
+    const safeTitle = escapeMetaAttr(ogTitle);
+    const safeDesc = escapeMetaAttr(ogDesc);
+    const safeUrl = escapeMetaAttr(ogUrl);
+    const safeOrg = escapeMetaAttr(orgName);
+    const safeOgImage = escapeMetaAttr(`${baseUrl}/og-image.png`);
+
+    html = html
+      .replace(/<title>[\s\S]*?<\/title>/i, `<title>${safeTitle}</title>`)
+      .replace(/(<meta\s+name="description"\s+content=")[^"]*(")/i, `$1${safeDesc}$2`)
+      .replace(/(<meta\s+property="og:site_name"\s+content=")[^"]*(")/i, `$1${safeOrg}$2`)
+      .replace(/(<meta\s+property="og:url"\s+content=")[^"]*(")/i, `$1${safeUrl}$2`)
+      .replace(/(<meta\s+property="og:title"\s+content=")[^"]*(")/i, `$1${safeTitle}$2`)
+      .replace(/(<meta\s+property="og:description"\s+content=")[^"]*(")/i, `$1${safeDesc}$2`)
+      .replace(/(<meta\s+property="og:image"\s+content=")[^"]*(")/i, `$1${safeOgImage}$2`)
+      .replace(/(<meta\s+property="og:image:secure_url"\s+content=")[^"]*(")/i, `$1${safeOgImage}$2`)
+      .replace(/(<meta\s+name="twitter:title"\s+content=")[^"]*(")/i, `$1${safeTitle}$2`)
+      .replace(/(<meta\s+name="twitter:description"\s+content=")[^"]*(")/i, `$1${safeDesc}$2`)
+      .replace(/(<meta\s+name="twitter:image"\s+content=")[^"]*(")/i, `$1${safeOgImage}$2`);
+
+    res.type('html').send(html);
   });
 }
 

@@ -223,13 +223,45 @@ export function buildEmbedHtml(info: ParsedEmbedInfo): string {
     return `<div class="rt-embed-frame" contenteditable="false"><iframe src="${esc(info.embedUrl)}" title="${esc(info.label)}" loading="lazy" allowfullscreen></iframe></div><p><br /></p>`;
   }
 
-  return `<div class="rt-embed-card" contenteditable="false"><a href="${esc(info.originalUrl)}" target="_blank" rel="noopener noreferrer" class="rt-embed-card-link"><span class="rt-embed-card-badge">${esc(info.domain)}</span><span class="rt-embed-card-url">${esc(info.originalUrl)}</span><span class="rt-embed-card-cta">Open ↗</span></a></div><p><br /></p>`;
+  let cardTitle = info.domain;
+  let cardSubtitle = info.originalUrl;
+  let iconUrl = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(info.domain)}&sz=64`;
+
+  try {
+    const u = new URL(info.originalUrl);
+    const isExamSite =
+      u.hostname.toLowerCase() === 'exam.sni.org.in' ||
+      u.hostname.toLowerCase() === 'localhost' ||
+      (typeof window !== 'undefined' && u.hostname === window.location.hostname);
+
+    if (isExamSite) {
+      iconUrl = '/icon-192.png';
+      if (u.searchParams.has('exam')) {
+        cardTitle = 'Exam — Open Quiz';
+        cardSubtitle = `${u.hostname} · Direct Exam Link`;
+      } else if (u.searchParams.get('apply')) {
+        cardTitle = 'Exam — Member Registration';
+        cardSubtitle = `${u.hostname} · Apply for Member ID`;
+      } else {
+        cardTitle = 'Exam';
+        cardSubtitle = 'Online Quizzes, Notices & Score Matrix';
+      }
+    } else {
+      const pathPart = u.pathname && u.pathname !== '/' ? decodeURIComponent(u.pathname.replace(/\/$/, '').split('/').pop() || '') : '';
+      cardTitle = pathPart ? `${info.domain} — ${pathPart.replace(/[-_]+/g, ' ')}` : info.domain;
+      cardSubtitle = info.originalUrl;
+    }
+  } catch {
+    // fallback defaults
+  }
+
+  return `<div class="rt-embed-card" contenteditable="false"><a href="${esc(info.originalUrl)}" target="_blank" rel="noopener noreferrer" class="rt-embed-card-link"><img src="${esc(iconUrl)}" alt="${esc(cardTitle)}" class="rt-embed-card-icon" /><span class="rt-embed-card-body"><span class="rt-embed-card-title">${esc(cardTitle)}</span><span class="rt-embed-card-url">${esc(cardSubtitle)}</span></span><span class="rt-embed-card-cta">Open ↗</span></a></div><p><br /></p>`;
 }
 
 function isSafeSrc(src: string, allowDataImage = false): boolean {
   const s = src.trim();
   if (!s) return false;
-  if (s.startsWith('/uploads/')) return true;
+  if (s.startsWith('/uploads/') || s === '/icon-192.png' || s === '/icon-512.png') return true;
   if (allowDataImage && /^data:image\/(png|jpeg|jpg|gif|webp);base64,/i.test(s)) return true;
   try {
     const u = new URL(s);

@@ -169,20 +169,21 @@
 }
 
 .rich-content .rt-embed-card {
-  margin: 0.45rem 0;
+  margin: 0.5rem 0;
 }
 
 .rich-content .rt-embed-card-link {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 0.75rem;
-  padding: 0.6rem 0.85rem;
-  border-radius: 0.75rem;
+  padding: 0.7rem 0.9rem;
+  border-radius: 0.85rem;
   border: 1px solid #cbd5e1;
-  background: #f8fafc;
+  background: linear-gradient(135deg, #ffffff 0%, #f8fafc 100%);
   text-decoration: none !important;
-  color: #1e293b;
+  color: #0f172a;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+  transition: border-color 0.15s ease, background 0.15s ease;
 }
 
 .rich-content .rt-embed-card-link:hover {
@@ -190,30 +191,51 @@
   background: #eef2ff;
 }
 
-.rich-content .rt-embed-card-badge {
-  font-size: 0.7rem;
+.rich-content .rt-embed-card-icon {
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  border-radius: 0.6rem;
+  margin: 0 !important;
+  border: 0 !important;
+  object-fit: cover;
+  display: block;
+}
+
+.rich-content .rt-embed-card-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.rich-content .rt-embed-card-title {
+  font-size: 0.82rem;
   font-weight: 700;
-  background: #e0e7ff;
-  color: #3730a3;
-  padding: 0.15rem 0.5rem;
-  border-radius: 9999px;
+  color: #0f172a;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .rich-content .rt-embed-card-url {
-  flex: 1;
-  font-size: 0.75rem;
-  color: #475569;
+  font-size: 0.72rem;
+  color: #64748b;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .rich-content .rt-embed-card-cta {
-  font-size: 0.7rem;
+  font-size: 0.72rem;
   font-weight: 700;
   color: #4f46e5;
+  background: #e0e7ff;
+  padding: 0.25rem 0.6rem;
+  border-radius: 0.5rem;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .rich-editor-surface:empty::before {
