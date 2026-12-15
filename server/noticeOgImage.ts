@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { fileURLToPath } from 'url';
 import { Resvg } from '@resvg/resvg-js';
 
 export interface NoticeOgInput {
@@ -39,9 +40,10 @@ const INNER_WIDTH = CARD_WIDTH - (CARD_PAD + 40) * 2; // 832px
 const DEFAULT_FONT_SIZE = 22;
 
 const fontFiles = (() => {
+  const currentDir = path.dirname(fileURLToPath(import.meta.url));
   const candidates = [
     path.resolve(process.cwd(), 'server/fonts'),
-    path.resolve(__dirname, 'fonts'),
+    path.resolve(currentDir, 'fonts'),
   ];
   const dir = candidates.find((d) => fs.existsSync(d)) || candidates[0];
   const names = [
