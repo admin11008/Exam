@@ -479,7 +479,7 @@ export function ExamRunner({
     lastAlertSecondRef.current = null;
     lastFiveMinRef.current = null;
     if (soundEnabled && !isPracticeMode) {
-      speakCountdown(`${p.fullName}, Welcome to Exam, and All the best!`);
+      speakCountdown('Welcome, All the best');
     }
   }
 
@@ -571,11 +571,7 @@ export function ExamRunner({
       setResult(res);
       if (soundEnabled) {
         playSubmitChime();
-        speakCountdown(
-          isPracticeMode
-            ? 'Congratulations! Your practice test submitted successfully.'
-            : 'Congratulations! Your exam submitted successfully.'
-        );
+        speakCountdown('Submitted');
       }
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
