@@ -37,6 +37,20 @@ export function dateKeyToMidnightMs(dateKey: string): number {
   return new Date(y, m - 1, d).getTime();
 }
 
+export function isNoticeTodayOrUpcoming(
+  notice: { active: boolean; examDateTime?: string; createdAt: string },
+  nowMs = Date.now()
+): boolean {
+  if (!notice.active) return false;
+  const todayKey = getTodayKey(nowMs);
+  if (notice.examDateTime) {
+    const dateKey = getLocalDateKey(notice.examDateTime);
+    const ms = new Date(notice.examDateTime).getTime();
+    return dateKey >= todayKey || (!Number.isNaN(ms) && ms >= nowMs);
+  }
+  return getLocalDateKey(notice.createdAt) === todayKey;
+}
+
 export function formatDateGroupHeader(dateKey: string, todayKey: string): {
   label: string;
   tag: string | null;

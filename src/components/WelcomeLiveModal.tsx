@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import type { Exam, ExamNotice, ReactionMap, ReactionTargetType } from '../../shared/types';
 import { formatDateTime, formatTargetCountdown, getExamWindowState } from '../lib/format';
-import { getLocalDateKey, getTodayKey } from '../lib/dateTracking';
+import { isNoticeTodayOrUpcoming } from '../lib/dateTracking';
 import { stripHtmlToText } from '../lib/richText';
 import { ExamStateBadge, ZionBadge } from './Badge';
 import { ReactionBar } from './ReactionBar';
@@ -47,25 +47,15 @@ export function WelcomeLiveModal({
     return () => window.clearInterval(id);
   }, []);
 
-  const todayKey = getTodayKey(nowMs);
-
   const todayAndUpcomingNotices = useMemo(() => {
     return notices
-      .filter((n) => {
-        if (!n.active) return false;
-        if (n.examDateTime) {
-          const dateKey = getLocalDateKey(n.examDateTime);
-          const ms = new Date(n.examDateTime).getTime();
-          return dateKey >= todayKey || (!Number.isNaN(ms) && ms >= nowMs);
-        }
-        return getLocalDateKey(n.createdAt) === todayKey;
-      })
+      .filter((n) => isNoticeTodayOrUpcoming(n, nowMs))
       .sort((a, b) => {
         const aMs = a.examDateTime ? new Date(a.examDateTime).getTime() : new Date(a.createdAt).getTime();
         const bMs = b.examDateTime ? new Date(b.examDateTime).getTime() : new Date(b.createdAt).getTime();
         return aMs - bMs;
       });
-  }, [notices, todayKey, nowMs]);
+  }, [notices, nowMs]);
 
   const liveAndUpcomingExams = useMemo(() => {
     const now = new Date(nowMs);

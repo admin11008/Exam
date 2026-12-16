@@ -22,6 +22,7 @@ import {
 import type { AppSettings, Exam, ExamNotice, Participant, ReactionMap, ReactionTargetType, UserVoteMap, ZionGroup } from '../shared/types';
 import { api, getAdminToken } from './lib/api';
 import { getExamWindowState, type ExamWindowState } from './lib/format';
+import { isNoticeTodayOrUpcoming } from './lib/dateTracking';
 import { ExamNoticesSection } from './components/ExamNoticesSection';
 import { ExamsHub } from './components/ExamsHub';
 import { ExamBuilder } from './components/ExamBuilder';
@@ -562,10 +563,17 @@ export function App() {
     return () => window.clearInterval(id);
   }, [exams]);
 
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 15000);
+    return () => window.clearInterval(id);
+  }, []);
+
   const pendingCount = participants.filter((p) => p.approvalStatus === 'pending').length;
   const activeNoticeCount =
-    notices.filter((n) => n.active).length +
-    exams.filter((e) => e.status === 'published' && getExamWindowState(e) === 'upcoming').length;
+    notices.filter((n) => isNoticeTodayOrUpcoming(n, nowMs)).length +
+    exams.filter((e) => e.status === 'published' && getExamWindowState(e, new Date(nowMs)) === 'upcoming').length;
 
   function navigateToTab(nextTab: ActiveTab) {
     setBuildingExam(null);
