@@ -259,6 +259,20 @@ function requireAdmin(req: express.Request, res: express.Response, next: express
 
 // --- Routes ---
 
+function resolveServerBuildId(): string {
+  try {
+    const htmlPath = path.resolve(process.cwd(), 'dist', 'index.html');
+    if (fs.existsSync(htmlPath)) {
+      return crypto.createHash('sha1').update(fs.readFileSync(htmlPath)).digest('hex').slice(0, 12);
+    }
+  } catch {
+    // fallback below
+  }
+  return crypto.randomUUID().slice(0, 12);
+}
+
+const SERVER_BUILD_ID = resolveServerBuildId();
+
 type LiveScope = 'all' | 'settings' | 'zions' | 'participants' | 'exams' | 'submissions' | 'notices' | 'reactions';
 const liveClients = new Set<express.Response>();
 
@@ -289,7 +303,7 @@ app.get('/api/live-events', (req, res) => {
   res.setHeader('X-Accel-Buffering', 'no');
   res.flushHeaders?.();
 
-  res.write(`event: connected\ndata: ${JSON.stringify({ ts: Date.now() })}\n\n`);
+  res.write(`event: connected\ndata: ${JSON.stringify({ ts: Date.now(), buildId: SERVER_BUILD_ID })}\n\n`);
   liveClients.add(res);
 
   const keepAlive = setInterval(() => {
@@ -308,7 +322,7 @@ app.get('/api/live-events', (req, res) => {
 });
 
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, time: new Date().toISOString() });
+  res.json({ ok: true, time: new Date().toISOString(), buildId: SERVER_BUILD_ID });
 });
 
 app.post('/api/admin/login', (req, res) => {
@@ -1987,8 +2001,88 @@ app.post('/api/reactions', (req, res) => {
 });
 
 // Exact-ID backup restoration so existing open exam/participant links keep working after deploys
+app.get('/api/admin/backup-snapshot', requireAdmin, (_req, res) => {
+  const settings = getSettings();
+  const zions: ZionGroup[] = (db.prepare('SELECT * FROM zions ORDER BY name ASC').all() as Record<string, unknown>[]).map(
+    (r) => ({
+      id: String(r.id),
+      name: String(r.name),
+      description: r.description ? String(r.description) : '',
+      codePrefix: r.codePrefix ? String(r.codePrefix) : deriveZionPrefix(String(r.name)),
+      createdAt: String(r.createdAt),
+    })
+  );
+  const participants = (
+    db.prepare('SELECT * FROM participants ORDER BY fullName ASC').all() as Record<string, unknown>[]
+  ).map(rowToParticipant);
+  const examRows = db.prepare('SELECT * FROM exams ORDER BY startDateTime DESC').all() as Record<string, unknown>[];
+  const exams = examRows.map((er) => {
+    const exam = rowToExam(er);
+    const qRows = db
+      .prepare('SELECT * FROM questions WHERE examId = ? ORDER BY orderIndex ASC')
+      .all(exam.id) as Record<string, unknown>[];
+    return {
+      ...exam,
+      questions: qRows.map((qr) => rowToQuestion(qr, false)),
+    };
+  });
+  const notices = (db.prepare('SELECT * FROM notices ORDER BY createdAt DESC').all() as Record<string, unknown>[]).map(
+    rowToNotice
+  );
+  const submissions = (
+    db.prepare('SELECT * FROM submissions ORDER BY submittedAt DESC').all() as Record<string, unknown>[]
+  ).map((r) => ({
+    id: String(r.id),
+    examId: String(r.examId),
+    participantId: String(r.participantId),
+    participantName: String(r.participantName),
+    zion: String(r.zion),
+    answers: JSON.parse(String(r.answersJson || '{}')) as Record<string, string[]>,
+    score: Number(r.score ?? 0),
+    maxScore: Number(r.maxScore ?? 0),
+    percentage: Number(r.percentage ?? 0),
+    passed: Boolean(r.passed),
+    correctCount: Number(r.correctCount ?? 0),
+    totalQuestions: Number(r.totalQuestions ?? 0),
+    startedAt: String(r.startedAt),
+    submittedAt: String(r.submittedAt),
+    durationSeconds: Number(r.durationSeconds ?? 0),
+  }));
+  const reactions = db
+    .prepare('SELECT targetType, targetId, hearts, thumbsUp FROM reactions')
+    .all() as Array<{ targetType: string; targetId: string; hearts: number; thumbsUp: number }>;
+  const reactionVotes = db
+    .prepare('SELECT targetType, targetId, kind, voterKey, createdAt FROM reaction_votes')
+    .all() as Array<{ targetType: string; targetId: string; kind: string; voterKey: string; createdAt: string }>;
+  const examLiveLinks = (
+    db.prepare('SELECT * FROM exam_live_links ORDER BY createdAt DESC').all() as Record<string, unknown>[]
+  ).map(rowToLiveLink);
+
+  res.json({
+    settings,
+    zions,
+    participants,
+    exams,
+    notices,
+    submissions,
+    reactions,
+    reactionVotes,
+    examLiveLinks,
+  });
+});
+
 app.post('/api/admin/restore-snapshot', requireAdmin, (req, res) => {
-  const { settings: snapSettings, zions, participants, exams, notices, submissions } = req.body ?? {};
+  const {
+    settings: snapSettings,
+    zions,
+    participants,
+    exams,
+    notices,
+    submissions,
+    reactions,
+    reactionVotes,
+    examLiveLinks,
+  } = req.body ?? {};
   db.exec('BEGIN');
   try {
     if (snapSettings && typeof snapSettings === 'object') {
@@ -2120,6 +2214,56 @@ app.post('/api/admin/restore-snapshot', requireAdmin, (req, res) => {
         );
       }
     }
+    if (Array.isArray(reactions)) {
+      const insR = db.prepare(
+        `INSERT INTO reactions (targetType, targetId, hearts, thumbsUp)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(targetType, targetId) DO UPDATE SET
+           hearts = MAX(hearts, excluded.hearts),
+           thumbsUp = MAX(thumbsUp, excluded.thumbsUp)`
+      );
+      for (const r of reactions) {
+        if (!r?.targetType || !r?.targetId) continue;
+        insR.run(
+          String(r.targetType),
+          String(r.targetId),
+          Math.max(0, Number(r.hearts ?? 0) || 0),
+          Math.max(0, Number(r.thumbsUp ?? 0) || 0)
+        );
+      }
+    }
+    if (Array.isArray(reactionVotes)) {
+      const insV = db.prepare(
+        'INSERT OR IGNORE INTO reaction_votes (targetType, targetId, kind, voterKey, createdAt) VALUES (?, ?, ?, ?, ?)'
+      );
+      for (const v of reactionVotes) {
+        if (!v?.targetType || !v?.targetId || !v?.kind || !v?.voterKey) continue;
+        insV.run(
+          String(v.targetType),
+          String(v.targetId),
+          String(v.kind),
+          String(v.voterKey),
+          String(v.createdAt || new Date().toISOString())
+        );
+      }
+    }
+    if (Array.isArray(examLiveLinks)) {
+      const insL = db.prepare(
+        'INSERT OR IGNORE INTO exam_live_links (id, examId, token, durationMinutes, expiresAt, active, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      );
+      for (const l of examLiveLinks) {
+        if (!l?.id || !l?.examId || !l?.token) continue;
+        insL.run(
+          String(l.id),
+          String(l.examId),
+          String(l.token),
+          Math.max(1, Number(l.durationMinutes ?? 15) || 15),
+          String(l.expiresAt || new Date().toISOString()),
+          l.active ? 1 : 0,
+          String(l.createdAt || new Date().toISOString())
+        );
+      }
+    }
     db.exec('COMMIT');
     broadcastLiveUpdate('all');
     res.json({ ok: true });
@@ -2202,7 +2346,16 @@ if (fs.existsSync(distDir)) {
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
 
-  app.use(express.static(distDir, { index: false }));
+  app.use(
+    express.static(distDir, {
+      index: false,
+      setHeaders: (res, filePath) => {
+        if (filePath.endsWith('sw.js') || filePath.endsWith('manifest.webmanifest')) {
+          res.setHeader('Cache-Control', 'no-store, must-revalidate');
+        }
+      },
+    })
+  );
   app.get('/{*splat}', async (req, res, next) => {
     if (req.path.startsWith('/api') || req.path.startsWith('/uploads')) return next();
 
@@ -2347,6 +2500,7 @@ if (fs.existsSync(distDir)) {
       .replace(/(<meta\s+name="twitter:description"\s+content=")[^"]*(")/i, `$1${safeDesc}$2`)
       .replace(/(<meta\s+name="twitter:image"\s+content=")[^"]*(")/i, `$1${safeOgImage}$2`);
 
+    res.setHeader('Cache-Control', 'no-store, must-revalidate');
     res.type('html').send(html);
   });
 }

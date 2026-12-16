@@ -13,7 +13,6 @@ import {
 import type { Exam, ExamNotice, ReactionMap, ReactionTargetType } from '../../shared/types';
 import { formatDateTime, formatTargetCountdown, getExamWindowState } from '../lib/format';
 import { isNoticeTodayOrUpcoming } from '../lib/dateTracking';
-import { stripHtmlToText } from '../lib/richText';
 import { ExamStateBadge, ZionBadge } from './Badge';
 import { ReactionBar } from './ReactionBar';
 
@@ -178,7 +177,6 @@ export function WelcomeLiveModal({
 
                       <div>
                         <h3 className="text-sm sm:text-base font-extrabold text-slate-900">{exam.title}</h3>
-                        {exam.subtitle && <p className="text-xs text-slate-500 mt-0.5">{exam.subtitle}</p>}
                       </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
@@ -250,7 +248,6 @@ export function WelcomeLiveModal({
               <div className="space-y-2.5">
                 {todayAndUpcomingNotices.map((n, idx) => {
                   const countdown = n.examDateTime ? formatTargetCountdown(n.examDateTime, nowMs) : null;
-                  const preview = stripHtmlToText(n.message || '');
                   return (
                     <div
                       key={n.id}
@@ -290,7 +287,6 @@ export function WelcomeLiveModal({
 
                       <div>
                         <h3 className="text-sm font-extrabold text-slate-900">{n.title}</h3>
-                        {preview && <p className="text-xs text-slate-600 mt-0.5 line-clamp-2">{preview}</p>}
                       </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-1">

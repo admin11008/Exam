@@ -1,4 +1,4 @@
-const CACHE_NAME = 'exam-app-shell-v1';
+const CACHE_NAME = 'exam-app-shell-v2';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());
@@ -22,8 +22,9 @@ self.addEventListener('fetch', (event) => {
   }
 
   // Network-first for app shell & assets so live updates always load immediately
+  const isHtmlNav = request.mode === 'navigate' || url.pathname === '/' || url.pathname === '/index.html';
   event.respondWith(
-    fetch(request)
+    fetch(isHtmlNav ? new Request(request, { cache: 'no-store' }) : request)
       .then((response) => {
         if (response.ok && (url.pathname.startsWith('/assets/') || url.pathname.endsWith('.png') || url.pathname.endsWith('.svg'))) {
           const copy = response.clone();

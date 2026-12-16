@@ -100,6 +100,7 @@ function toQueryString(params: Record<string, string | boolean | undefined>) {
 }
 
 export const api = {
+  getHealth: () => request<{ ok: boolean; time: string; buildId?: string }>('/api/health'),
   adminLogin: async (username: string, password: string) => {
     const res = await request<{ ok: boolean; token: string; username: string }>('/api/admin/login', {
       method: 'POST',

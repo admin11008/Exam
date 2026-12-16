@@ -118,6 +118,40 @@ export function App() {
   const [applyViewOpen, setApplyViewOpen] = useState<boolean>(false);
   const [scoreboardExamFilter, setScoreboardExamFilter] = useState<string | undefined>(undefined);
 
+  const initialBuildIdRef = useRef<string | null>(null);
+  const hasConnectedOnceRef = useRef(false);
+  const pendingAppReloadRef = useRef(false);
+  const runningExamIdRef = useRef<string | null>(null);
+  runningExamIdRef.current = runningExamId;
+
+  const applyServerBuildId = useCallback((nextBuildId?: string) => {
+    if (!nextBuildId) return;
+    if (!initialBuildIdRef.current) {
+      initialBuildIdRef.current = nextBuildId;
+      return;
+    }
+    if (initialBuildIdRef.current === nextBuildId) return;
+    if ('serviceWorker' in navigator) {
+      void navigator.serviceWorker
+        .getRegistration()
+        .then((reg) => reg?.update())
+        .catch(() => undefined);
+    }
+    if (runningExamIdRef.current) {
+      pendingAppReloadRef.current = true;
+      return;
+    }
+    initialBuildIdRef.current = nextBuildId;
+    window.location.reload();
+  }, []);
+
+  useEffect(() => {
+    if (!runningExamId && pendingAppReloadRef.current) {
+      pendingAppReloadRef.current = false;
+      window.location.reload();
+    }
+  }, [runningExamId]);
+
   const INSTALL_POPUP_DISMISS_KEY = 'exam_install_popup_dismissed';
 
   // PWA Install state
@@ -203,39 +237,34 @@ export function App() {
       api.getNotices(false),
       api.getParticipants(false),
       api.getZions(),
-      api.getReactionsWithVotes().catch(() => ({ counts: {} as ReactionMap, myVotes: {} as UserVoteMap })),
+      api.getReactionsWithVotes().catch(() => null),
     ]);
     setSettings(s);
     setExams(ex);
     setNotices(nts);
     setParticipants(parts);
     setZions(zs);
-    setReactions((prev) => {
-      const merged: ReactionMap = { ...rxData.counts };
-      for (const entry of reactionBatchRef.current.values()) {
-        const key = `${entry.targetType}:${entry.targetId}`;
-        const base = merged[key] || prev[key] || { hearts: 0, thumbsUp: 0 };
-        merged[key] = {
-          hearts: base.hearts + (entry.kind === 'heart' ? entry.count : 0),
-          thumbsUp: base.thumbsUp + (entry.kind === 'thumbsUp' ? entry.count : 0),
-        };
-      }
-      return merged;
-    });
-    if (rxData.myVotes && Object.keys(rxData.myVotes).length > 0) {
-      setMyVotes((prev) => {
-        const next: UserVoteMap = { ...prev };
-        for (const [k, v] of Object.entries(rxData.myVotes)) {
-          next[k] = { ...next[k], ...v };
+    if (rxData) {
+      setReactions((prev) => {
+        const merged: ReactionMap = { ...rxData.counts };
+        for (const entry of reactionBatchRef.current.values()) {
+          const key = `${entry.targetType}:${entry.targetId}`;
+          const base = merged[key] || prev[key] || { hearts: 0, thumbsUp: 0 };
+          merged[key] = {
+            hearts: base.hearts + (entry.kind === 'heart' ? entry.count : 0),
+            thumbsUp: base.thumbsUp + (entry.kind === 'thumbsUp' ? entry.count : 0),
+          };
         }
-        myVotesRef.current = next;
-        try {
-          localStorage.setItem('exam_my_votes', JSON.stringify(next));
-        } catch {
-          // ignore storage error
-        }
-        return next;
+        return merged;
       });
+      const syncedVotes: UserVoteMap = rxData.myVotes || {};
+      myVotesRef.current = syncedVotes;
+      setMyVotes(syncedVotes);
+      try {
+        localStorage.setItem('exam_my_votes', JSON.stringify(syncedVotes));
+      } catch {
+        // ignore storage error
+      }
     }
   }, []);
 
@@ -402,9 +431,18 @@ export function App() {
     })();
   }, [loadAll]);
 
-  // Real-time Server-Sent Events subscription + focus/visibility & offline fallback sync
+  // Real-time Server-Sent Events subscription + focus/visibility & build auto-update sync
   useEffect(() => {
     let closed = false;
+
+    const checkBuildVersion = () => {
+      void api
+        .getHealth()
+        .then((h) => {
+          if (!closed) applyServerBuildId(h.buildId);
+        })
+        .catch(() => undefined);
+    };
 
     const triggerLiveSync = () => {
       if (closed) return;
@@ -415,6 +453,7 @@ export function App() {
         syncTimerRef.current = null;
         if (closed || syncingRef.current) return;
         syncingRef.current = true;
+        checkBuildVersion();
         void loadAll()
           .then(() => {
             if (!closed) setLiveRevision((r) => r + 1);
@@ -428,11 +467,25 @@ export function App() {
       }, 150);
     };
 
+    checkBuildVersion();
+
     let es: EventSource | null = null;
     if (typeof EventSource !== 'undefined') {
       es = new EventSource('/api/live-events');
-      es.addEventListener('connected', () => {
-        if (!closed) setLiveConnected(true);
+      es.addEventListener('connected', (ev) => {
+        if (closed) return;
+        setLiveConnected(true);
+        try {
+          const payload = JSON.parse((ev as MessageEvent).data || '{}') as { buildId?: string };
+          applyServerBuildId(payload.buildId);
+        } catch {
+          // ignore malformed event payload
+        }
+        if (hasConnectedOnceRef.current) {
+          triggerLiveSync();
+        } else {
+          hasConnectedOnceRef.current = true;
+        }
       });
       es.addEventListener('update', () => {
         triggerLiveSync();
@@ -466,19 +519,23 @@ export function App() {
       window.removeEventListener('focus', onVisibleOrFocus);
       document.removeEventListener('visibilitychange', onVisibleOrFocus);
     };
-  }, [loadAll]);
+  }, [loadAll, applyServerBuildId]);
 
   // Fallback polling only if SSE stream is disconnected
   useEffect(() => {
     if (liveConnected) return;
     const id = window.setInterval(() => {
       if (document.visibilityState !== 'visible') return;
+      void api
+        .getHealth()
+        .then((h) => applyServerBuildId(h.buildId))
+        .catch(() => undefined);
       void loadAll()
         .then(() => setLiveRevision((r) => r + 1))
         .catch(() => undefined);
     }, 20000);
     return () => window.clearInterval(id);
-  }, [liveConnected, loadAll]);
+  }, [liveConnected, loadAll, applyServerBuildId]);
 
   // Unlock global Web Audio on first gesture & announce "Exam Started" at exact scheduled startDateTime even if exam isn't opened yet
   useEffect(() => {
