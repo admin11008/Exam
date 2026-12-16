@@ -89,6 +89,7 @@ export function ExamRunner({
   const audioCtxRef = useRef<AudioContext | null>(null);
   const lastAlertSecondRef = useRef<number | null>(null);
   const lastFiveMinRef = useRef<number | null>(null);
+  const activeUtterancesRef = useRef<SpeechSynthesisUtterance[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const [confirmUnanswered, setConfirmUnanswered] = useState<number[] | null>(null);
@@ -173,27 +174,37 @@ export function ExamRunner({
     ]);
   }
 
-  function playSubmitChime() {
+  function playSubmitChime(delaySec = 0) {
     if (!soundEnabled) return;
     unlockAudio();
     triggerAudioNotes([
-      { offset: 0, freq: 523.25, duration: 0.12, peak: 0.14, type: 'sine' },
-      { offset: 0.1, freq: 659.25, duration: 0.12, peak: 0.14, type: 'sine' },
-      { offset: 0.2, freq: 783.99, duration: 0.14, peak: 0.15, type: 'sine' },
-      { offset: 0.31, freq: 1046.5, duration: 0.26, peak: 0.16, type: 'sine' },
+      { offset: delaySec + 0, freq: 523.25, duration: 0.12, peak: 0.14, type: 'sine' },
+      { offset: delaySec + 0.1, freq: 659.25, duration: 0.12, peak: 0.14, type: 'sine' },
+      { offset: delaySec + 0.2, freq: 783.99, duration: 0.14, peak: 0.15, type: 'sine' },
+      { offset: delaySec + 0.31, freq: 1046.5, duration: 0.26, peak: 0.16, type: 'sine' },
     ]);
   }
 
-  function speakCountdown(text: string) {
+  function speakCountdown(text: string, queue = false) {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     try {
-      window.speechSynthesis.cancel();
+      const synth = window.speechSynthesis;
+      if (!queue && (synth.speaking || synth.pending)) {
+        synth.cancel();
+      }
       const utter = new SpeechSynthesisUtterance(text);
       utter.lang = 'en-US';
       utter.rate = text.length <= 2 ? 1.15 : 1.03;
       utter.pitch = 1.0;
       utter.volume = 1.0;
-      window.speechSynthesis.speak(utter);
+      // Keep reference until utterance finishes so Chromium GC never cuts off speech mid-word
+      activeUtterancesRef.current.push(utter);
+      const cleanup = () => {
+        activeUtterancesRef.current = activeUtterancesRef.current.filter((u) => u !== utter);
+      };
+      utter.onend = cleanup;
+      utter.onerror = cleanup;
+      synth.speak(utter);
     } catch {
       // ignore speech synthesis errors
     }
@@ -322,12 +333,13 @@ export function ExamRunner({
       getExamWindowState(exam, new Date(nowMs)) === 'ended'
   );
 
-  // Check if selected participant already submitted (skipped in Practice Mode)
+  // Check if selected participant already submitted (skipped in Practice Mode or after Result is shown)
   useEffect(() => {
     if (!exam || !selectedParticipantId || isPracticeMode) {
       setAlreadySubmitted(null);
       return;
     }
+    if (result) return;
     let active = true;
     api
       .getParticipantExamStatus(exam.id, selectedParticipantId)
@@ -390,14 +402,15 @@ export function ExamRunner({
     limitRemainingSeconds !== null ||
     (windowRemainingSeconds !== null && windowRemainingSeconds <= 3600);
 
-  // Stop speech when muted or blocked by duplicate submission (keep post-submit Congratulations voice alive!)
+  // Only cancel active speech when user mutes sound (keep Time up / Submitted speech uninterrupted!)
   useEffect(() => {
-    if (alreadySubmitted || !soundEnabled) {
+    if (!soundEnabled) {
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         window.speechSynthesis.cancel();
       }
+      activeUtterancesRef.current = [];
     }
-  }, [alreadySubmitted, soundEnabled]);
+  }, [soundEnabled]);
 
   useEffect(() => {
     return () => {
@@ -570,8 +583,9 @@ export function ExamRunner({
           });
       setResult(res);
       if (soundEnabled) {
-        playSubmitChime();
-        speakCountdown('Submitted');
+        // When auto-submitted on Time Up, let the Time up chime & voice finish cleanly before queuing Submitted
+        playSubmitChime(auto ? 0.55 : 0);
+        speakCountdown('Submitted', auto);
       }
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
