@@ -184,61 +184,6 @@ export function ScoreboardView({
 
   return (
     <div className="space-y-5">
-      {/* KPI Summary Strip */}
-      {matrix && (
-        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-              <span>Participants</span>
-              <Users className="h-4 w-4 text-indigo-500" />
-            </div>
-            <div className="mt-1 text-2xl font-extrabold text-slate-900 font-mono-num">
-              {matrix.summary.activeParticipants}
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-              <span>Exams</span>
-              <Calendar className="h-4 w-4 text-emerald-600" />
-            </div>
-            <div className="mt-1 text-2xl font-extrabold text-slate-900 font-mono-num">
-              {matrix.summary.totalExams}
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-              <span>Submissions</span>
-              <FileSpreadsheet className="h-4 w-4 text-sky-600" />
-            </div>
-            <div className="mt-1 text-2xl font-extrabold text-slate-900 font-mono-num">
-              {matrix.summary.totalSubmissions}
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-              <span>Average</span>
-              <Award className="h-4 w-4 text-amber-500" />
-            </div>
-            <div className="mt-1 text-2xl font-extrabold text-slate-900 font-mono-num">
-              {matrix.summary.overallAveragePercent}%
-            </div>
-          </div>
-
-          <div className="col-span-2 lg:col-span-1 rounded-xl border border-emerald-200 bg-emerald-50/60 p-4 shadow-xs">
-            <div className="flex items-center justify-between text-xs font-semibold text-emerald-800">
-              <span>Top Score</span>
-              <Trophy className="h-4 w-4 text-emerald-600" />
-            </div>
-            <div className="mt-1 text-2xl font-extrabold text-emerald-950 font-mono-num">
-              {matrix.summary.highestTotalScore} <span className="text-xs font-semibold">pts</span>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Filter & View Switcher Toolbar */}
       <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -945,6 +890,61 @@ export function ScoreboardView({
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {/* KPI Summary Strip */}
+      {matrix && (
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <span>Participants</span>
+              <Users className="h-4 w-4 text-indigo-500" />
+            </div>
+            <div className="mt-1 text-2xl font-extrabold text-slate-900 font-mono-num">
+              {matrix.summary.activeParticipants}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <span>Exams</span>
+              <Calendar className="h-4 w-4 text-emerald-600" />
+            </div>
+            <div className="mt-1 text-2xl font-extrabold text-slate-900 font-mono-num">
+              {matrix.summary.totalExams}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <span>Submissions</span>
+              <FileSpreadsheet className="h-4 w-4 text-sky-600" />
+            </div>
+            <div className="mt-1 text-2xl font-extrabold text-slate-900 font-mono-num">
+              {matrix.summary.totalSubmissions}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <span>Average</span>
+              <Award className="h-4 w-4 text-amber-500" />
+            </div>
+            <div className="mt-1 text-2xl font-extrabold text-slate-900 font-mono-num">
+              {matrix.summary.overallAveragePercent}%
+            </div>
+          </div>
+
+          <div className="col-span-2 lg:col-span-1 rounded-xl border border-emerald-200 bg-emerald-50/60 p-4 shadow-xs">
+            <div className="flex items-center justify-between text-xs font-semibold text-emerald-800">
+              <span>Top Score</span>
+              <Trophy className="h-4 w-4 text-emerald-600" />
+            </div>
+            <div className="mt-1 text-2xl font-extrabold text-emerald-950 font-mono-num">
+              {matrix.summary.highestTotalScore} <span className="text-xs font-semibold">pts</span>
+            </div>
+          </div>
         </div>
       )}
 
