@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import type { AppSettings, Exam, ExamNotice, Participant, ZionGroup } from '../shared/types';
 import { api, getAdminToken } from './lib/api';
-import { getExamWindowState } from './lib/format';
+import { getExamWindowState, type ExamWindowState } from './lib/format';
 import { ExamNoticesSection } from './components/ExamNoticesSection';
 import { ExamsHub } from './components/ExamsHub';
 import { ExamBuilder } from './components/ExamBuilder';
@@ -80,6 +80,9 @@ export function App() {
   const [liveConnected, setLiveConnected] = useState(false);
   const syncTimerRef = useRef<number | null>(null);
   const syncingRef = useRef(false);
+  const seenExamStatesRef = useRef<Map<string, ExamWindowState>>(new Map());
+  const globalAudioCtxRef = useRef<AudioContext | null>(null);
+  const [examStartedAlert, setExamStartedAlert] = useState<{ id: string; title: string } | null>(null);
 
   // Builder / Runner / Apply / Notice active states
   const [buildingExam, setBuildingExam] = useState<Exam | null | 'new'>(null);
@@ -314,6 +317,89 @@ export function App() {
     }, 20000);
     return () => window.clearInterval(id);
   }, [liveConnected, loadAll]);
+
+  // Unlock global Web Audio on first gesture & announce "Exam Started" at exact scheduled startDateTime even if exam isn't opened yet
+  useEffect(() => {
+    const unlockGlobalAudio = () => {
+      try {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (!AudioCtx) return;
+        if (!globalAudioCtxRef.current) {
+          globalAudioCtxRef.current = new AudioCtx();
+        }
+        if (globalAudioCtxRef.current.state === 'suspended') {
+          void globalAudioCtxRef.current.resume();
+        }
+      } catch {
+        // ignore audio restrictions
+      }
+    };
+    window.addEventListener('pointerdown', unlockGlobalAudio, { passive: true });
+    window.addEventListener('keydown', unlockGlobalAudio, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlockGlobalAudio);
+      window.removeEventListener('keydown', unlockGlobalAudio);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (exams.length === 0) return;
+    const playStartChime = () => {
+      try {
+        const ctx = globalAudioCtxRef.current;
+        if (!ctx) return;
+        if (ctx.state === 'suspended') void ctx.resume();
+        const notes = [523.25, 659.25, 783.99];
+        notes.forEach((freq, i) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          const t0 = ctx.currentTime + i * 0.11;
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, t0);
+          gain.gain.setValueAtTime(0.0001, t0);
+          gain.gain.exponentialRampToValueAtTime(0.14, t0 + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.22);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(t0);
+          osc.stop(t0 + 0.25);
+        });
+      } catch {
+        // ignore chime error
+      }
+    };
+
+    const checkExamStarts = () => {
+      const now = new Date();
+      for (const ex of exams) {
+        if (ex.status !== 'published') continue;
+        const st = getExamWindowState(ex, now);
+        const prev = seenExamStatesRef.current.get(ex.id);
+        seenExamStatesRef.current.set(ex.id, st);
+        if (prev === 'upcoming' && st === 'live') {
+          setExamStartedAlert({ id: ex.id, title: ex.title });
+          playStartChime();
+          if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+            try {
+              window.speechSynthesis.cancel();
+              const utter = new SpeechSynthesisUtterance(`Exam Started. ${ex.title}`);
+              utter.lang = 'en-US';
+              utter.rate = 1.02;
+              window.speechSynthesis.speak(utter);
+            } catch {
+              // ignore speech synthesis error
+            }
+          }
+        }
+      }
+    };
+
+    checkExamStarts();
+    const id = window.setInterval(checkExamStarts, 1000);
+    return () => window.clearInterval(id);
+  }, [exams]);
 
   const pendingCount = participants.filter((p) => p.approvalStatus === 'pending').length;
   const activeNoticeCount =
@@ -612,6 +698,37 @@ export function App() {
 
       {/* Main Content */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 pb-24 lg:pb-8">
+        {examStartedAlert && runningExamId !== examStartedAlert.id && (
+          <div className="mb-4 rounded-2xl border border-emerald-300 bg-emerald-50 px-4 py-3 shadow-sm flex flex-wrap items-center justify-between gap-3 animate-pulse">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="inline-flex h-2.5 w-2.5 rounded-full bg-emerald-600 shrink-0" />
+              <div className="text-xs sm:text-sm font-bold text-emerald-950 truncate">
+                Exam Started: {examStartedAlert.title}
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  const target = exams.find((x) => x.id === examStartedAlert.id);
+                  setExamStartedAlert(null);
+                  if (target) handleTakeExam(target);
+                }}
+                className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 cursor-pointer"
+              >
+                Open Exam
+              </button>
+              <button
+                type="button"
+                onClick={() => setExamStartedAlert(null)}
+                className="rounded-lg p-1 text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                aria-label="Dismiss alert"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        )}
         {loading ? (
           <div className="py-24 text-center text-sm text-slate-500">Loading {settings.organizationName}...</div>
         ) : applyViewOpen ? (
