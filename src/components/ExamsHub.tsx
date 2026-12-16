@@ -23,7 +23,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { Exam, ExamLiveLink } from '../../shared/types';
+import type { Exam, ExamLiveLink, ReactionMap } from '../../shared/types';
 import { api } from '../lib/api';
 import { formatDateTime, formatTargetCountdown, getExamWindowState } from '../lib/format';
 import {
@@ -37,9 +37,12 @@ import {
 import { stripHtmlToText } from '../lib/richText';
 import { ExamStateBadge } from './Badge';
 import { DateCalendarFilter, type DateMarkerInfo } from './DateCalendarFilter';
+import { ReactionBar } from './ReactionBar';
 
 interface ExamsHubProps {
   exams: Exam[];
+  reactions: ReactionMap;
+  onReact: (targetType: 'exam' | 'notice', targetId: string, kind: 'heart' | 'thumbsUp') => void;
   isAdmin: boolean;
   onCreateNew: () => void;
   onEditExam: (exam: Exam) => void;
@@ -92,6 +95,8 @@ function computeAutoExamFilter(
 
 export function ExamsHub({
   exams,
+  reactions,
+  onReact,
   isAdmin,
   onCreateNew,
   onEditExam,
@@ -465,6 +470,15 @@ export function ExamsHub({
                                     <td className="py-3 px-4">
                                       <div className="font-semibold text-slate-900">{exam.title}</div>
                                       {exam.subtitle && <div className="text-xs text-slate-500">{exam.subtitle}</div>}
+                                      <div className="mt-1.5">
+                                        <ReactionBar
+                                          targetType="exam"
+                                          targetId={exam.id}
+                                          counts={reactions[`exam:${exam.id}`]}
+                                          onReact={onReact}
+                                          compact
+                                        />
+                                      </div>
                                     </td>
                                     <td className="py-3 px-4">
                                       <ExamStateBadge state={st} />
@@ -592,6 +606,15 @@ export function ExamsHub({
                                       {exam.timeLimitMinutes}m timer
                                     </span>
                                   )}
+                                </div>
+                                <div className="pt-1">
+                                  <ReactionBar
+                                    targetType="exam"
+                                    targetId={exam.id}
+                                    counts={reactions[`exam:${exam.id}`]}
+                                    onReact={onReact}
+                                    compact
+                                  />
                                 </div>
                               </div>
 
@@ -727,6 +750,15 @@ export function ExamsHub({
                                       <span className="font-mono-num font-medium text-slate-700">
                                         {exam.questionCount ?? 0} ({exam.defaultPoints} pts default)
                                       </span>
+                                    </div>
+                                    <div className="pt-2">
+                                      <ReactionBar
+                                        targetType="exam"
+                                        targetId={exam.id}
+                                        counts={reactions[`exam:${exam.id}`]}
+                                        onReact={onReact}
+                                        compact
+                                      />
                                     </div>
                                   </div>
                                 </div>

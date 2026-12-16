@@ -17,7 +17,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { Exam, ExamNotice, ZionGroup } from '../../shared/types';
+import type { Exam, ExamNotice, ReactionMap, ZionGroup } from '../../shared/types';
 import { api } from '../lib/api';
 import { formatDateTime, formatTargetCountdown, getExamWindowState } from '../lib/format';
 import {
@@ -31,6 +31,7 @@ import {
 import { stripHtmlToText } from '../lib/richText';
 import { ZionBadge } from './Badge';
 import { DateCalendarFilter, type DateMarkerInfo } from './DateCalendarFilter';
+import { ReactionBar } from './ReactionBar';
 import { RichContent } from './RichContent';
 import { RichTextEditor } from './RichTextEditor';
 
@@ -38,6 +39,8 @@ interface ExamNoticesSectionProps {
   exams: Exam[];
   notices: ExamNotice[];
   zions: ZionGroup[];
+  reactions: ReactionMap;
+  onReact: (targetType: 'exam' | 'notice', targetId: string, kind: 'heart' | 'thumbsUp') => void;
   isAdmin: boolean;
   onRefresh: () => Promise<void>;
   onOpenExam?: (exam: Exam) => void;
@@ -48,6 +51,8 @@ export function ExamNoticesSection({
   exams,
   notices,
   zions,
+  reactions,
+  onReact,
   isAdmin,
   onRefresh,
   onOpenExam,
@@ -368,9 +373,18 @@ export function ExamNoticesSection({
                                 <Calendar className="h-3.5 w-3.5 text-indigo-600" />
                                 {formatDateTime(exam.startDateTime)}
                               </span>
-                              <span className="font-mono-num font-semibold text-indigo-700">
-                                {exam.questionCount ?? 0} Qs · {exam.totalPoints ?? 0} pts
-                              </span>
+                              <div className="flex items-center gap-2.5">
+                                <ReactionBar
+                                  targetType="exam"
+                                  targetId={exam.id}
+                                  counts={reactions[`exam:${exam.id}`]}
+                                  onReact={onReact}
+                                  compact
+                                />
+                                <span className="font-mono-num font-semibold text-indigo-700">
+                                  {exam.questionCount ?? 0} Qs · {exam.totalPoints ?? 0} pts
+                                </span>
+                              </div>
                             </div>
                           </div>
                         );
@@ -441,15 +455,22 @@ export function ExamNoticesSection({
                             {n.message && <RichContent html={n.message} className="text-xs text-slate-600 mt-1.5" />}
                           </div>
 
-                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                            {n.examDateTime ? (
-                              <div className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
-                                <Calendar className="h-3.5 w-3.5 text-amber-600" />
-                                <span>{formatDateTime(n.examDateTime)}</span>
-                              </div>
-                            ) : (
-                              <div />
-                            )}
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <ReactionBar
+                                targetType="notice"
+                                targetId={n.id}
+                                counts={reactions[`notice:${n.id}`]}
+                                onReact={onReact}
+                                compact
+                              />
+                              {n.examDateTime && (
+                                <div className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
+                                  <Calendar className="h-3.5 w-3.5 text-amber-600" />
+                                  <span>{formatDateTime(n.examDateTime)}</span>
+                                </div>
+                              )}
+                            </div>
 
                             <div className="flex items-center gap-1">
                               {onOpenNotice && (

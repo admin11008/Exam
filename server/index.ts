@@ -21,6 +21,7 @@ import type {
   Participant,
   Question,
   QuestionOption,
+  ReactionMap,
   ScoreCell,
   ScoreMatrixExamColumn,
   ScoreMatrixResponse,
@@ -257,7 +258,7 @@ function requireAdmin(req: express.Request, res: express.Response, next: express
 
 // --- Routes ---
 
-type LiveScope = 'all' | 'settings' | 'zions' | 'participants' | 'exams' | 'submissions' | 'notices';
+type LiveScope = 'all' | 'settings' | 'zions' | 'participants' | 'exams' | 'submissions' | 'notices' | 'reactions';
 const liveClients = new Set<express.Response>();
 
 function broadcastLiveUpdate(scope: LiveScope) {
@@ -1888,6 +1889,57 @@ app.delete('/api/notices/:id', requireAdmin, (req, res) => {
   db.prepare('DELETE FROM notices WHERE id = ?').run(req.params.id);
   broadcastLiveUpdate('notices');
   res.json({ deleted: true });
+});
+
+// --- Emoji Reactions (Unlimited shared Heart & Thumbs-Up taps) ---
+
+app.get('/api/reactions', (_req, res) => {
+  const rows = db
+    .prepare('SELECT targetType, targetId, hearts, thumbsUp FROM reactions')
+    .all() as Array<{ targetType: string; targetId: string; hearts: number; thumbsUp: number }>;
+  const map: ReactionMap = {};
+  for (const r of rows) {
+    map[`${r.targetType}:${r.targetId}`] = {
+      hearts: Number(r.hearts ?? 0),
+      thumbsUp: Number(r.thumbsUp ?? 0),
+    };
+  }
+  res.json(map);
+});
+
+app.post('/api/reactions', (req, res) => {
+  const targetType = req.body?.targetType === 'exam' ? 'exam' : req.body?.targetType === 'notice' ? 'notice' : null;
+  const targetId = String(req.body?.targetId ?? '').trim();
+  const kind = req.body?.kind === 'heart' ? 'heart' : req.body?.kind === 'thumbsUp' ? 'thumbsUp' : null;
+  if (!targetType || !targetId || !kind) {
+    res.status(400).json({ error: 'Invalid reaction payload' });
+    return;
+  }
+
+  const rawCount = Number(req.body?.count ?? 1);
+  const delta = Number.isFinite(rawCount) ? Math.max(1, Math.min(50, Math.round(rawCount))) : 1;
+  const addHeart = kind === 'heart' ? delta : 0;
+  const addThumb = kind === 'thumbsUp' ? delta : 0;
+
+  db.prepare(
+    `INSERT INTO reactions (targetType, targetId, hearts, thumbsUp)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(targetType, targetId) DO UPDATE SET
+       hearts = hearts + excluded.hearts,
+       thumbsUp = thumbsUp + excluded.thumbsUp`
+  ).run(targetType, targetId, addHeart, addThumb);
+
+  const row = db
+    .prepare('SELECT hearts, thumbsUp FROM reactions WHERE targetType = ? AND targetId = ?')
+    .get(targetType, targetId) as { hearts: number; thumbsUp: number } | undefined;
+
+  broadcastLiveUpdate('reactions');
+  res.json({
+    targetType,
+    targetId,
+    hearts: Number(row?.hearts ?? 0),
+    thumbsUp: Number(row?.thumbsUp ?? 0),
+  });
 });
 
 // Exact-ID backup restoration so existing open exam/participant links keep working after deploys

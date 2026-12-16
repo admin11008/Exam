@@ -113,6 +113,14 @@ db.exec(`
     FOREIGN KEY (examId) REFERENCES exams(id) ON DELETE CASCADE
   );
 
+  CREATE TABLE IF NOT EXISTS reactions (
+    targetType TEXT NOT NULL,
+    targetId TEXT NOT NULL,
+    hearts INTEGER NOT NULL DEFAULT 0,
+    thumbsUp INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (targetType, targetId)
+  );
+
   CREATE INDEX IF NOT EXISTS idx_questions_exam ON questions(examId, orderIndex);
   CREATE INDEX IF NOT EXISTS idx_submissions_exam ON submissions(examId);
   CREATE INDEX IF NOT EXISTS idx_submissions_participant ON submissions(participantId);

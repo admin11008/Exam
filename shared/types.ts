@@ -188,3 +188,10 @@ export interface ExamLiveLink {
   active: boolean;
   createdAt: string;
 }
+
+export interface ReactionCounts {
+  hearts: number;
+  thumbsUp: number;
+}
+
+export type ReactionMap = Record<string, ReactionCounts>;

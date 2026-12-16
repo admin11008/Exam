@@ -19,7 +19,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { AppSettings, Exam, ExamNotice, Participant, ZionGroup } from '../shared/types';
+import type { AppSettings, Exam, ExamNotice, Participant, ReactionMap, ZionGroup } from '../shared/types';
 import { api, getAdminToken } from './lib/api';
 import { getExamWindowState, type ExamWindowState } from './lib/format';
 import { ExamNoticesSection } from './components/ExamNoticesSection';
@@ -31,6 +31,7 @@ import { NoticeDetailView } from './components/NoticeDetailView';
 import { ParticipantsManager } from './components/ParticipantsManager';
 import { ScoreboardView } from './components/ScoreboardView';
 import { SettingsView } from './components/SettingsView';
+import { WelcomeLiveModal } from './components/WelcomeLiveModal';
 
 type ActiveTab = 'notices' | 'exams' | 'scoreboard' | 'participants' | 'settings';
 
@@ -75,7 +76,21 @@ export function App() {
   const [notices, setNotices] = useState<ExamNotice[]>([]);
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [zions, setZions] = useState<ZionGroup[]>([]);
+  const [reactions, setReactions] = useState<ReactionMap>({});
+  const [welcomePopupOpen, setWelcomePopupOpen] = useState(false);
   const [loading, setLoading] = useState(true);
+  const reactionBatchRef = useRef<
+    Map<
+      string,
+      {
+        targetType: 'exam' | 'notice';
+        targetId: string;
+        kind: 'heart' | 'thumbsUp';
+        count: number;
+        timer: number;
+      }
+    >
+  >(new Map());
   const [liveRevision, setLiveRevision] = useState(0);
   const [liveConnected, setLiveConnected] = useState(false);
   const syncTimerRef = useRef<number | null>(null);
@@ -172,19 +187,89 @@ export function App() {
   }
 
   const loadAll = useCallback(async () => {
-    const [s, ex, nts, parts, zs] = await Promise.all([
+    const [s, ex, nts, parts, zs, rx] = await Promise.all([
       api.getSettings(),
       api.getExams(),
       api.getNotices(false),
       api.getParticipants(false),
       api.getZions(),
+      api.getReactions().catch(() => ({} as ReactionMap)),
     ]);
     setSettings(s);
     setExams(ex);
     setNotices(nts);
     setParticipants(parts);
     setZions(zs);
+    setReactions((prev) => {
+      const merged: ReactionMap = { ...rx };
+      for (const entry of reactionBatchRef.current.values()) {
+        const key = `${entry.targetType}:${entry.targetId}`;
+        const base = merged[key] || prev[key] || { hearts: 0, thumbsUp: 0 };
+        merged[key] = {
+          hearts: base.hearts + (entry.kind === 'heart' ? entry.count : 0),
+          thumbsUp: base.thumbsUp + (entry.kind === 'thumbsUp' ? entry.count : 0),
+        };
+      }
+      return merged;
+    });
   }, []);
+
+  const handleReact = useCallback(
+    (targetType: 'exam' | 'notice', targetId: string, kind: 'heart' | 'thumbsUp') => {
+      const rxKey = `${targetType}:${targetId}`;
+      setReactions((prev) => {
+        const cur = prev[rxKey] || { hearts: 0, thumbsUp: 0 };
+        return {
+          ...prev,
+          [rxKey]: {
+            hearts: cur.hearts + (kind === 'heart' ? 1 : 0),
+            thumbsUp: cur.thumbsUp + (kind === 'thumbsUp' ? 1 : 0),
+          },
+        };
+      });
+
+      const batchKey = `${targetType}:${targetId}:${kind}`;
+      const existing = reactionBatchRef.current.get(batchKey);
+      if (existing) {
+        window.clearTimeout(existing.timer);
+        existing.count += 1;
+      }
+      const nextCount = existing ? existing.count : 1;
+      const timer = window.setTimeout(() => {
+        const batch = reactionBatchRef.current.get(batchKey);
+        if (!batch) return;
+        reactionBatchRef.current.delete(batchKey);
+        void api
+          .sendReaction({
+            targetType: batch.targetType,
+            targetId: batch.targetId,
+            kind: batch.kind,
+            count: batch.count,
+          })
+          .then((updated) => {
+            setReactions((prev) => ({
+              ...prev,
+              [rxKey]: {
+                hearts: Math.max(prev[rxKey]?.hearts ?? 0, updated.hearts),
+                thumbsUp: Math.max(prev[rxKey]?.thumbsUp ?? 0, updated.thumbsUp),
+              },
+            }));
+          })
+          .catch(() => {
+            // ignore transient network error
+          });
+      }, 240);
+
+      reactionBatchRef.current.set(batchKey, {
+        targetType,
+        targetId,
+        kind,
+        count: nextCount,
+        timer,
+      });
+    },
+    []
+  );
 
   useEffect(() => {
     try {
@@ -239,6 +324,9 @@ export function App() {
         }
       } finally {
         setLoading(false);
+        if (!isApplyLink && !examParam && !noticeParam) {
+          setWelcomePopupOpen(true);
+        }
       }
     })();
   }, [loadAll]);
@@ -785,6 +873,8 @@ export function App() {
           <NoticeDetailView
             noticeId={viewingNoticeId}
             notices={notices}
+            reactions={reactions}
+            onReact={handleReact}
             liveRevision={liveRevision}
             onBack={() => {
               setViewingNoticeId(null);
@@ -813,6 +903,8 @@ export function App() {
             exams={exams}
             notices={notices}
             zions={zions}
+            reactions={reactions}
+            onReact={handleReact}
             isAdmin={isAdmin}
             onRefresh={loadAll}
             onOpenExam={handleTakeExam}
@@ -821,6 +913,8 @@ export function App() {
         ) : tab === 'exams' ? (
           <ExamsHub
             exams={exams}
+            reactions={reactions}
+            onReact={handleReact}
             isAdmin={isAdmin}
             onCreateNew={handleOpenNewExam}
             onEditExam={handleEditExam}
@@ -1002,8 +1096,28 @@ export function App() {
         </div>
       </nav>
 
+      {/* Welcome Today & Upcoming Popup on App Open */}
+      {welcomePopupOpen &&
+        !loading &&
+        !runningExamId &&
+        !viewingNoticeId &&
+        !applyViewOpen &&
+        !buildingExam && (
+          <WelcomeLiveModal
+            organizationName={settings.organizationName}
+            notices={notices}
+            exams={exams}
+            reactions={reactions}
+            onReact={handleReact}
+            onOpenNotice={(notice) => setViewingNoticeId(notice.id)}
+            onOpenExam={handleTakeExam}
+            onGoToTab={(next) => navigateToTab(next)}
+            onClose={() => setWelcomePopupOpen(false)}
+          />
+        )}
+
       {/* Browser Install App Popup */}
-      {!isStandalone && installBannerOpen && !installHelpOpen && (
+      {!welcomePopupOpen && !isStandalone && installBannerOpen && !installHelpOpen && (
         <div
           role="dialog"
           aria-label="Install Exam App"

@@ -9,20 +9,30 @@ import {
   Megaphone,
   Share2,
 } from 'lucide-react';
-import type { ExamNotice } from '../../shared/types';
+import type { ExamNotice, ReactionMap } from '../../shared/types';
 import { api } from '../lib/api';
 import { formatDateTime, formatTargetCountdown } from '../lib/format';
 import { ZionBadge } from './Badge';
+import { ReactionBar } from './ReactionBar';
 import { RichContent } from './RichContent';
 
 interface NoticeDetailViewProps {
   noticeId: string;
   notices: ExamNotice[];
+  reactions: ReactionMap;
+  onReact: (targetType: 'exam' | 'notice', targetId: string, kind: 'heart' | 'thumbsUp') => void;
   liveRevision?: number;
   onBack: () => void;
 }
 
-export function NoticeDetailView({ noticeId, notices, liveRevision = 0, onBack }: NoticeDetailViewProps) {
+export function NoticeDetailView({
+  noticeId,
+  notices,
+  reactions,
+  onReact,
+  liveRevision = 0,
+  onBack,
+}: NoticeDetailViewProps) {
   const cached = notices.find((n) => n.id === noticeId) || null;
   const [notice, setNotice] = useState<ExamNotice | null>(cached);
   const [loading, setLoading] = useState(!cached);
@@ -212,6 +222,16 @@ export function NoticeDetailView({ noticeId, notices, liveRevision = 0, onBack }
               <RichContent html={notice.message} className="text-sm text-slate-700" />
             </div>
           )}
+
+          <div className="border-t border-slate-100 pt-4 flex flex-wrap items-center justify-between gap-3">
+            <span className="text-xs font-semibold text-slate-500">React to this notice</span>
+            <ReactionBar
+              targetType="notice"
+              targetId={notice.id}
+              counts={reactions[`notice:${notice.id}`]}
+              onReact={onReact}
+            />
+          </div>
         </div>
       </article>
     </div>

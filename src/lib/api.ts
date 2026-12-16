@@ -4,6 +4,8 @@ import type {
   ExamLiveLink,
   ExamNotice,
   Participant,
+  ReactionCounts,
+  ReactionMap,
   ScoreMatrixResponse,
   Submission,
   SubmissionWithDetails,
@@ -213,6 +215,18 @@ export const api = {
   updateNotice: (id: string, payload: Partial<ExamNotice>) =>
     request<ExamNotice>(`/api/notices/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
   deleteNotice: (id: string) => request<{ deleted: boolean }>(`/api/notices/${id}`, { method: 'DELETE' }),
+
+  getReactions: () => request<ReactionMap>('/api/reactions'),
+  sendReaction: (payload: {
+    targetType: 'exam' | 'notice';
+    targetId: string;
+    kind: 'heart' | 'thumbsUp';
+    count?: number;
+  }) =>
+    request<ReactionCounts & { targetType: string; targetId: string }>('/api/reactions', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 
   uploadMedia: async (
     file: File
