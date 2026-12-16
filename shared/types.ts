@@ -178,3 +178,13 @@ export interface AppSettings {
   defaultQuestionPoints: number;
   requireMemberApproval: boolean;
 }
+
+export interface ExamLiveLink {
+  id: string;
+  examId: string;
+  token: string;
+  durationMinutes: number;
+  expiresAt: string;
+  active: boolean;
+  createdAt: string;
+}

@@ -16,6 +16,7 @@ import {
 import { renderNoticeOgImage } from './noticeOgImage.js';
 import type {
   Exam,
+  ExamLiveLink,
   ExamNotice,
   Participant,
   Question,
@@ -1045,31 +1046,51 @@ app.post('/api/exams/:id/submit', (req, res) => {
     return;
   }
 
-  // Enforce window unless adminOverride is explicitly passed from Admin preview
+  // Enforce window unless adminOverride is explicitly passed from Admin preview or a valid Instant Live Link token is provided
   const tzOffset = getSafeTzOffset(req.body?.tzOffsetMinutes);
   const isAdminPreview = Boolean(req.body?.adminOverride) && isRequestAdmin(req);
+  const liveToken = String(req.body?.liveToken ?? '').trim();
+
   if (!isAdminPreview) {
     const nowMs = Date.now();
-    const start = parseAppDateTime(exam.startDateTime, tzOffset);
-    const end = parseAppDateTime(exam.endDateTime, tzOffset);
-    if (!Number.isNaN(start.getTime()) && nowMs < start.getTime()) {
-      res.status(403).json({ error: 'This exam has not started yet.' });
-      return;
-    }
-    // 2-minute network submission grace period after scheduled end time
-    if (!Number.isNaN(end.getTime()) && nowMs > end.getTime() + 2 * 60 * 1000) {
-      res.status(403).json({ error: 'This exam window has already ended.' });
-      return;
+    if (liveToken) {
+      const linkRow = db
+        .prepare('SELECT * FROM exam_live_links WHERE examId = ? AND token = ?')
+        .get(exam.id, liveToken) as Record<string, unknown> | undefined;
+      if (!linkRow || !Number(linkRow.active)) {
+        res.status(403).json({ error: 'This live exam link is invalid or has been closed.' });
+        return;
+      }
+      const expMs = new Date(String(linkRow.expiresAt ?? '')).getTime();
+      // 1-minute network grace period on instant live link expiry
+      if (Number.isNaN(expMs) || nowMs > expMs + 60 * 1000) {
+        res.status(403).json({ error: 'This instant live exam link time limit has expired.' });
+        return;
+      }
+    } else {
+      const start = parseAppDateTime(exam.startDateTime, tzOffset);
+      const end = parseAppDateTime(exam.endDateTime, tzOffset);
+      if (!Number.isNaN(start.getTime()) && nowMs < start.getTime()) {
+        res.status(403).json({ error: 'This exam has not started yet.' });
+        return;
+      }
+      // 2-minute network submission grace period after scheduled end time
+      if (!Number.isNaN(end.getTime()) && nowMs > end.getTime() + 2 * 60 * 1000) {
+        res.status(403).json({ error: 'This exam window has already ended.' });
+        return;
+      }
     }
   }
 
-  if (!exam.allowRetake && !isAdminPreview) {
+  if ((!exam.allowRetake || Boolean(liveToken)) && !isAdminPreview) {
     const existingSub = db
       .prepare('SELECT id FROM submissions WHERE examId = ? AND participantId = ?')
       .get(exam.id, participant.id);
     if (existingSub) {
       res.status(409).json({
-        error: `${participant.fullName} has already submitted this exam. Retakes are disabled.`,
+        error: liveToken
+          ? `${participant.fullName} has already submitted this exam. This live link is only for members who missed the exam.`
+          : `${participant.fullName} has already submitted this exam. Retakes are disabled.`,
       });
       return;
     }
@@ -1201,6 +1222,101 @@ app.post('/api/exams/:id/practice-submit', (req, res) => {
   };
 
   res.json(practiceResult);
+});
+
+function rowToLiveLink(row: Record<string, unknown>): ExamLiveLink {
+  return {
+    id: String(row.id),
+    examId: String(row.examId),
+    token: String(row.token),
+    durationMinutes: Number(row.durationMinutes ?? 15),
+    expiresAt: String(row.expiresAt),
+    active: Boolean(row.active),
+    createdAt: String(row.createdAt),
+  };
+}
+
+// Instant Live Exam Link management (for missed members after exam ends)
+app.get('/api/exams/:id/live-links', requireAdmin, (req, res) => {
+  const rows = db
+    .prepare('SELECT * FROM exam_live_links WHERE examId = ? ORDER BY createdAt DESC LIMIT 20')
+    .all(req.params.id) as Record<string, unknown>[];
+  res.json(rows.map(rowToLiveLink));
+});
+
+app.post('/api/exams/:id/live-link', requireAdmin, (req, res) => {
+  const examRow = db.prepare('SELECT id, status FROM exams WHERE id = ?').get(req.params.id) as
+    | { id: string; status: string }
+    | undefined;
+  if (!examRow) {
+    res.status(404).json({ error: 'Exam not found' });
+    return;
+  }
+  if (examRow.status !== 'published') {
+    res.status(400).json({ error: 'Publish the exam before generating a live link.' });
+    return;
+  }
+
+  const rawDuration = Number(req.body?.durationMinutes);
+  const durationMinutes = Number.isFinite(rawDuration)
+    ? Math.max(1, Math.min(1440, Math.round(rawDuration)))
+    : 15;
+  const now = new Date();
+  const createdAt = now.toISOString();
+  const expiresAt = new Date(now.getTime() + durationMinutes * 60 * 1000).toISOString();
+  const id = crypto.randomUUID();
+  const token = crypto.randomBytes(6).toString('hex');
+
+  db.prepare(
+    `INSERT INTO exam_live_links (id, examId, token, durationMinutes, expiresAt, active, createdAt)
+     VALUES (?, ?, ?, ?, ?, 1, ?)`
+  ).run(id, examRow.id, token, durationMinutes, expiresAt, createdAt);
+
+  broadcastLiveUpdate('exams');
+  res.status(201).json({
+    id,
+    examId: examRow.id,
+    token,
+    durationMinutes,
+    expiresAt,
+    active: true,
+    createdAt,
+  });
+});
+
+app.delete('/api/exams/:id/live-links/:linkId', requireAdmin, (req, res) => {
+  db.prepare('DELETE FROM exam_live_links WHERE id = ? AND examId = ?').run(
+    req.params.linkId,
+    req.params.id
+  );
+  broadcastLiveUpdate('exams');
+  res.json({ deleted: true });
+});
+
+app.get('/api/exams/:id/live-link-status', (req, res) => {
+  const token = typeof req.query.token === 'string' ? req.query.token.trim() : '';
+  if (!token) {
+    res.json({ valid: false, expired: false, revoked: true, expiresAt: '', durationMinutes: 0, serverNow: new Date().toISOString() });
+    return;
+  }
+  const row = db
+    .prepare('SELECT * FROM exam_live_links WHERE examId = ? AND token = ?')
+    .get(req.params.id, token) as Record<string, unknown> | undefined;
+  if (!row || !Number(row.active)) {
+    res.json({ valid: false, expired: false, revoked: true, expiresAt: '', durationMinutes: 0, serverNow: new Date().toISOString() });
+    return;
+  }
+  const expiresAt = String(row.expiresAt);
+  const expMs = new Date(expiresAt).getTime();
+  const expired = Number.isNaN(expMs) || Date.now() > expMs;
+  res.json({
+    valid: !expired,
+    expired,
+    revoked: false,
+    expiresAt,
+    durationMinutes: Number(row.durationMinutes ?? 0),
+    serverNow: new Date().toISOString(),
+  });
 });
 
 // Check participant submission status for a given exam
@@ -2079,14 +2195,32 @@ if (fs.existsSync(distDir)) {
         ogImagePath = '/og-notice.png';
       }
     } else if (examId) {
+      const liveTokenParam = typeof req.query.live === 'string' ? req.query.live.trim() : '';
       const examRow = db
         .prepare('SELECT title, subtitle FROM exams WHERE id = ?')
         .get(examId) as { title?: string; subtitle?: string } | undefined;
+      const liveRow = liveTokenParam
+        ? (db
+            .prepare('SELECT durationMinutes, expiresAt, active FROM exam_live_links WHERE examId = ? AND token = ?')
+            .get(examId, liveTokenParam) as
+            | { durationMinutes?: number; expiresAt?: string; active?: number }
+            | undefined)
+        : undefined;
+      const isActiveLiveLink = Boolean(
+        liveRow &&
+          Number(liveRow.active) &&
+          liveRow.expiresAt &&
+          Date.now() <= new Date(liveRow.expiresAt).getTime()
+      );
       if (examRow?.title) {
-        ogTitle = `${examRow.title} — ${orgName}`;
-        ogDesc = examRow.subtitle?.trim() || `Take ${examRow.title} online on ${orgName}.`;
+        ogTitle = isActiveLiveLink ? `Live Exam: ${examRow.title} — ${orgName}` : `${examRow.title} — ${orgName}`;
+        ogDesc = isActiveLiveLink
+          ? `Instant Live Exam (${liveRow?.durationMinutes || 15} min) · Only for members who missed the exam.`
+          : examRow.subtitle?.trim() || `Take ${examRow.title} online on ${orgName}.`;
       }
-      ogUrl = `${baseUrl}/?exam=${encodeURIComponent(examId)}`;
+      ogUrl = liveTokenParam
+        ? `${baseUrl}/?exam=${encodeURIComponent(examId)}&live=${encodeURIComponent(liveTokenParam)}`
+        : `${baseUrl}/?exam=${encodeURIComponent(examId)}`;
     } else if (applyParam === '1' || applyParam === 'true' || applyParam === 'member') {
       ogTitle = `Member Registration — ${orgName}`;
       ogDesc = `Select your Zion & enter your Full Name to get your official Zion Member ID.`;

@@ -102,9 +102,21 @@ db.exec(`
     updatedAt TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS exam_live_links (
+    id TEXT PRIMARY KEY,
+    examId TEXT NOT NULL,
+    token TEXT NOT NULL UNIQUE,
+    durationMinutes INTEGER NOT NULL,
+    expiresAt TEXT NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1,
+    createdAt TEXT NOT NULL,
+    FOREIGN KEY (examId) REFERENCES exams(id) ON DELETE CASCADE
+  );
+
   CREATE INDEX IF NOT EXISTS idx_questions_exam ON questions(examId, orderIndex);
   CREATE INDEX IF NOT EXISTS idx_submissions_exam ON submissions(examId);
   CREATE INDEX IF NOT EXISTS idx_submissions_participant ON submissions(participantId);
+  CREATE INDEX IF NOT EXISTS idx_exam_live_links_exam ON exam_live_links(examId);
 `);
 
 function ensureColumn(table: string, column: string, definition: string) {

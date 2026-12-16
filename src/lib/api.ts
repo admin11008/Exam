@@ -1,6 +1,7 @@
 import type {
   AppSettings,
   Exam,
+  ExamLiveLink,
   ExamNotice,
   Participant,
   ScoreMatrixResponse,
@@ -149,6 +150,7 @@ export const api = {
       startedAt: string;
       durationSeconds: number;
       adminOverride?: boolean;
+      liveToken?: string;
       tzOffsetMinutes?: number;
     }
   ) =>
@@ -156,6 +158,27 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  getExamLiveLinks: (examId: string) =>
+    request<ExamLiveLink[]>(`/api/exams/${examId}/live-links`),
+  createExamLiveLink: (examId: string, durationMinutes: number) =>
+    request<ExamLiveLink>(`/api/exams/${examId}/live-link`, {
+      method: 'POST',
+      body: JSON.stringify({ durationMinutes }),
+    }),
+  deleteExamLiveLink: (examId: string, linkId: string) =>
+    request<{ deleted: boolean }>(`/api/exams/${examId}/live-links/${linkId}`, {
+      method: 'DELETE',
+    }),
+  getExamLiveLinkStatus: (examId: string, token: string) =>
+    request<{
+      valid: boolean;
+      expired: boolean;
+      revoked: boolean;
+      expiresAt: string;
+      durationMinutes: number;
+      serverNow: string;
+    }>(`/api/exams/${examId}/live-link-status?token=${encodeURIComponent(token)}`),
 
   practiceSubmitExam: (
     examId: string,

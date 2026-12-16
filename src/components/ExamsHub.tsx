@@ -10,17 +10,22 @@ import {
   ExternalLink,
   FileText,
   LayoutGrid,
+  Link2,
   List,
   Play,
   Plus,
   RotateCcw,
   Search,
+  Share2,
   Table2,
+  Timer,
   Trash2,
   Users,
+  X,
 } from 'lucide-react';
-import type { Exam } from '../../shared/types';
-import { formatDateTime, getExamWindowState } from '../lib/format';
+import type { Exam, ExamLiveLink } from '../../shared/types';
+import { api } from '../lib/api';
+import { formatDateTime, formatTargetCountdown, getExamWindowState } from '../lib/format';
 import {
   formatDateGroupHeader,
   getLocalDateKey,
@@ -106,12 +111,85 @@ export function ExamsHub({
   const prevAutoStateRef = useRef<'ALL' | 'live' | 'upcoming' | 'ended'>(autoState);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
+  // Admin Instant Live Link modal for missed members after exam ends
+  const [liveModalExam, setLiveModalExam] = useState<Exam | null>(null);
+  const [liveDurationMin, setLiveDurationMin] = useState<number>(15);
+  const [liveLinks, setLiveLinks] = useState<ExamLiveLink[]>([]);
+  const [liveLoading, setLiveLoading] = useState(false);
+  const [liveCreating, setLiveCreating] = useState(false);
+  const [liveError, setLiveError] = useState('');
+  const [copiedLiveToken, setCopiedLiveToken] = useState<string | null>(null);
+
   useEffect(() => {
     const timer = setInterval(() => {
       setNowMs(Date.now());
-    }, 5000);
+    }, liveModalExam ? 1000 : 5000);
     return () => clearInterval(timer);
-  }, []);
+  }, [liveModalExam]);
+
+  async function openLiveLinkModal(exam: Exam) {
+    setLiveModalExam(exam);
+    setLiveError('');
+    setLiveLoading(true);
+    try {
+      const list = await api.getExamLiveLinks(exam.id);
+      setLiveLinks(list);
+    } catch (err) {
+      setLiveError(err instanceof Error ? err.message : 'Failed to load live links');
+    } finally {
+      setLiveLoading(false);
+    }
+  }
+
+  function buildLiveExamUrl(examId: string, token: string) {
+    return `${window.location.origin}/?exam=${encodeURIComponent(examId)}&live=${encodeURIComponent(token)}`;
+  }
+
+  function copyLiveUrl(examId: string, token: string) {
+    const url = buildLiveExamUrl(examId, token);
+    navigator.clipboard?.writeText(url);
+    setCopiedLiveToken(token);
+    setTimeout(() => setCopiedLiveToken(null), 2000);
+  }
+
+  async function shareLiveUrl(exam: Exam, token: string, durationMinutes: number) {
+    const url = buildLiveExamUrl(exam.id, token);
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: `Live Exam (${durationMinutes} min): ${exam.title}`,
+          url,
+        });
+        return;
+      } catch {
+        // fallback to copy
+      }
+    }
+    copyLiveUrl(exam.id, token);
+  }
+
+  async function handleCreateLiveLink(e: React.FormEvent) {
+    e.preventDefault();
+    if (!liveModalExam) return;
+    setLiveError('');
+    const mins = Math.max(1, Math.min(1440, Math.round(Number(liveDurationMin) || 15)));
+    setLiveCreating(true);
+    try {
+      const created = await api.createExamLiveLink(liveModalExam.id, mins);
+      setLiveLinks((prev) => [created, ...prev]);
+      copyLiveUrl(liveModalExam.id, created.token);
+    } catch (err) {
+      setLiveError(err instanceof Error ? err.message : 'Failed to create live link');
+    } finally {
+      setLiveCreating(false);
+    }
+  }
+
+  async function handleDeleteLiveLink(linkId: string) {
+    if (!liveModalExam) return;
+    await api.deleteExamLiveLink(liveModalExam.id, linkId);
+    setLiveLinks((prev) => prev.filter((l) => l.id !== linkId));
+  }
 
   useEffect(() => {
     if (prevAutoStateRef.current !== autoState) {
@@ -412,6 +490,17 @@ export function ExamsHub({
                                     </td>
                                     <td className="py-3 px-4 text-right whitespace-nowrap">
                                       <div className="inline-flex items-center gap-1.5">
+                                        {isAdmin && st === 'ended' && exam.status === 'published' && (
+                                          <button
+                                            type="button"
+                                            onClick={() => openLiveLinkModal(exam)}
+                                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 cursor-pointer"
+                                            title="Set instant time limit & share live exam link for missed members"
+                                          >
+                                            <Link2 className="h-3 w-3" />
+                                            Live Link
+                                          </button>
+                                        )}
                                         {st === 'ended' && exam.status === 'published' && (
                                           <button
                                             type="button"
@@ -547,6 +636,17 @@ export function ExamsHub({
                                     </button>
                                   </>
                                 )}
+                                {isAdmin && st === 'ended' && exam.status === 'published' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openLiveLinkModal(exam)}
+                                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700 cursor-pointer"
+                                    title="Set instant time limit & share live exam link for missed members"
+                                  >
+                                    <Link2 className="h-3.5 w-3.5" />
+                                    Live Link
+                                  </button>
+                                )}
                                 {st === 'ended' && exam.status === 'published' && (
                                   <button
                                     type="button"
@@ -677,7 +777,18 @@ export function ExamsHub({
                                   )}
                                 </div>
 
-                                <div className="flex items-center gap-1.5 shrink-0">
+                                <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0">
+                                  {isAdmin && st === 'ended' && exam.status === 'published' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => openLiveLinkModal(exam)}
+                                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700 cursor-pointer"
+                                      title="Set instant time limit & share live exam link for missed members"
+                                    >
+                                      <Link2 className="h-3.5 w-3.5" />
+                                      Live Link
+                                    </button>
+                                  )}
                                   {st === 'ended' && exam.status === 'published' && (
                                     <button
                                       type="button"
@@ -711,6 +822,170 @@ export function ExamsHub({
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Instant Live Exam Share Link Modal (for members who missed the exam) */}
+      {liveModalExam && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-lg rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden">
+            <div className="h-1.5 bg-gradient-to-r from-emerald-500 to-indigo-600" />
+            <div className="p-5 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-emerald-700">
+                    <Timer className="h-3.5 w-3.5" />
+                    Instant Live Exam Link
+                  </span>
+                  <h3 className="text-lg font-extrabold text-slate-900 mt-0.5">{liveModalExam.title}</h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Set a time limit and share a temporary live link for members who have not written this exam yet. Already submitted members are blocked automatically.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLiveModalExam(null)}
+                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+                  aria-label="Close"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              {liveError && (
+                <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-medium text-red-700">
+                  {liveError}
+                </div>
+              )}
+
+              <form onSubmit={handleCreateLiveLink} className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-4 space-y-3">
+                <div className="space-y-2">
+                  <label className="block text-xs font-bold text-slate-700">
+                    Live Time Limit (Minutes)
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[5, 10, 15, 20, 30, 45, 60].map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setLiveDurationMin(m)}
+                        className={`rounded-lg px-2.5 py-1 text-xs font-bold border cursor-pointer transition ${
+                          liveDurationMin === m
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : 'bg-white text-slate-700 border-slate-200 hover:border-emerald-300'
+                        }`}
+                      >
+                        {m}m
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-2 pt-1">
+                    <input
+                      type="number"
+                      min={1}
+                      max={1440}
+                      value={liveDurationMin}
+                      onChange={(e) => setLiveDurationMin(Number(e.target.value))}
+                      className="w-28 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-bold text-slate-900 font-mono-num focus:border-emerald-500 focus:outline-none"
+                    />
+                    <span className="text-xs text-slate-600">minutes from now</span>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={liveCreating}
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                >
+                  <Link2 className="h-4 w-4" />
+                  {liveCreating ? 'Creating Link...' : `Create & Copy ${liveDurationMin}m Live Link`}
+                </button>
+              </form>
+
+              <div className="space-y-2">
+                <div className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                  Generated Links
+                </div>
+                {liveLoading ? (
+                  <div className="py-6 text-center text-xs text-slate-400">Loading links...</div>
+                ) : liveLinks.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-slate-200 py-5 text-center text-xs text-slate-400">
+                    No instant live links generated yet for this exam.
+                  </div>
+                ) : (
+                  <div className="space-y-2 max-h-56 overflow-y-auto">
+                    {liveLinks.map((lnk) => {
+                      const rem = formatTargetCountdown(lnk.expiresAt, nowMs);
+                      const isLive = Boolean(lnk.active && rem);
+                      const fullUrl = buildLiveExamUrl(liveModalExam.id, lnk.token);
+                      return (
+                        <div
+                          key={lnk.id}
+                          className={`rounded-xl border p-3 space-y-2 ${
+                            isLive ? 'border-emerald-200 bg-white' : 'border-slate-200 bg-slate-50 opacity-75'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                                  isLive ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'
+                                }`}
+                              >
+                                {isLive ? `Live · ${rem}` : 'Expired'}
+                              </span>
+                              <span className="text-[11px] font-semibold text-slate-500 font-mono-num">
+                                {lnk.durationMinutes}m limit
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-1">
+                              {isLive && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => copyLiveUrl(liveModalExam.id, lnk.token)}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                                  >
+                                    {copiedLiveToken === lnk.token ? (
+                                      <Check className="h-3 w-3 text-emerald-600" />
+                                    ) : (
+                                      <Copy className="h-3 w-3" />
+                                    )}
+                                    {copiedLiveToken === lnk.token ? 'Copied' : 'Copy'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => shareLiveUrl(liveModalExam, lnk.token, lnk.durationMinutes)}
+                                    className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700 cursor-pointer"
+                                  >
+                                    <Share2 className="h-3 w-3" />
+                                    Share
+                                  </button>
+                                </>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteLiveLink(lnk.id)}
+                                className="rounded-lg p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 cursor-pointer"
+                                title="Revoke / Delete link"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="truncate rounded-lg bg-slate-50 px-2.5 py-1.5 text-[11px] font-mono text-slate-600 border border-slate-100">
+                            {fullUrl}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>

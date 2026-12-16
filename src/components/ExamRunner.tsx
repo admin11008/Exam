@@ -28,6 +28,7 @@ interface ExamRunnerProps {
   participants: Participant[];
   isAdmin: boolean;
   initialPracticeMode?: boolean;
+  liveToken?: string | null;
   liveRevision?: number;
   onBack: () => void;
   onViewScoreboard: () => void;
@@ -58,6 +59,7 @@ export function ExamRunner({
   participants,
   isAdmin,
   initialPracticeMode = false,
+  liveToken = null,
   liveRevision = 0,
   onBack,
   onViewScoreboard,
@@ -66,6 +68,14 @@ export function ExamRunner({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [practiceActive, setPracticeActive] = useState(initialPracticeMode);
+  const [liveLinkStatus, setLiveLinkStatus] = useState<{
+    loading: boolean;
+    valid: boolean;
+    expired: boolean;
+    revoked: boolean;
+    expiresAt: string;
+    durationMinutes: number;
+  } | null>(null);
 
   const [selectedParticipantId, setSelectedParticipantId] = useState('');
   const [nameDropdownOpen, setNameDropdownOpen] = useState(false);
@@ -326,8 +336,49 @@ export function ExamRunner({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [liveRevision]);
 
+  // Verify Instant Live Link token when ?live=<token> is present (also refreshes live on SSE updates)
+  useEffect(() => {
+    if (!liveToken) {
+      setLiveLinkStatus(null);
+      return;
+    }
+    let active = true;
+    setLiveLinkStatus((prev) =>
+      prev ? prev : { loading: true, valid: false, expired: false, revoked: false, expiresAt: '', durationMinutes: 0 }
+    );
+    api
+      .getExamLiveLinkStatus(examId, liveToken)
+      .then((res) => {
+        if (!active) return;
+        setLiveLinkStatus({
+          loading: false,
+          valid: res.valid,
+          expired: res.expired,
+          revoked: res.revoked,
+          expiresAt: res.expiresAt,
+          durationMinutes: res.durationMinutes,
+        });
+      })
+      .catch(() => {
+        if (active) {
+          setLiveLinkStatus({
+            loading: false,
+            valid: false,
+            expired: false,
+            revoked: true,
+            expiresAt: '',
+            durationMinutes: 0,
+          });
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [examId, liveToken, liveRevision]);
+
   const isPracticeMode = Boolean(
     practiceActive &&
+      !liveToken &&
       exam &&
       exam.status === 'published' &&
       getExamWindowState(exam, new Date(nowMs)) === 'ended'
@@ -345,7 +396,7 @@ export function ExamRunner({
       .getParticipantExamStatus(exam.id, selectedParticipantId)
       .then((res) => {
         if (!active) return;
-        if (res.hasSubmitted && !exam.allowRetake && res.latest) {
+        if (res.hasSubmitted && (!exam.allowRetake || Boolean(liveToken)) && res.latest) {
           setAlreadySubmitted(res.latest);
         } else {
           setAlreadySubmitted(null);
@@ -357,7 +408,7 @@ export function ExamRunner({
     return () => {
       active = false;
     };
-  }, [exam, selectedParticipantId, isPracticeMode]);
+  }, [exam, selectedParticipantId, isPracticeMode, liveToken, result]);
 
   // Timer tick (always track clock for scheduled start/end; advance elapsed timer once participant enters)
   useEffect(() => {
@@ -376,13 +427,28 @@ export function ExamRunner({
     return getExamWindowState(exam, new Date(startedAt)) !== 'live';
   }, [exam, startedAt]);
 
+  const liveLinkExpiresMs = useMemo(() => {
+    if (!liveToken || !liveLinkStatus?.valid || !liveLinkStatus.expiresAt) return null;
+    const ms = new Date(liveLinkStatus.expiresAt).getTime();
+    return Number.isNaN(ms) ? null : ms;
+  }, [liveToken, liveLinkStatus]);
+
+  const hasValidLiveLink = Boolean(
+    liveToken && liveLinkStatus?.valid && liveLinkExpiresMs !== null && nowMs <= liveLinkExpiresMs
+  );
+
   const windowRemainingSeconds = useMemo(() => {
+    if (isPracticeMode) return null;
+    if (liveToken) {
+      if (liveLinkExpiresMs === null) return null;
+      return Math.max(0, Math.ceil((liveLinkExpiresMs - nowMs) / 1000));
+    }
     if (!exam?.endDateTime) return null;
-    if (isPracticeMode || (isAdmin && startedOutsideLiveWindow)) return null;
+    if (isAdmin && startedOutsideLiveWindow) return null;
     const endMs = new Date(exam.endDateTime).getTime();
     if (Number.isNaN(endMs)) return null;
     return Math.max(0, Math.ceil((endMs - nowMs) / 1000));
-  }, [exam?.endDateTime, isPracticeMode, isAdmin, startedOutsideLiveWindow, nowMs]);
+  }, [exam?.endDateTime, isPracticeMode, liveToken, liveLinkExpiresMs, isAdmin, startedOutsideLiveWindow, nowMs]);
 
   const limitRemainingSeconds = useMemo(() => {
     if (!exam?.timeLimitMinutes) return null;
@@ -399,6 +465,7 @@ export function ExamRunner({
   }, [limitRemainingSeconds, windowRemainingSeconds]);
 
   const showCountdownPill =
+    hasValidLiveLink ||
     limitRemainingSeconds !== null ||
     (windowRemainingSeconds !== null && windowRemainingSeconds <= 3600);
 
@@ -578,7 +645,8 @@ export function ExamRunner({
             answers,
             startedAt,
             durationSeconds: elapsedSeconds,
-            adminOverride: isAdmin && windowState !== 'live',
+            adminOverride: isAdmin && windowState !== 'live' && !hasValidLiveLink,
+            liveToken: liveToken || undefined,
             tzOffsetMinutes: new Date().getTimezoneOffset(),
           });
       setResult(res);
@@ -595,7 +663,7 @@ export function ExamRunner({
     }
   }
 
-  if (loading) {
+  if (loading || liveLinkStatus?.loading) {
     return (
       <div className="max-w-3xl mx-auto py-16 text-center text-sm text-slate-500">
         Loading exam...
@@ -623,7 +691,10 @@ export function ExamRunner({
   const questions = exam.questions || [];
   const totalPoints = questions.reduce((s, q) => s + q.points, 0);
   const answeredCount = questions.filter((q) => (answers[q.id]?.length ?? 0) > 0).length;
-  const isBlockedByWindow = !isPracticeMode && windowState !== 'live' && !isAdmin;
+  const hasExpiredLiveLink = Boolean(liveToken && liveLinkStatus && !liveLinkStatus.loading && !hasValidLiveLink);
+  const isBlockedByWindow =
+    !isPracticeMode &&
+    (liveToken ? hasExpiredLiveLink : windowState !== 'live' && !isAdmin);
   const showNameGateModal =
     !isPracticeMode &&
     !isBlockedByWindow &&
@@ -1025,7 +1096,9 @@ export function ExamRunner({
                   <strong className="font-mono-num">
                     {alreadySubmitted.score} / {alreadySubmitted.maxScore} ({alreadySubmitted.percentage}%)
                   </strong>
-                  . Multiple attempts are disabled for this exam.
+                  {liveToken
+                    ? '. This instant live link is only for members who have not written this exam yet.'
+                    : '. Multiple attempts are disabled for this exam.'}
                 </div>
               </div>
             )}
@@ -1034,20 +1107,32 @@ export function ExamRunner({
         </div>
       </div>
 
+      {hasValidLiveLink && !isPracticeMode && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs text-emerald-900 flex flex-wrap items-center justify-between gap-2">
+          <span>
+            <strong>Instant Live Exam Link Active</strong> ({liveLinkStatus?.durationMinutes} min limit) — Only for members who have not submitted this exam yet.
+          </span>
+        </div>
+      )}
+
       {isBlockedByWindow ? (
         <div className="rounded-2xl border border-amber-200 bg-amber-50 p-6 text-center space-y-3">
           <ShieldAlert className="h-8 w-8 text-amber-600 mx-auto" />
           <div className="text-sm font-bold text-amber-950">
-            {windowState === 'upcoming'
+            {hasExpiredLiveLink
+              ? 'This instant live exam link has expired or was closed.'
+              : windowState === 'upcoming'
               ? 'This exam has not started yet.'
               : windowState === 'ended'
               ? 'This exam window has closed.'
               : 'This exam is currently in Draft mode.'}
           </div>
           <p className="text-xs text-amber-800">
-            Scheduled window: {formatDateTime(exam.startDateTime)} — {formatDateTime(exam.endDateTime)}
+            {hasExpiredLiveLink
+              ? 'Ask Admin to share a new live link, or try the Practice Test below.'
+              : `Scheduled window: ${formatDateTime(exam.startDateTime)} — ${formatDateTime(exam.endDateTime)}`}
           </p>
-          {windowState === 'ended' && exam.status === 'published' && (
+          {windowState === 'ended' && exam.status === 'published' && !liveToken && (
             <div className="pt-2 space-y-1.5">
               <button
                 type="button"
@@ -1075,7 +1160,7 @@ export function ExamRunner({
             </div>
           )}
 
-          {windowState !== 'live' && isAdmin && !isPracticeMode && (
+          {windowState !== 'live' && isAdmin && !isPracticeMode && !hasValidLiveLink && (
             <div className="rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-xs text-indigo-800">
               <strong>Admin Preview Mode:</strong> This exam is currently <em>{windowState}</em>, so regular students cannot submit, but Admin override is enabled for testing.
             </div>
