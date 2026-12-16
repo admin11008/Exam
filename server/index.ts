@@ -22,6 +22,7 @@ import type {
   Question,
   QuestionOption,
   ReactionMap,
+  ReactionTargetType,
   ScoreCell,
   ScoreMatrixExamColumn,
   ScoreMatrixResponse,
@@ -1891,9 +1892,9 @@ app.delete('/api/notices/:id', requireAdmin, (req, res) => {
   res.json({ deleted: true });
 });
 
-// --- Emoji Reactions (Unlimited shared Heart & Thumbs-Up taps) ---
+// --- Emoji Reactions (Unlimited for exam/notice, One-vote-per-person for participant/score) ---
 
-app.get('/api/reactions', (_req, res) => {
+app.get('/api/reactions', (req, res) => {
   const rows = db
     .prepare('SELECT targetType, targetId, hearts, thumbsUp FROM reactions')
     .all() as Array<{ targetType: string; targetId: string; hearts: number; thumbsUp: number }>;
@@ -1904,11 +1905,33 @@ app.get('/api/reactions', (_req, res) => {
       thumbsUp: Number(r.thumbsUp ?? 0),
     };
   }
+
+  if (req.query.withVotes === '1') {
+    const voterKey = String(req.query.voterKey ?? '').trim() || req.ip || 'anon';
+    const voteRows = db
+      .prepare('SELECT targetType, targetId, kind FROM reaction_votes WHERE voterKey = ?')
+      .all(voterKey) as Array<{ targetType: string; targetId: string; kind: string }>;
+    const myVotes: Record<string, { heart?: boolean; thumbsUp?: boolean }> = {};
+    for (const v of voteRows) {
+      const key = `${v.targetType}:${v.targetId}`;
+      const cur = myVotes[key] || {};
+      if (v.kind === 'heart') cur.heart = true;
+      if (v.kind === 'thumbsUp') cur.thumbsUp = true;
+      myVotes[key] = cur;
+    }
+    res.json({ counts: map, myVotes });
+    return;
+  }
+
   res.json(map);
 });
 
 app.post('/api/reactions', (req, res) => {
-  const targetType = req.body?.targetType === 'exam' ? 'exam' : req.body?.targetType === 'notice' ? 'notice' : null;
+  const rawType = String(req.body?.targetType ?? '');
+  const targetType: ReactionTargetType | null =
+    rawType === 'exam' || rawType === 'notice' || rawType === 'participant' || rawType === 'score'
+      ? rawType
+      : null;
   const targetId = String(req.body?.targetId ?? '').trim();
   const kind = req.body?.kind === 'heart' ? 'heart' : req.body?.kind === 'thumbsUp' ? 'thumbsUp' : null;
   if (!targetType || !targetId || !kind) {
@@ -1916,29 +1939,50 @@ app.post('/api/reactions', (req, res) => {
     return;
   }
 
-  const rawCount = Number(req.body?.count ?? 1);
-  const delta = Number.isFinite(rawCount) ? Math.max(1, Math.min(50, Math.round(rawCount))) : 1;
-  const addHeart = kind === 'heart' ? delta : 0;
-  const addThumb = kind === 'thumbsUp' ? delta : 0;
+  const isSingleVote = targetType === 'participant' || targetType === 'score';
+  let alreadyVoted = false;
+  let delta = 1;
 
-  db.prepare(
-    `INSERT INTO reactions (targetType, targetId, hearts, thumbsUp)
-     VALUES (?, ?, ?, ?)
-     ON CONFLICT(targetType, targetId) DO UPDATE SET
-       hearts = hearts + excluded.hearts,
-       thumbsUp = thumbsUp + excluded.thumbsUp`
-  ).run(targetType, targetId, addHeart, addThumb);
+  if (isSingleVote) {
+    const voterKey = String(req.body?.voterKey ?? '').trim() || req.ip || 'anon';
+    const voteRes = db
+      .prepare(
+        `INSERT OR IGNORE INTO reaction_votes (targetType, targetId, kind, voterKey, createdAt)
+         VALUES (?, ?, ?, ?, ?)`
+      )
+      .run(targetType, targetId, kind, voterKey, new Date().toISOString());
+    if (voteRes.changes === 0) {
+      alreadyVoted = true;
+      delta = 0;
+    }
+  } else {
+    const rawCount = Number(req.body?.count ?? 1);
+    delta = Number.isFinite(rawCount) ? Math.max(1, Math.min(50, Math.round(rawCount))) : 1;
+  }
+
+  if (delta > 0) {
+    const addHeart = kind === 'heart' ? delta : 0;
+    const addThumb = kind === 'thumbsUp' ? delta : 0;
+    db.prepare(
+      `INSERT INTO reactions (targetType, targetId, hearts, thumbsUp)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(targetType, targetId) DO UPDATE SET
+         hearts = hearts + excluded.hearts,
+         thumbsUp = thumbsUp + excluded.thumbsUp`
+    ).run(targetType, targetId, addHeart, addThumb);
+    broadcastLiveUpdate('reactions');
+  }
 
   const row = db
     .prepare('SELECT hearts, thumbsUp FROM reactions WHERE targetType = ? AND targetId = ?')
     .get(targetType, targetId) as { hearts: number; thumbsUp: number } | undefined;
 
-  broadcastLiveUpdate('reactions');
   res.json({
     targetType,
     targetId,
     hearts: Number(row?.hearts ?? 0),
     thumbsUp: Number(row?.thumbsUp ?? 0),
+    alreadyVoted,
   });
 });
 

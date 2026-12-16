@@ -6,11 +6,31 @@ import type {
   Participant,
   ReactionCounts,
   ReactionMap,
+  ReactionTargetType,
   ScoreMatrixResponse,
   Submission,
   SubmissionWithDetails,
+  UserVoteMap,
   ZionGroup,
 } from '../../shared/types';
+
+const VISITOR_ID_KEY = 'exam_visitor_id';
+
+export function getVisitorId(): string {
+  try {
+    let id = localStorage.getItem(VISITOR_ID_KEY);
+    if (!id) {
+      id =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      localStorage.setItem(VISITOR_ID_KEY, id);
+    }
+    return id;
+  } catch {
+    return 'anon-browser';
+  }
+}
 
 const ADMIN_TOKEN_KEY = 'exam_admin_token';
 
@@ -216,16 +236,19 @@ export const api = {
     request<ExamNotice>(`/api/notices/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
   deleteNotice: (id: string) => request<{ deleted: boolean }>(`/api/notices/${id}`, { method: 'DELETE' }),
 
-  getReactions: () => request<ReactionMap>('/api/reactions'),
+  getReactionsWithVotes: () =>
+    request<{ counts: ReactionMap; myVotes: UserVoteMap }>(
+      `/api/reactions?withVotes=1&voterKey=${encodeURIComponent(getVisitorId())}`
+    ),
   sendReaction: (payload: {
-    targetType: 'exam' | 'notice';
+    targetType: ReactionTargetType;
     targetId: string;
     kind: 'heart' | 'thumbsUp';
     count?: number;
   }) =>
-    request<ReactionCounts & { targetType: string; targetId: string }>('/api/reactions', {
+    request<ReactionCounts & { targetType: string; targetId: string; alreadyVoted?: boolean }>('/api/reactions', {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ ...payload, voterKey: getVisitorId() }),
     }),
 
   uploadMedia: async (

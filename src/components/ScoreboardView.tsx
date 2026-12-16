@@ -18,7 +18,16 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import type { Exam, ScoreMatrixResponse, ScoreMatrixRow, SubmissionWithDetails, ZionGroup } from '../../shared/types';
+import type {
+  Exam,
+  ReactionMap,
+  ReactionTargetType,
+  ScoreMatrixResponse,
+  ScoreMatrixRow,
+  SubmissionWithDetails,
+  UserVoteMap,
+  ZionGroup,
+} from '../../shared/types';
 import { api, type ScoreboardQuery } from '../lib/api';
 import {
   formatCompactDate,
@@ -30,11 +39,15 @@ import {
   getTodayDateInput,
 } from '../lib/format';
 import { ZionBadge } from './Badge';
+import { ReactionBar } from './ReactionBar';
 import { RichContent } from './RichContent';
 
 interface ScoreboardViewProps {
   exams: Exam[];
   zions: ZionGroup[];
+  reactions: ReactionMap;
+  myVotes: UserVoteMap;
+  onReact: (targetType: ReactionTargetType, targetId: string, kind: 'heart' | 'thumbsUp') => void;
   isAdmin: boolean;
   initialExamId?: string;
   liveRevision?: number;
@@ -44,7 +57,16 @@ type FilterMode = 'all' | 'date' | 'week' | 'month' | 'range';
 type ViewMode = 'sheet' | 'list' | 'grid';
 type SortKey = 'rank' | 'name' | 'zion' | 'avg';
 
-export function ScoreboardView({ exams, zions, isAdmin, initialExamId, liveRevision = 0 }: ScoreboardViewProps) {
+export function ScoreboardView({
+  exams,
+  zions,
+  reactions,
+  myVotes,
+  onReact,
+  isAdmin,
+  initialExamId,
+  liveRevision = 0,
+}: ScoreboardViewProps) {
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [filterMode, setFilterMode] = useState<FilterMode>('all');
   const [dateVal, setDateVal] = useState(getTodayDateInput());
@@ -522,8 +544,19 @@ export function ScoreboardView({ exams, zions, isAdmin, initialExamId, liveRevis
                       )}
                     </td>
 
-                    <td className="sticky left-[44px] z-20 bg-white group-hover:bg-indigo-50 border-b border-r-2 border-slate-300 py-2.5 px-3 font-semibold text-slate-900 min-w-[128px] sm:min-w-[165px] box-border shadow-[3px_0_6px_-2px_rgba(0,0,0,0.08)] whitespace-nowrap">
-                      {row.participant.fullName}
+                    <td className="sticky left-[44px] z-20 bg-white group-hover:bg-indigo-50 border-b border-r-2 border-slate-300 py-2.5 px-3 font-semibold text-slate-900 min-w-[140px] sm:min-w-[175px] box-border shadow-[3px_0_6px_-2px_rgba(0,0,0,0.08)] whitespace-nowrap">
+                      <div>{row.participant.fullName}</div>
+                      <div className="mt-1">
+                        <ReactionBar
+                          targetType="participant"
+                          targetId={row.participant.id}
+                          counts={reactions[`participant:${row.participant.id}`]}
+                          userVoted={myVotes[`participant:${row.participant.id}`]}
+                          singleVote
+                          onReact={onReact}
+                          compact
+                        />
+                      </div>
                     </td>
 
                     <td className="bg-white group-hover:bg-indigo-50 border-b border-r border-slate-200 py-2.5 px-3 min-w-[115px] whitespace-nowrap">
@@ -586,6 +619,17 @@ export function ScoreboardView({ exams, zions, isAdmin, initialExamId, liveRevis
                                 {cell.percentage}%
                               </div>
                             </button>
+                            <div className="mt-1 flex justify-center">
+                              <ReactionBar
+                                targetType="score"
+                                targetId={`${row.participant.id}::${col.examId}`}
+                                counts={reactions[`score:${row.participant.id}::${col.examId}`]}
+                                userVoted={myVotes[`score:${row.participant.id}::${col.examId}`]}
+                                singleVote
+                                onReact={onReact}
+                                compact
+                              />
+                            </div>
                           </td>
                         );
                       })
@@ -656,11 +700,11 @@ export function ScoreboardView({ exams, zions, isAdmin, initialExamId, liveRevis
             return (
               <div
                 key={row.participant.id}
-                className="rounded-xl border border-slate-200 bg-white shadow-xs overflow-hidden"
+                className="rounded-xl border border-slate-200 bg-white shadow-xs overflow-visible"
               >
                 <div
                   onClick={() => toggleExpand(row.participant.id)}
-                  className="p-4 flex flex-wrap items-center justify-between gap-4 cursor-pointer hover:bg-slate-50/70 transition"
+                  className="p-4 flex flex-wrap items-center justify-between gap-4 cursor-pointer hover:bg-slate-50/70 transition rounded-xl"
                 >
                   <div className="flex items-center gap-3.5 min-w-[220px]">
                     <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-50 text-sm font-extrabold text-indigo-700 font-mono-num">
@@ -668,7 +712,7 @@ export function ScoreboardView({ exams, zions, isAdmin, initialExamId, liveRevis
                     </div>
                     <div>
                       <div className="font-bold text-slate-900 text-sm">{row.participant.fullName}</div>
-                      <div className="mt-0.5 flex items-center gap-2">
+                      <div className="mt-0.5 flex flex-wrap items-center gap-2">
                         <ZionBadge zion={row.participant.zion} />
                         {row.participant.memberCode && (
                           <span className="text-[11px] font-mono-num text-slate-400">{row.participant.memberCode}</span>
@@ -677,8 +721,17 @@ export function ScoreboardView({ exams, zions, isAdmin, initialExamId, liveRevis
                     </div>
                   </div>
 
-                  {/* Horizontal Progress + Score Pills */}
-                  <div className="flex flex-wrap items-center gap-4 flex-1 justify-end">
+                  {/* Member Reactions + Horizontal Progress + Score Pills */}
+                  <div className="flex flex-wrap items-center gap-3 sm:gap-4 flex-1 justify-end">
+                    <ReactionBar
+                      targetType="participant"
+                      targetId={row.participant.id}
+                      counts={reactions[`participant:${row.participant.id}`]}
+                      userVoted={myVotes[`participant:${row.participant.id}`]}
+                      singleVote
+                      onReact={onReact}
+                      compact
+                    />
                     <div className="hidden md:flex flex-wrap gap-1.5 justify-end max-w-md">
                       {matrix.columns.map((col) => {
                         const cell = row.cells[col.examId];
@@ -725,24 +778,39 @@ export function ScoreboardView({ exams, zions, isAdmin, initialExamId, liveRevis
                         return (
                           <div
                             key={col.examId}
-                            className="rounded-lg border border-slate-200 bg-white p-3 flex items-center justify-between gap-2"
+                            className="rounded-lg border border-slate-200 bg-white p-3 space-y-2"
                           >
-                            <div className="min-w-0">
-                              <div className="text-[11px] font-bold text-emerald-700 font-mono-num">
-                                {formatShortDate(col.examDate)}
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="text-[11px] font-bold text-emerald-700 font-mono-num">
+                                  {formatShortDate(col.examDate)}
+                                </div>
+                                <div className="text-xs font-semibold text-slate-900 truncate">{col.title}</div>
                               </div>
-                              <div className="text-xs font-semibold text-slate-900 truncate">{col.title}</div>
+                              {cell ? (
+                                <button
+                                  type="button"
+                                  onClick={() => openCellDetail(cell.submissionId)}
+                                  className="shrink-0 rounded-lg bg-indigo-50 px-2.5 py-1 text-xs font-bold text-indigo-700 hover:bg-indigo-100 font-mono-num cursor-pointer"
+                                >
+                                  {cell.score}/{cell.maxScore} ({cell.percentage}%)
+                                </button>
+                              ) : (
+                                <span className="text-xs text-slate-400 italic">Absent</span>
+                              )}
                             </div>
-                            {cell ? (
-                              <button
-                                type="button"
-                                onClick={() => openCellDetail(cell.submissionId)}
-                                className="shrink-0 rounded-lg bg-indigo-50 px-2.5 py-1 text-xs font-bold text-indigo-700 hover:bg-indigo-100 font-mono-num cursor-pointer"
-                              >
-                                {cell.score}/{cell.maxScore} ({cell.percentage}%)
-                              </button>
-                            ) : (
-                              <span className="text-xs text-slate-400 italic">Absent</span>
+                            {cell && (
+                              <div className="flex items-center justify-end pt-0.5 border-t border-slate-100">
+                                <ReactionBar
+                                  targetType="score"
+                                  targetId={`${row.participant.id}::${col.examId}`}
+                                  counts={reactions[`score:${row.participant.id}::${col.examId}`]}
+                                  userVoted={myVotes[`score:${row.participant.id}::${col.examId}`]}
+                                  singleVote
+                                  onReact={onReact}
+                                  compact
+                                />
+                              </div>
                             )}
                           </div>
                         );
@@ -807,6 +875,18 @@ export function ScoreboardView({ exams, zions, isAdmin, initialExamId, liveRevis
                   <span>Average: {row.averagePercent}%</span>
                   <span>Passed: {row.examsPassed}/{row.examsAttended}</span>
                 </div>
+                <div className="pt-1 flex items-center justify-between border-t border-slate-200/70">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Member</span>
+                  <ReactionBar
+                    targetType="participant"
+                    targetId={row.participant.id}
+                    counts={reactions[`participant:${row.participant.id}`]}
+                    userVoted={myVotes[`participant:${row.participant.id}`]}
+                    singleVote
+                    onReact={onReact}
+                    compact
+                  />
+                </div>
               </div>
 
               {/* Date-by-date chips */}
@@ -814,7 +894,7 @@ export function ScoreboardView({ exams, zions, isAdmin, initialExamId, liveRevis
                 <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
                   Date-by-Date Scores
                 </div>
-                <div className="grid grid-cols-2 gap-1.5 max-h-40 overflow-y-auto">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-48 overflow-y-auto pr-0.5">
                   {matrix.columns.map((col) => {
                     const cell = row.cells[col.examId];
                     if (!cell) {
@@ -829,21 +909,36 @@ export function ScoreboardView({ exams, zions, isAdmin, initialExamId, liveRevis
                       );
                     }
                     return (
-                      <button
+                      <div
                         key={col.examId}
-                        type="button"
-                        onClick={() => openCellDetail(cell.submissionId)}
-                        className={`rounded-lg border px-2.5 py-1.5 text-[11px] flex items-center justify-between font-mono-num cursor-pointer hover:ring-1 hover:ring-indigo-400 ${scoreCellClass(
+                        className={`rounded-lg border p-1.5 space-y-1 ${scoreCellClass(
                           cell.percentage,
                           cell.passed
                         )}`}
-                        title={col.title}
                       >
-                        <span className="font-sans font-medium truncate mr-1">{formatCompactDate(col.examDate)}</span>
-                        <span className="font-bold shrink-0">
-                          {cell.score}/{cell.maxScore}
-                        </span>
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => openCellDetail(cell.submissionId)}
+                          className="w-full text-[11px] flex items-center justify-between font-mono-num cursor-pointer hover:underline"
+                          title={col.title}
+                        >
+                          <span className="font-sans font-medium truncate mr-1">{formatCompactDate(col.examDate)}</span>
+                          <span className="font-bold shrink-0">
+                            {cell.score}/{cell.maxScore}
+                          </span>
+                        </button>
+                        <div className="flex justify-end">
+                          <ReactionBar
+                            targetType="score"
+                            targetId={`${row.participant.id}::${col.examId}`}
+                            counts={reactions[`score:${row.participant.id}::${col.examId}`]}
+                            userVoted={myVotes[`score:${row.participant.id}::${col.examId}`]}
+                            singleVote
+                            onReact={onReact}
+                            compact
+                          />
+                        </div>
+                      </div>
                     );
                   })}
                 </div>
@@ -863,9 +958,18 @@ export function ScoreboardView({ exams, zions, isAdmin, initialExamId, liveRevis
               <>
                 <div className="border-b border-slate-200 px-6 py-4 flex items-start justify-between gap-4 bg-slate-50">
                   <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <h3 className="text-base font-bold text-slate-900">{inspectingSubmission.participantName}</h3>
                       <ZionBadge zion={inspectingSubmission.zion} />
+                      <ReactionBar
+                        targetType="score"
+                        targetId={`${inspectingSubmission.participantId}::${inspectingSubmission.examId}`}
+                        counts={reactions[`score:${inspectingSubmission.participantId}::${inspectingSubmission.examId}`]}
+                        userVoted={myVotes[`score:${inspectingSubmission.participantId}::${inspectingSubmission.examId}`]}
+                        singleVote
+                        onReact={onReact}
+                        compact
+                      />
                     </div>
                     <p className="text-xs text-slate-600 mt-0.5">
                       {inspectingSubmission.examTitle} · Submitted {formatDateTime(inspectingSubmission.submittedAt)} ·

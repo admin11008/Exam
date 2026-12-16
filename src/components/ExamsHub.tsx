@@ -23,7 +23,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { Exam, ExamLiveLink, ReactionMap } from '../../shared/types';
+import type { Exam, ExamLiveLink, ReactionMap, ReactionTargetType } from '../../shared/types';
 import { api } from '../lib/api';
 import { formatDateTime, formatTargetCountdown, getExamWindowState } from '../lib/format';
 import {
@@ -42,7 +42,7 @@ import { ReactionBar } from './ReactionBar';
 interface ExamsHubProps {
   exams: Exam[];
   reactions: ReactionMap;
-  onReact: (targetType: 'exam' | 'notice', targetId: string, kind: 'heart' | 'thumbsUp') => void;
+  onReact: (targetType: ReactionTargetType, targetId: string, kind: 'heart' | 'thumbsUp') => void;
   isAdmin: boolean;
   onCreateNew: () => void;
   onEditExam: (exam: Exam) => void;

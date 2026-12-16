@@ -121,6 +121,15 @@ db.exec(`
     PRIMARY KEY (targetType, targetId)
   );
 
+  CREATE TABLE IF NOT EXISTS reaction_votes (
+    targetType TEXT NOT NULL,
+    targetId TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    voterKey TEXT NOT NULL,
+    createdAt TEXT NOT NULL,
+    PRIMARY KEY (targetType, targetId, kind, voterKey)
+  );
+
   CREATE INDEX IF NOT EXISTS idx_questions_exam ON questions(examId, orderIndex);
   CREATE INDEX IF NOT EXISTS idx_submissions_exam ON submissions(examId);
   CREATE INDEX IF NOT EXISTS idx_submissions_participant ON submissions(participantId);

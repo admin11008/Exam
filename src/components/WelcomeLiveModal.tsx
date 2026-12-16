@@ -10,7 +10,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import type { Exam, ExamNotice, ReactionMap } from '../../shared/types';
+import type { Exam, ExamNotice, ReactionMap, ReactionTargetType } from '../../shared/types';
 import { formatDateTime, formatTargetCountdown, getExamWindowState } from '../lib/format';
 import { getLocalDateKey, getTodayKey } from '../lib/dateTracking';
 import { stripHtmlToText } from '../lib/richText';
@@ -22,7 +22,7 @@ interface WelcomeLiveModalProps {
   notices: ExamNotice[];
   exams: Exam[];
   reactions: ReactionMap;
-  onReact: (targetType: 'exam' | 'notice', targetId: string, kind: 'heart' | 'thumbsUp') => void;
+  onReact: (targetType: ReactionTargetType, targetId: string, kind: 'heart' | 'thumbsUp') => void;
   onOpenNotice: (notice: ExamNotice) => void;
   onOpenExam: (exam: Exam) => void;
   onGoToTab: (tab: 'notices' | 'exams') => void;

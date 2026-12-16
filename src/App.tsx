@@ -19,7 +19,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { AppSettings, Exam, ExamNotice, Participant, ReactionMap, ZionGroup } from '../shared/types';
+import type { AppSettings, Exam, ExamNotice, Participant, ReactionMap, ReactionTargetType, UserVoteMap, ZionGroup } from '../shared/types';
 import { api, getAdminToken } from './lib/api';
 import { getExamWindowState, type ExamWindowState } from './lib/format';
 import { ExamNoticesSection } from './components/ExamNoticesSection';
@@ -77,6 +77,15 @@ export function App() {
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [zions, setZions] = useState<ZionGroup[]>([]);
   const [reactions, setReactions] = useState<ReactionMap>({});
+  const [myVotes, setMyVotes] = useState<UserVoteMap>(() => {
+    try {
+      const raw = localStorage.getItem('exam_my_votes');
+      return raw ? (JSON.parse(raw) as UserVoteMap) : {};
+    } catch {
+      return {};
+    }
+  });
+  const myVotesRef = useRef<UserVoteMap>(myVotes);
   const [welcomePopupOpen, setWelcomePopupOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const reactionBatchRef = useRef<
@@ -187,13 +196,13 @@ export function App() {
   }
 
   const loadAll = useCallback(async () => {
-    const [s, ex, nts, parts, zs, rx] = await Promise.all([
+    const [s, ex, nts, parts, zs, rxData] = await Promise.all([
       api.getSettings(),
       api.getExams(),
       api.getNotices(false),
       api.getParticipants(false),
       api.getZions(),
-      api.getReactions().catch(() => ({} as ReactionMap)),
+      api.getReactionsWithVotes().catch(() => ({ counts: {} as ReactionMap, myVotes: {} as UserVoteMap })),
     ]);
     setSettings(s);
     setExams(ex);
@@ -201,7 +210,7 @@ export function App() {
     setParticipants(parts);
     setZions(zs);
     setReactions((prev) => {
-      const merged: ReactionMap = { ...rx };
+      const merged: ReactionMap = { ...rxData.counts };
       for (const entry of reactionBatchRef.current.values()) {
         const key = `${entry.targetType}:${entry.targetId}`;
         const base = merged[key] || prev[key] || { hearts: 0, thumbsUp: 0 };
@@ -212,11 +221,72 @@ export function App() {
       }
       return merged;
     });
+    if (rxData.myVotes && Object.keys(rxData.myVotes).length > 0) {
+      setMyVotes((prev) => {
+        const next: UserVoteMap = { ...prev };
+        for (const [k, v] of Object.entries(rxData.myVotes)) {
+          next[k] = { ...next[k], ...v };
+        }
+        myVotesRef.current = next;
+        try {
+          localStorage.setItem('exam_my_votes', JSON.stringify(next));
+        } catch {
+          // ignore storage error
+        }
+        return next;
+      });
+    }
   }, []);
 
   const handleReact = useCallback(
-    (targetType: 'exam' | 'notice', targetId: string, kind: 'heart' | 'thumbsUp') => {
+    (targetType: ReactionTargetType, targetId: string, kind: 'heart' | 'thumbsUp') => {
       const rxKey = `${targetType}:${targetId}`;
+      const isSingleVote = targetType === 'participant' || targetType === 'score';
+
+      if (isSingleVote) {
+        if (myVotesRef.current[rxKey]?.[kind]) {
+          return;
+        }
+        const nextVotes: UserVoteMap = {
+          ...myVotesRef.current,
+          [rxKey]: { ...myVotesRef.current[rxKey], [kind]: true },
+        };
+        myVotesRef.current = nextVotes;
+        setMyVotes(nextVotes);
+        try {
+          localStorage.setItem('exam_my_votes', JSON.stringify(nextVotes));
+        } catch {
+          // ignore storage error
+        }
+
+        setReactions((prev) => {
+          const cur = prev[rxKey] || { hearts: 0, thumbsUp: 0 };
+          return {
+            ...prev,
+            [rxKey]: {
+              hearts: cur.hearts + (kind === 'heart' ? 1 : 0),
+              thumbsUp: cur.thumbsUp + (kind === 'thumbsUp' ? 1 : 0),
+            },
+          };
+        });
+
+        void api
+          .sendReaction({ targetType, targetId, kind, count: 1 })
+          .then((updated) => {
+            setReactions((prev) => ({
+              ...prev,
+              [rxKey]: {
+                hearts: updated.hearts,
+                thumbsUp: updated.thumbsUp,
+              },
+            }));
+          })
+          .catch(() => {
+            // ignore transient network error
+          });
+        return;
+      }
+
       setReactions((prev) => {
         const cur = prev[rxKey] || { hearts: 0, thumbsUp: 0 };
         return {
@@ -927,6 +997,9 @@ export function App() {
           <ScoreboardView
             exams={exams}
             zions={zions}
+            reactions={reactions}
+            myVotes={myVotes}
+            onReact={handleReact}
             isAdmin={isAdmin}
             initialExamId={scoreboardExamFilter}
             liveRevision={liveRevision}

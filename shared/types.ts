@@ -189,9 +189,18 @@ export interface ExamLiveLink {
   createdAt: string;
 }
 
+export type ReactionTargetType = 'exam' | 'notice' | 'participant' | 'score';
+
 export interface ReactionCounts {
   hearts: number;
   thumbsUp: number;
 }
 
 export type ReactionMap = Record<string, ReactionCounts>;
+
+export interface UserVoteState {
+  heart?: boolean;
+  thumbsUp?: boolean;
+}
+
+export type UserVoteMap = Record<string, UserVoteState>;

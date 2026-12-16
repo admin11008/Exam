@@ -9,7 +9,7 @@ import {
   Megaphone,
   Share2,
 } from 'lucide-react';
-import type { ExamNotice, ReactionMap } from '../../shared/types';
+import type { ExamNotice, ReactionMap, ReactionTargetType } from '../../shared/types';
 import { api } from '../lib/api';
 import { formatDateTime, formatTargetCountdown } from '../lib/format';
 import { ZionBadge } from './Badge';
@@ -20,7 +20,7 @@ interface NoticeDetailViewProps {
   noticeId: string;
   notices: ExamNotice[];
   reactions: ReactionMap;
-  onReact: (targetType: 'exam' | 'notice', targetId: string, kind: 'heart' | 'thumbsUp') => void;
+  onReact: (targetType: ReactionTargetType, targetId: string, kind: 'heart' | 'thumbsUp') => void;
   liveRevision?: number;
   onBack: () => void;
 }

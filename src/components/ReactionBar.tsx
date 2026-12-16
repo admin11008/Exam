@@ -1,11 +1,13 @@
 import React, { useRef, useState } from 'react';
-import type { ReactionCounts } from '../../shared/types';
+import type { ReactionCounts, ReactionTargetType, UserVoteState } from '../../shared/types';
 
 interface ReactionBarProps {
-  targetType: 'exam' | 'notice';
+  targetType: ReactionTargetType;
   targetId: string;
   counts?: ReactionCounts;
-  onReact: (targetType: 'exam' | 'notice', targetId: string, kind: 'heart' | 'thumbsUp') => void;
+  userVoted?: UserVoteState;
+  singleVote?: boolean;
+  onReact: (targetType: ReactionTargetType, targetId: string, kind: 'heart' | 'thumbsUp') => void;
   compact?: boolean;
 }
 
@@ -25,6 +27,8 @@ export function ReactionBar({
   targetType,
   targetId,
   counts,
+  userVoted,
+  singleVote = false,
   onReact,
   compact = false,
 }: ReactionBarProps) {
@@ -35,10 +39,16 @@ export function ReactionBar({
 
   const hearts = counts?.hearts ?? 0;
   const thumbsUp = counts?.thumbsUp ?? 0;
+  const heartLocked = Boolean(singleVote && userVoted?.heart);
+  const thumbLocked = Boolean(singleVote && userVoted?.thumbsUp);
 
   function triggerTap(e: React.MouseEvent, kind: 'heart' | 'thumbsUp') {
     e.stopPropagation();
     e.preventDefault();
+
+    if (singleVote && userVoted?.[kind]) {
+      return;
+    }
 
     onReact(targetType, targetId, kind);
 
@@ -108,10 +118,13 @@ export function ReactionBar({
         <button
           type="button"
           onClick={(e) => triggerTap(e, 'heart')}
-          title="Send Heart"
-          className={`inline-flex items-center gap-1 rounded-full border border-rose-200 bg-gradient-to-r from-rose-50 to-pink-50 text-rose-600 hover:from-rose-100 hover:to-pink-100 hover:border-rose-300 active:scale-90 transition cursor-pointer shadow-2xs ${
-            compact ? 'px-2 py-0.5 text-[11px]' : 'px-2.5 py-1 text-xs'
-          }`}
+          aria-pressed={heartLocked}
+          title={heartLocked ? 'Already reacted (1 per person)' : 'Send Heart'}
+          className={`inline-flex items-center gap-1 rounded-full border transition shadow-2xs ${
+            heartLocked
+              ? 'border-rose-400 bg-rose-100 text-rose-700 ring-1 ring-rose-300 cursor-default'
+              : 'border-rose-200 bg-gradient-to-r from-rose-50 to-pink-50 text-rose-600 hover:from-rose-100 hover:to-pink-100 hover:border-rose-300 active:scale-90 cursor-pointer'
+          } ${compact ? 'px-2 py-0.5 text-[11px]' : 'px-2.5 py-1 text-xs'}`}
         >
           <span
             key={heartBounceKey}
@@ -147,10 +160,13 @@ export function ReactionBar({
         <button
           type="button"
           onClick={(e) => triggerTap(e, 'thumbsUp')}
-          title="Send Thumbs Up"
-          className={`inline-flex items-center gap-1 rounded-full border border-sky-200 bg-gradient-to-r from-sky-50 to-indigo-50 text-sky-700 hover:from-sky-100 hover:to-indigo-100 hover:border-sky-300 active:scale-90 transition cursor-pointer shadow-2xs ${
-            compact ? 'px-2 py-0.5 text-[11px]' : 'px-2.5 py-1 text-xs'
-          }`}
+          aria-pressed={thumbLocked}
+          title={thumbLocked ? 'Already reacted (1 per person)' : 'Send Thumbs Up'}
+          className={`inline-flex items-center gap-1 rounded-full border transition shadow-2xs ${
+            thumbLocked
+              ? 'border-sky-400 bg-sky-100 text-sky-800 ring-1 ring-sky-300 cursor-default'
+              : 'border-sky-200 bg-gradient-to-r from-sky-50 to-indigo-50 text-sky-700 hover:from-sky-100 hover:to-indigo-100 hover:border-sky-300 active:scale-90 cursor-pointer'
+          } ${compact ? 'px-2 py-0.5 text-[11px]' : 'px-2.5 py-1 text-xs'}`}
         >
           <span
             key={thumbBounceKey}

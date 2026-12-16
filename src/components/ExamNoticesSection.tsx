@@ -17,7 +17,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { Exam, ExamNotice, ReactionMap, ZionGroup } from '../../shared/types';
+import type { Exam, ExamNotice, ReactionMap, ReactionTargetType, ZionGroup } from '../../shared/types';
 import { api } from '../lib/api';
 import { formatDateTime, formatTargetCountdown, getExamWindowState } from '../lib/format';
 import {
@@ -40,7 +40,7 @@ interface ExamNoticesSectionProps {
   notices: ExamNotice[];
   zions: ZionGroup[];
   reactions: ReactionMap;
-  onReact: (targetType: 'exam' | 'notice', targetId: string, kind: 'heart' | 'thumbsUp') => void;
+  onReact: (targetType: ReactionTargetType, targetId: string, kind: 'heart' | 'thumbsUp') => void;
   isAdmin: boolean;
   onRefresh: () => Promise<void>;
   onOpenExam?: (exam: Exam) => void;
