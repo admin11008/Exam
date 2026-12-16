@@ -120,7 +120,7 @@ export function ExamNoticesSection({
         dateKey,
         primaryMs: Number.isNaN(refMs) ? nowMs : refMs,
         isPassed,
-        isLive: n.priority === 'important' && !isPassed,
+        isLive: false,
       });
     }
     for (const exam of upcomingExams) {

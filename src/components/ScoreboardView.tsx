@@ -45,7 +45,7 @@ type ViewMode = 'sheet' | 'list' | 'grid';
 type SortKey = 'rank' | 'name' | 'zion' | 'avg';
 
 export function ScoreboardView({ exams, zions, isAdmin, initialExamId, liveRevision = 0 }: ScoreboardViewProps) {
-  const [viewMode, setViewMode] = useState<ViewMode>('sheet');
+  const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [filterMode, setFilterMode] = useState<FilterMode>('all');
   const [dateVal, setDateVal] = useState(getTodayDateInput());
   const [weekVal, setWeekVal] = useState(getCurrentIsoWeekInput());

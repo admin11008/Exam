@@ -119,10 +119,10 @@ export function DateCalendarFilter({
         }`}
         title={
           sortOrder === 'desc'
-            ? 'Newest & upcoming first (click for oldest first)'
-            : 'Oldest first (click for newest & upcoming first)'
+            ? 'Next upcoming first, passed at bottom (click for chronological)'
+            : 'Chronological oldest first (click for next upcoming first)'
         }
-        aria-label={sortOrder === 'desc' ? 'Newest and upcoming first' : 'Oldest first'}
+        aria-label={sortOrder === 'desc' ? 'Next upcoming first' : 'Chronological oldest first'}
       >
         {sortOrder === 'desc' ? (
           <ArrowDownWideNarrow className="h-4 w-4" />

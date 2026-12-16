@@ -86,12 +86,15 @@ export function groupAndSortByDate<T>(
       if (sortOrder === 'asc') {
         return a.primaryMs - b.primaryMs;
       }
-      // Default ('desc'): present/upcoming items on top, passed items at bottom; newest time first within each bucket
+      // Default ('desc'): active/upcoming items on top (soonest time first), passed items at bottom (most recent first)
       if (a.isPassed !== b.isPassed) {
         return a.isPassed ? 1 : -1;
       }
-      if (!a.isPassed && a.isLive !== b.isLive) {
-        return a.isLive ? -1 : 1;
+      if (!a.isPassed) {
+        if (a.isLive !== b.isLive) {
+          return a.isLive ? -1 : 1;
+        }
+        return a.primaryMs - b.primaryMs;
       }
       return b.primaryMs - a.primaryMs;
     });
@@ -112,9 +115,15 @@ export function groupAndSortByDate<T>(
     if (sortOrder === 'asc') {
       return a.dateOrderMs - b.dateOrderMs;
     }
-    // Default ('desc'): active/upcoming date groups on top, passed date groups at bottom; newer dates first
+    // Default ('desc'): active/upcoming date groups on top (live/soonest date first), passed groups at bottom (most recent first)
     if (a.hasActiveOrUpcoming !== b.hasActiveOrUpcoming) {
       return a.hasActiveOrUpcoming ? -1 : 1;
+    }
+    if (a.hasActiveOrUpcoming) {
+      if (a.hasLive !== b.hasLive) {
+        return a.hasLive ? -1 : 1;
+      }
+      return a.dateOrderMs - b.dateOrderMs;
     }
     return b.dateOrderMs - a.dateOrderMs;
   });
