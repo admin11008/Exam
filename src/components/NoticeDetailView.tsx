@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import type { ExamNotice } from '../../shared/types';
 import { api } from '../lib/api';
-import { formatDateTime } from '../lib/format';
+import { formatDateTime, formatTargetCountdown } from '../lib/format';
 import { ZionBadge } from './Badge';
 import { RichContent } from './RichContent';
 
@@ -22,27 +22,18 @@ interface NoticeDetailViewProps {
   onBack: () => void;
 }
 
-function formatCountdown(targetDateStr: string): string | null {
-  if (!targetDateStr) return null;
-  const target = new Date(targetDateStr).getTime();
-  if (Number.isNaN(target)) return null;
-  const diff = target - Date.now();
-  if (diff <= 0) return null;
-  const totalMinutes = Math.floor(diff / 60000);
-  const days = Math.floor(totalMinutes / (60 * 24));
-  const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
-  const mins = totalMinutes % 60;
-  if (days > 0) return `${days}d ${hours}h`;
-  if (hours > 0) return `${hours}h ${mins}m`;
-  return `${Math.max(1, mins)}m`;
-}
-
 export function NoticeDetailView({ noticeId, notices, liveRevision = 0, onBack }: NoticeDetailViewProps) {
   const cached = notices.find((n) => n.id === noticeId) || null;
   const [notice, setNotice] = useState<ExamNotice | null>(cached);
   const [loading, setLoading] = useState(!cached);
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     if (cached) {
@@ -130,7 +121,7 @@ export function NoticeDetailView({ noticeId, notices, liveRevision = 0, onBack }
     );
   }
 
-  const countdown = notice.examDateTime ? formatCountdown(notice.examDateTime) : null;
+  const countdown = notice.examDateTime ? formatTargetCountdown(notice.examDateTime, nowMs) : null;
 
   return (
     <div className="max-w-3xl mx-auto space-y-5 pb-16">

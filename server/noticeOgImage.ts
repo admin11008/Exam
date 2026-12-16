@@ -461,14 +461,17 @@ function formatExamDateBanner(raw?: string): { formattedDate: string; countdownL
   if (diffMs <= 0) {
     return { formattedDate, countdownLabel: 'Passed', isPassed: true };
   }
-  const totalMins = Math.floor(diffMs / 60000);
-  const days = Math.floor(totalMins / (60 * 24));
-  const hours = Math.floor((totalMins % (60 * 24)) / 60);
-  const mins = totalMins % 60;
+  const totalSecs = Math.max(1, Math.floor(diffMs / 1000));
+  const days = Math.floor(totalSecs / 86400);
+  const hours = Math.floor((totalSecs % 86400) / 3600);
+  const mins = Math.floor((totalSecs % 3600) / 60);
+  const secs = totalSecs % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
   let countdownLabel = '';
-  if (days > 0) countdownLabel = `In ${days}d ${hours}h`;
-  else if (hours > 0) countdownLabel = `In ${hours}h ${mins}m`;
-  else countdownLabel = `In ${Math.max(1, mins)}m`;
+  if (days > 0) countdownLabel = `In ${days}d ${hours}h ${pad(mins)}m ${pad(secs)}s`;
+  else if (hours > 0) countdownLabel = `In ${hours}h ${pad(mins)}m ${pad(secs)}s`;
+  else if (mins > 0) countdownLabel = `In ${mins}m ${pad(secs)}s`;
+  else countdownLabel = `In ${secs}s`;
   return { formattedDate, countdownLabel, isPassed: false };
 }
 

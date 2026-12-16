@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import type { Exam, ExamNotice, ZionGroup } from '../../shared/types';
 import { api } from '../lib/api';
-import { formatDateTime, getExamWindowState } from '../lib/format';
+import { formatDateTime, formatTargetCountdown, getExamWindowState } from '../lib/format';
 import {
   formatDateGroupHeader,
   getLocalDateKey,
@@ -42,21 +42,6 @@ interface ExamNoticesSectionProps {
   onRefresh: () => Promise<void>;
   onOpenExam?: (exam: Exam) => void;
   onOpenNotice?: (notice: ExamNotice) => void;
-}
-
-function formatCountdown(targetDateStr: string, nowMs: number): string | null {
-  if (!targetDateStr) return null;
-  const target = new Date(targetDateStr).getTime();
-  if (Number.isNaN(target)) return null;
-  const diff = target - nowMs;
-  if (diff <= 0) return null;
-  const totalMinutes = Math.floor(diff / 60000);
-  const days = Math.floor(totalMinutes / (60 * 24));
-  const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
-  const mins = totalMinutes % 60;
-  if (days > 0) return `${days}d ${hours}h`;
-  if (hours > 0) return `${hours}h ${mins}m`;
-  return `${Math.max(1, mins)}m`;
 }
 
 export function ExamNoticesSection({
@@ -86,7 +71,7 @@ export function ExamNoticesSection({
   const [error, setError] = useState('');
 
   useEffect(() => {
-    const timer = setInterval(() => setNowMs(Date.now()), 10000);
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
 
@@ -351,7 +336,7 @@ export function ExamNoticesSection({
                     {group.entries.map((entry) => {
                       if (entry.item.kind === 'upcoming-exam') {
                         const exam = entry.item.exam;
-                        const countdown = formatCountdown(exam.startDateTime, nowMs);
+                        const countdown = formatTargetCountdown(exam.startDateTime, nowMs);
                         return (
                           <div
                             key={`upcoming-${exam.id}`}
@@ -392,7 +377,7 @@ export function ExamNoticesSection({
                       }
 
                       const n = entry.item.notice;
-                      const countdown = n.examDateTime ? formatCountdown(n.examDateTime, nowMs) : null;
+                      const countdown = n.examDateTime ? formatTargetCountdown(n.examDateTime, nowMs) : null;
                       return (
                         <div
                           key={n.id}
