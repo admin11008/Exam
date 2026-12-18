@@ -2362,13 +2362,13 @@ if (fs.existsSync(distDir)) {
     let html = fs.readFileSync(indexHtmlPath, 'utf8');
     const settings = getSettings();
     const orgName = settings.organizationName || 'Exam';
-    let ogTitle = orgName;
-    let ogDesc = 'Online quizzes, upcoming exam notices, and date-by-date score matrix.';
+    let ogTitle = `${orgName} — Official Exam Portal`;
+    let ogDesc = 'Official Exam Portal: Online Quizzes, Upcoming Exam Notices, Practice Tests & Date-by-Date Score Portal.';
     const hostProto = (req.headers['x-forwarded-proto'] as string) || req.protocol || 'https';
     const hostHeader = req.get('host') || 'exam.sni.org.in';
     const baseUrl = `${hostProto}://${hostHeader}`;
     let ogUrl = `${baseUrl}${req.originalUrl || '/'}`;
-    let ogImagePath = '/og-image.png';
+    let ogImagePath = '/og-image.png?v=2';
     let ogImageType = 'image/png';
     let ogWidth = 1200;
     let ogHeight = 630;
