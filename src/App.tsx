@@ -114,6 +114,8 @@ export function App() {
   const [runningExamId, setRunningExamId] = useState<string | null>(null);
   const [runningExamPractice, setRunningExamPractice] = useState<boolean>(false);
   const [runningExamLiveToken, setRunningExamLiveToken] = useState<string | null>(null);
+  const [runnerParticipantId, setRunnerParticipantId] = useState<string | null>(null);
+  const [completedSessionExamIds, setCompletedSessionExamIds] = useState<string[]>([]);
   const [viewingNoticeId, setViewingNoticeId] = useState<string | null>(null);
   const [applyViewOpen, setApplyViewOpen] = useState<boolean>(false);
   const [scoreboardExamFilter, setScoreboardExamFilter] = useState<string | undefined>(undefined);
@@ -637,6 +639,8 @@ export function App() {
     setRunningExamId(null);
     setRunningExamPractice(false);
     setRunningExamLiveToken(null);
+    setRunnerParticipantId(null);
+    setCompletedSessionExamIds([]);
     setViewingNoticeId(null);
     setApplyViewOpen(false);
     if (window.location.search) window.history.replaceState({}, '', '/');
@@ -648,6 +652,8 @@ export function App() {
     setRunningExamId(null);
     setRunningExamPractice(false);
     setRunningExamLiveToken(null);
+    setRunnerParticipantId(null);
+    setCompletedSessionExamIds([]);
     setViewingNoticeId(null);
     if (window.location.search.includes('notice=')) window.history.replaceState({}, '', '/');
     setBuildingExam('new');
@@ -659,6 +665,8 @@ export function App() {
     setRunningExamId(null);
     setRunningExamPractice(false);
     setRunningExamLiveToken(null);
+    setRunnerParticipantId(null);
+    setCompletedSessionExamIds([]);
     setViewingNoticeId(null);
     setBuildingExam(full);
     setTab('exams');
@@ -675,6 +683,8 @@ export function App() {
     setViewingNoticeId(null);
     setRunningExamPractice(false);
     setRunningExamLiveToken(null);
+    setRunnerParticipantId(null);
+    setCompletedSessionExamIds([]);
     setRunningExamId(exam.id);
   }
 
@@ -683,6 +693,8 @@ export function App() {
     setViewingNoticeId(null);
     setRunningExamPractice(true);
     setRunningExamLiveToken(null);
+    setRunnerParticipantId(null);
+    setCompletedSessionExamIds([]);
     setRunningExamId(exam.id);
   }
 
@@ -978,16 +990,35 @@ export function App() {
           />
         ) : runningExamId ? (
           <ExamRunner
+            key={runningExamId}
             examId={runningExamId}
+            allExams={exams}
             participants={participants}
             isAdmin={isAdmin}
             initialPracticeMode={runningExamPractice}
             liveToken={runningExamLiveToken}
             liveRevision={liveRevision}
+            preselectedParticipantId={runnerParticipantId}
+            completedExamIdsInSession={completedSessionExamIds}
+            onContinueNextExam={(nextExam, completedExamId, participantId) => {
+              setCompletedSessionExamIds((prev) =>
+                prev.includes(completedExamId) ? prev : [...prev, completedExamId]
+              );
+              setRunnerParticipantId(participantId || null);
+              setRunningExamPractice(false);
+              setRunningExamLiveToken(null);
+              if (window.location.search.includes('exam=')) {
+                window.history.replaceState({}, '', `/?exam=${encodeURIComponent(nextExam.id)}`);
+              }
+              setRunningExamId(nextExam.id);
+              void loadAll();
+            }}
             onBack={async () => {
               setRunningExamId(null);
               setRunningExamPractice(false);
               setRunningExamLiveToken(null);
+              setRunnerParticipantId(null);
+              setCompletedSessionExamIds([]);
               if (window.location.search.includes('exam=')) {
                 window.history.replaceState({}, '', '/');
               }
@@ -997,6 +1028,8 @@ export function App() {
               setRunningExamId(null);
               setRunningExamPractice(false);
               setRunningExamLiveToken(null);
+              setRunnerParticipantId(null);
+              setCompletedSessionExamIds([]);
               if (window.location.search.includes('exam=')) {
                 window.history.replaceState({}, '', '/');
               }

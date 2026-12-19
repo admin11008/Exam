@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
+  ArrowRight,
   Award,
   Calendar,
   Check,
@@ -9,10 +10,14 @@ import {
   ChevronDown,
   Clock,
   Info,
+  PartyPopper,
   RotateCcw,
   Search,
   Send,
   ShieldAlert,
+  SkipForward,
+  Sparkles,
+  Trophy,
   Volume2,
   VolumeX,
   XCircle,
@@ -25,14 +30,35 @@ import { RichContent } from './RichContent';
 
 interface ExamRunnerProps {
   examId: string;
+  allExams?: Exam[];
   participants: Participant[];
   isAdmin: boolean;
   initialPracticeMode?: boolean;
   liveToken?: string | null;
   liveRevision?: number;
+  preselectedParticipantId?: string | null;
+  completedExamIdsInSession?: string[];
+  onContinueNextExam?: (nextExam: Exam, completedExamId: string, participantId: string) => void;
   onBack: () => void;
   onViewScoreboard: () => void;
 }
+
+const CONFETTI_PARTICLES = Array.from({ length: 36 }, (_, i) => {
+  const colors = ['#6366f1', '#10b981', '#f59e0b', '#ec4899', '#06b6d4', '#8b5cf6', '#f97316', '#22c55e'];
+  const angle = ((i * 360) / 36 + (i % 3) * 7) * (Math.PI / 180);
+  const dist = 120 + (i % 5) * 42;
+  return {
+    id: i,
+    color: colors[i % colors.length],
+    tx: Math.round(Math.cos(angle) * dist),
+    ty: Math.round(Math.sin(angle) * dist + 40),
+    rot: `${(i % 2 === 0 ? 1 : -1) * (180 + (i % 4) * 90)}deg`,
+    delay: `${(i % 6) * 0.045}s`,
+    dur: `${1.45 + (i % 4) * 0.22}s`,
+    size: 7 + (i % 4) * 2.5,
+    isCircle: i % 3 === 0,
+  };
+});
 
 function formatCountdown(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));
@@ -56,11 +82,15 @@ function shuffleArray<T>(arr: T[]): T[] {
 
 export function ExamRunner({
   examId,
+  allExams = [],
   participants,
   isAdmin,
   initialPracticeMode = false,
   liveToken = null,
   liveRevision = 0,
+  preselectedParticipantId = null,
+  completedExamIdsInSession = [],
+  onContinueNextExam,
   onBack,
   onViewScoreboard,
 }: ExamRunnerProps) {
@@ -77,7 +107,7 @@ export function ExamRunner({
     durationMinutes: number;
   } | null>(null);
 
-  const [selectedParticipantId, setSelectedParticipantId] = useState('');
+  const [selectedParticipantId, setSelectedParticipantId] = useState(preselectedParticipantId || '');
   const [nameDropdownOpen, setNameDropdownOpen] = useState(false);
   const [namePopupOpen, setNamePopupOpen] = useState(false);
   const [adminSkippedName, setAdminSkippedName] = useState(false);
@@ -104,6 +134,13 @@ export function ExamRunner({
   const [submitError, setSubmitError] = useState('');
   const [confirmUnanswered, setConfirmUnanswered] = useState<number[] | null>(null);
   const [result, setResult] = useState<SubmissionWithDetails | null>(null);
+  const [postSubmitModal, setPostSubmitModal] = useState<
+    | null
+    | { type: 'next-exam'; nextExam: Exam; remainingCount: number }
+    | { type: 'celebration' }
+  >(null);
+  const [celebrationBurstKey, setCelebrationBurstKey] = useState(0);
+  const [participantSubmittedIds, setParticipantSubmittedIds] = useState<string[]>([]);
 
   function unlockAudio() {
     if (typeof window === 'undefined') return;
@@ -195,6 +232,18 @@ export function ExamRunner({
     ]);
   }
 
+  function playCelebrationFanfare(delaySec = 0) {
+    if (!soundEnabled) return;
+    unlockAudio();
+    triggerAudioNotes([
+      { offset: delaySec + 0.0, freq: 523.25, duration: 0.12, peak: 0.15, type: 'triangle' },
+      { offset: delaySec + 0.11, freq: 659.25, duration: 0.12, peak: 0.15, type: 'triangle' },
+      { offset: delaySec + 0.22, freq: 783.99, duration: 0.14, peak: 0.16, type: 'triangle' },
+      { offset: delaySec + 0.34, freq: 1046.5, duration: 0.28, peak: 0.18, type: 'sine' },
+      { offset: delaySec + 0.5, freq: 1318.5, duration: 0.35, peak: 0.17, type: 'sine' },
+    ]);
+  }
+
   function speakCountdown(text: string, queue = false) {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     try {
@@ -263,8 +312,10 @@ export function ExamRunner({
     setLoading(true);
     setLoadError('');
     setResult(null);
+    setPostSubmitModal(null);
     setAnswers({});
-    setSelectedParticipantId('');
+    setSelectedParticipantId(preselectedParticipantId || '');
+    setNamePopupOpen(false);
     setAdminSkippedName(false);
     setAlreadySubmitted(null);
     setElapsedSeconds(0);
@@ -282,6 +333,10 @@ export function ExamRunner({
           qs = qs.map((q) => ({ ...q, options: shuffleArray(q.options) }));
         }
         setExam({ ...data, questions: qs });
+        if (preselectedParticipantId && soundEnabled && !initialPracticeMode) {
+          unlockAudio();
+          speakCountdown('Welcome, All the best');
+        }
       })
       .catch((err) => {
         if (active) setLoadError(err instanceof Error ? err.message : 'Failed to load exam');
@@ -293,7 +348,27 @@ export function ExamRunner({
     return () => {
       active = false;
     };
-  }, [examId]);
+  }, [examId, preselectedParticipantId]);
+
+  useEffect(() => {
+    if (!selectedParticipantId) {
+      setParticipantSubmittedIds([]);
+      return;
+    }
+    let active = true;
+    api
+      .getSubmissions({ participantId: selectedParticipantId })
+      .then((subs) => {
+        if (!active) return;
+        setParticipantSubmittedIds(Array.from(new Set(subs.map((s) => s.examId))));
+      })
+      .catch(() => {
+        if (active) setParticipantSubmittedIds([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedParticipantId]);
 
   // Silent live refresh when server broadcasts updates
   useEffect(() => {
@@ -600,6 +675,42 @@ export function ExamRunner({
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
+  function triggerCelebrationBlast(queueVoice = false) {
+    setCelebrationBurstKey((k) => k + 1);
+    setPostSubmitModal({ type: 'celebration' });
+    if (soundEnabled) {
+      playCelebrationFanfare(queueVoice ? 0.45 : 0);
+      speakCountdown('Congratulation, your exam completed', queueVoice);
+    }
+  }
+
+  async function resolveRemainingLiveExams(currentExamId: string, participantId: string): Promise<Exam[]> {
+    const completedSet = new Set<string>([
+      ...completedExamIdsInSession,
+      ...participantSubmittedIds,
+      currentExamId,
+    ]);
+    if (participantId) {
+      try {
+        const subs = await api.getSubmissions({ participantId });
+        subs.forEach((s) => completedSet.add(s.examId));
+      } catch {
+        // use cached completedSet on transient error
+      }
+    }
+    const now = new Date();
+    return allExams
+      .filter((ex) => {
+        if (completedSet.has(ex.id)) return false;
+        if (ex.status !== 'published') return false;
+        return getExamWindowState(ex, now) === 'live';
+      })
+      .sort((a, b) => {
+        const diff = new Date(a.startDateTime).getTime() - new Date(b.startDateTime).getTime();
+        return diff !== 0 ? diff : a.title.localeCompare(b.title);
+      });
+  }
+
   async function handleSubmit(auto = false) {
     if (!exam) return;
     setSubmitError('');
@@ -656,6 +767,19 @@ export function ExamRunner({
         speakCountdown('Submitted', auto);
       }
       window.scrollTo({ top: 0, behavior: 'smooth' });
+
+      if (!res.isPractice) {
+        const remaining = await resolveRemainingLiveExams(exam.id, selectedParticipantId);
+        if (remaining.length > 0 && onContinueNextExam) {
+          setPostSubmitModal({
+            type: 'next-exam',
+            nextExam: remaining[0],
+            remainingCount: remaining.length,
+          });
+        } else {
+          triggerCelebrationBlast(true);
+        }
+      }
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : 'Submission failed');
     } finally {
@@ -866,6 +990,161 @@ export function ExamRunner({
                 </div>
               </div>
             ))}
+          </div>
+        )}
+
+        {/* Next Exam Continue Popup */}
+        {postSubmitModal?.type === 'next-exam' && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-xs animate-modal-fade">
+            <div className="w-full max-w-md rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden animate-modal-pop">
+              <div className="h-1.5 bg-gradient-to-r from-emerald-500 via-indigo-600 to-violet-600" />
+              <div className="p-6 space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700">
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      Exam Submitted
+                    </span>
+                    <h3 className="text-lg font-extrabold text-slate-900">Continue to Next Exam?</h3>
+                  </div>
+                  <span className="shrink-0 rounded-full bg-indigo-50 border border-indigo-200 px-2.5 py-1 text-[11px] font-bold text-indigo-700 font-mono-num">
+                    {postSubmitModal.remainingCount} Remaining
+                  </span>
+                </div>
+
+                {selectedParticipant && (
+                  <div className="rounded-xl border border-indigo-100 bg-indigo-50/70 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+                    <span className="text-indigo-700 font-medium">Auto-continuing as:</span>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="font-bold text-indigo-950 truncate">{selectedParticipant.fullName}</span>
+                      <ZionBadge zion={selectedParticipant.zion} />
+                    </div>
+                  </div>
+                )}
+
+                <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-4 space-y-2">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-indigo-600">
+                    Next Exam
+                  </div>
+                  <div className="text-base font-extrabold text-slate-900 leading-snug">
+                    {postSubmitModal.nextExam.title}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600 font-mono-num">
+                    <span>{postSubmitModal.nextExam.questionCount ?? 0} Questions</span>
+                    <span>·</span>
+                    <span>{postSubmitModal.nextExam.totalPoints ?? 0} Points</span>
+                  </div>
+                </div>
+
+                <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => triggerCelebrationBlast(false)}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50 cursor-pointer transition"
+                  >
+                    <SkipForward className="h-4 w-4 text-slate-500" />
+                    Skip
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = postSubmitModal.nextExam;
+                      setPostSubmitModal(null);
+                      onContinueNextExam?.(target, exam.id, selectedParticipantId);
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:from-indigo-700 hover:to-violet-700 cursor-pointer transition"
+                  >
+                    Continue Next Exam
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Celebration Blast Popup */}
+        {postSubmitModal?.type === 'celebration' && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs animate-modal-fade overflow-hidden">
+            <div
+              key={celebrationBurstKey}
+              className="relative w-full max-w-md rounded-3xl bg-white shadow-2xl border-2 border-amber-300/80 overflow-visible animate-modal-pop"
+            >
+              {/* Confetti Blast Particles */}
+              <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-visible">
+                {CONFETTI_PARTICLES.map((p) => (
+                  <span
+                    key={p.id}
+                    className={`absolute animate-confetti-blast ${p.isCircle ? 'rounded-full' : 'rounded-xs'}`}
+                    style={
+                      {
+                        width: `${p.size}px`,
+                        height: `${p.isCircle ? p.size : p.size * 0.65}px`,
+                        backgroundColor: p.color,
+                        '--tx': `${p.tx}px`,
+                        '--ty': `${p.ty}px`,
+                        '--rot': p.rot,
+                        '--delay': p.delay,
+                        '--dur': p.dur,
+                      } as React.CSSProperties
+                    }
+                  />
+                ))}
+              </div>
+
+              <div className="relative rounded-3xl overflow-hidden bg-gradient-to-b from-amber-50/90 via-white to-emerald-50/70 p-6 sm:p-8 text-center space-y-4">
+                <div className="relative mx-auto flex h-20 w-20 items-center justify-center">
+                  <span className="absolute inset-0 rounded-full bg-amber-300/45 animate-celebration-ring" />
+                  <span className="relative flex h-20 w-20 items-center justify-center rounded-full bg-gradient-to-br from-amber-400 via-orange-500 to-rose-500 text-white shadow-lg">
+                    <PartyPopper className="h-10 w-10" />
+                  </span>
+                </div>
+
+                <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 border border-emerald-200 px-3 py-1 text-xs font-extrabold uppercase tracking-wider text-emerald-800">
+                  <Sparkles className="h-3.5 w-3.5 text-amber-600" />
+                  All Done
+                </div>
+
+                <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 leading-tight">
+                  Congratulation your Exam Completed
+                </h2>
+
+                {result.participantName && (
+                  <div className="flex items-center justify-center gap-2 text-sm text-slate-700">
+                    <Trophy className="h-4 w-4 text-amber-500" />
+                    <span className="font-bold text-slate-900">{result.participantName}</span>
+                    {result.zion && <ZionBadge zion={result.zion} />}
+                  </div>
+                )}
+
+                {!result.resultsLocked && exam.showResultImmediately && (
+                  <div className="inline-flex items-center gap-2 rounded-xl bg-indigo-50 border border-indigo-200 px-4 py-2 text-sm font-extrabold text-indigo-800 font-mono-num">
+                    Last Score: {result.score}/{result.maxScore} ({result.percentage}%)
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setPostSubmitModal(null)}
+                    className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50 cursor-pointer transition"
+                  >
+                    View Results
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPostSubmitModal(null);
+                      onViewScoreboard();
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:from-emerald-700 hover:to-teal-700 cursor-pointer transition"
+                  >
+                    <Trophy className="h-4 w-4" />
+                    View Score
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
         )}
       </div>

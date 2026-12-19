@@ -84,6 +84,7 @@ export interface ScoreboardQuery {
   zion?: string;
   search?: string;
   examId?: string;
+  participantId?: string;
   includeInactive?: boolean;
   isAdmin?: boolean;
 }

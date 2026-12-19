@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Award,
   Calendar,
@@ -39,6 +39,7 @@ import {
   getTodayDateInput,
 } from '../lib/format';
 import { ZionBadge } from './Badge';
+import { getLocalDateKey, getTodayKey } from '../lib/dateTracking';
 import { ReactionBar } from './ReactionBar';
 import { RichContent } from './RichContent';
 
@@ -67,13 +68,61 @@ export function ScoreboardView({
   initialExamId,
   liveRevision = 0,
 }: ScoreboardViewProps) {
-  const [viewMode, setViewMode] = useState<ViewMode>('list');
-  const [filterMode, setFilterMode] = useState<FilterMode>('all');
-  const [dateVal, setDateVal] = useState(getTodayDateInput());
+  const [viewMode, setViewMode] = useState<ViewMode>('grid');
+  const [todayKey, setTodayKey] = useState(() => getTodayKey());
+  const hasExamOnToday = useMemo(
+    () =>
+      exams.some(
+        (e) =>
+          e.status === 'published' &&
+          (e.startDateTime.slice(0, 10) === todayKey || getLocalDateKey(e.startDateTime) === todayKey)
+      ),
+    [exams, todayKey]
+  );
+  const [filterMode, setFilterMode] = useState<FilterMode>(() =>
+    !initialExamId && hasExamOnToday ? 'date' : 'all'
+  );
+  const [dateVal, setDateVal] = useState(() => getTodayDateInput());
   const [weekVal, setWeekVal] = useState(getCurrentIsoWeekInput());
   const [monthVal, setMonthVal] = useState(getCurrentMonthInput());
   const [fromDate, setFromDate] = useState('');
-  const [toDate, setToDate] = useState(getTodayDateInput());
+  const [toDate, setToDate] = useState(() => getTodayDateInput());
+  const userTouchedDateFilterRef = useRef(false);
+  const prevTodayKeyRef = useRef(todayKey);
+
+  // Track midnight date rollover so next day automatically resets to All Dates (unless that new day also has an exam)
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      const next = getTodayKey();
+      setTodayKey((cur) => (cur === next ? cur : next));
+    }, 30000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    if (prevTodayKeyRef.current !== todayKey) {
+      prevTodayKeyRef.current = todayKey;
+      userTouchedDateFilterRef.current = false;
+      setDateVal(todayKey);
+    }
+  }, [todayKey]);
+
+  useEffect(() => {
+    if (initialExamId) {
+      setExamFilter(initialExamId);
+      setFilterMode('all');
+      userTouchedDateFilterRef.current = true;
+      return;
+    }
+    if (userTouchedDateFilterRef.current) return;
+    if (hasExamOnToday) {
+      setFilterMode('date');
+      setDateVal(todayKey);
+    } else {
+      setFilterMode('all');
+      setDateVal(todayKey);
+    }
+  }, [hasExamOnToday, todayKey, initialExamId]);
 
   const [zionFilter, setZionFilter] = useState('ALL');
   const [examFilter, setExamFilter] = useState(initialExamId || 'ALL');
@@ -88,9 +137,7 @@ export function ScoreboardView({
   const [inspectingSubmission, setInspectingSubmission] = useState<SubmissionWithDetails | null>(null);
   const [inspectLoading, setInspectLoading] = useState(false);
 
-  useEffect(() => {
-    if (initialExamId) setExamFilter(initialExamId);
-  }, [initialExamId]);
+  // Live sync handled above by initialExamId/hasExamOnToday effect
 
   const queryParams: ScoreboardQuery = useMemo(
     () => ({
@@ -203,7 +250,10 @@ export function ScoreboardView({
                 <button
                   key={mode}
                   type="button"
-                  onClick={() => setFilterMode(mode)}
+                  onClick={() => {
+                    userTouchedDateFilterRef.current = true;
+                    setFilterMode(mode);
+                  }}
                   className={`rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer transition ${
                     filterMode === mode
                       ? 'bg-indigo-600 text-white shadow-xs'
@@ -220,7 +270,10 @@ export function ScoreboardView({
               <input
                 type="date"
                 value={dateVal}
-                onChange={(e) => setDateVal(e.target.value)}
+                onChange={(e) => {
+                  userTouchedDateFilterRef.current = true;
+                  setDateVal(e.target.value);
+                }}
                 className="rounded-lg border border-indigo-300 bg-indigo-50/40 px-2.5 py-1.5 text-xs font-semibold text-slate-800"
               />
             )}
@@ -228,7 +281,10 @@ export function ScoreboardView({
               <input
                 type="week"
                 value={weekVal}
-                onChange={(e) => setWeekVal(e.target.value)}
+                onChange={(e) => {
+                  userTouchedDateFilterRef.current = true;
+                  setWeekVal(e.target.value);
+                }}
                 className="rounded-lg border border-indigo-300 bg-indigo-50/40 px-2.5 py-1.5 text-xs font-semibold text-slate-800"
               />
             )}
@@ -236,7 +292,10 @@ export function ScoreboardView({
               <input
                 type="month"
                 value={monthVal}
-                onChange={(e) => setMonthVal(e.target.value)}
+                onChange={(e) => {
+                  userTouchedDateFilterRef.current = true;
+                  setMonthVal(e.target.value);
+                }}
                 className="rounded-lg border border-indigo-300 bg-indigo-50/40 px-2.5 py-1.5 text-xs font-semibold text-slate-800"
               />
             )}
@@ -246,14 +305,20 @@ export function ScoreboardView({
                 <input
                   type="date"
                   value={fromDate}
-                  onChange={(e) => setFromDate(e.target.value)}
+                  onChange={(e) => {
+                    userTouchedDateFilterRef.current = true;
+                    setFromDate(e.target.value);
+                  }}
                   className="rounded-lg border border-indigo-300 bg-indigo-50/40 px-2.5 py-1.5 text-xs font-semibold text-slate-800"
                 />
                 <span className="text-xs text-slate-500">To</span>
                 <input
                   type="date"
                   value={toDate}
-                  onChange={(e) => setToDate(e.target.value)}
+                  onChange={(e) => {
+                    userTouchedDateFilterRef.current = true;
+                    setToDate(e.target.value);
+                  }}
                   className="rounded-lg border border-indigo-300 bg-indigo-50/40 px-2.5 py-1.5 text-xs font-semibold text-slate-800"
                 />
               </div>

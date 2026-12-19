@@ -360,3 +360,41 @@
 .animate-tap-bounce {
   animation: tapBounce 0.32s cubic-bezier(0.22, 1, 0.36, 1);
 }
+
+@keyframes confettiBlast {
+  0% {
+    opacity: 1;
+    transform: translate(0, 0) scale(0.4) rotate(0deg);
+  }
+  20% {
+    opacity: 1;
+    transform: translate(calc(var(--tx, 0px) * 0.45), calc(var(--ty, -60px) * 0.65)) scale(1.15) rotate(calc(var(--rot, 180deg) * 0.3));
+  }
+  80% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--tx, 0px), var(--ty, 180px)) scale(0.75) rotate(var(--rot, 360deg));
+  }
+}
+
+@keyframes celebrationPulseRing {
+  0% {
+    opacity: 0.85;
+    transform: scale(0.75);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.9);
+  }
+}
+
+.animate-confetti-blast {
+  animation: confettiBlast var(--dur, 1.8s) cubic-bezier(0.16, 0.88, 0.3, 1) var(--delay, 0s) both;
+  will-change: transform, opacity;
+}
+
+.animate-celebration-ring {
+  animation: celebrationPulseRing 1.3s ease-out infinite;
+}
