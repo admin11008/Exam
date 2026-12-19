@@ -1,5 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Check,
+  CheckCheck,
+  Clock,
   Download,
   Eye,
   EyeOff,
@@ -33,6 +36,7 @@ import { ParticipantsManager } from './components/ParticipantsManager';
 import { ScoreboardView } from './components/ScoreboardView';
 import { SettingsView } from './components/SettingsView';
 import { WelcomeLiveModal } from './components/WelcomeLiveModal';
+import { ZionBadge } from './components/Badge';
 
 type ActiveTab = 'notices' | 'exams' | 'scoreboard' | 'participants' | 'settings';
 
@@ -116,6 +120,12 @@ export function App() {
   const [runningExamLiveToken, setRunningExamLiveToken] = useState<string | null>(null);
   const [runnerParticipantId, setRunnerParticipantId] = useState<string | null>(null);
   const [completedSessionExamIds, setCompletedSessionExamIds] = useState<string[]>([]);
+
+  // Admin pending member approval popup
+  const [approvalModalOpen, setApprovalModalOpen] = useState(false);
+  const [approvalBusy, setApprovalBusy] = useState<string | null>(null);
+  const dismissedPendingIdsRef = useRef<Set<string>>(new Set());
+  const prevIsAdminRef = useRef(false);
   const [viewingNoticeId, setViewingNoticeId] = useState<string | null>(null);
   const [applyViewOpen, setApplyViewOpen] = useState<boolean>(false);
   const [scoreboardExamFilter, setScoreboardExamFilter] = useState<string | undefined>(undefined);
@@ -629,7 +639,69 @@ export function App() {
     return () => window.clearInterval(id);
   }, []);
 
-  const pendingCount = participants.filter((p) => p.approvalStatus === 'pending').length;
+  const pendingApplications = participants.filter((p) => p.approvalStatus === 'pending');
+  const pendingCount = pendingApplications.length;
+
+  useEffect(() => {
+    if (isAdmin && !prevIsAdminRef.current) {
+      // Freshly entered Admin mode: show all pending member applications in popup
+      dismissedPendingIdsRef.current.clear();
+    }
+    prevIsAdminRef.current = isAdmin;
+
+    if (!isAdmin) {
+      setApprovalModalOpen(false);
+      return;
+    }
+    if (loading || runningExamId || applyViewOpen) return;
+
+    if (pendingApplications.length === 0) {
+      setApprovalModalOpen(false);
+      return;
+    }
+
+    const hasUnseenPending = pendingApplications.some((p) => !dismissedPendingIdsRef.current.has(p.id));
+    if (hasUnseenPending) {
+      setApprovalModalOpen(true);
+    }
+  }, [isAdmin, loading, runningExamId, applyViewOpen, pendingApplications]);
+
+  async function handlePopupApproveParticipant(id: string) {
+    setApprovalBusy(id);
+    try {
+      await api.approveParticipant(id);
+      await loadAll();
+    } finally {
+      setApprovalBusy(null);
+    }
+  }
+
+  async function handlePopupRejectParticipant(p: Participant) {
+    if (!window.confirm(`Reject and remove application from "${p.fullName}"?`)) return;
+    setApprovalBusy(p.id);
+    try {
+      await api.rejectParticipant(p.id);
+      await loadAll();
+    } finally {
+      setApprovalBusy(null);
+    }
+  }
+
+  async function handlePopupApproveAll() {
+    setApprovalBusy('ALL');
+    try {
+      await api.approveAllParticipants();
+      await loadAll();
+      setApprovalModalOpen(false);
+    } finally {
+      setApprovalBusy(null);
+    }
+  }
+
+  function dismissApprovalModal() {
+    pendingApplications.forEach((p) => dismissedPendingIdsRef.current.add(p.id));
+    setApprovalModalOpen(false);
+  }
   const activeNoticeCount =
     notices.filter((n) => isNoticeTodayOrUpcoming(n, nowMs)).length +
     exams.filter((e) => e.status === 'published' && getExamWindowState(e, new Date(nowMs)) === 'upcoming').length;
@@ -1267,13 +1339,131 @@ export function App() {
         </div>
       </nav>
 
+      {/* Admin Pending Member Approval Popup */}
+      {isAdmin &&
+        approvalModalOpen &&
+        pendingApplications.length > 0 &&
+        !runningExamId &&
+        !applyViewOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs animate-modal-fade">
+            <div className="w-full max-w-lg rounded-2xl bg-white shadow-2xl border border-amber-200 overflow-hidden animate-modal-pop">
+              <div className="h-1.5 bg-gradient-to-r from-amber-500 via-orange-500 to-emerald-500" />
+              <div className="p-5 sm:p-6 space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-100 text-amber-700 shrink-0">
+                      <Clock className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <h3 className="text-base font-extrabold text-slate-900">
+                        Member Apply Approval ({pendingApplications.length})
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        New member application(s) waiting for admin approval.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={dismissApprovalModal}
+                    aria-label="Close approval popup"
+                    className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div className="max-h-72 overflow-y-auto space-y-2.5 pr-0.5">
+                  {pendingApplications.map((p) => (
+                    <div
+                      key={p.id}
+                      className="rounded-xl border border-amber-200/80 bg-amber-50/40 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-bold text-sm text-slate-900 truncate">{p.fullName}</span>
+                          {p.memberCode && (
+                            <span className="rounded bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 text-[11px] font-bold text-indigo-700 font-mono-num">
+                              {p.memberCode}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                          <ZionBadge zion={p.zion} />
+                          <span>Applied {new Date(p.createdAt).toLocaleString()}</span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={approvalBusy !== null}
+                          onClick={() => handlePopupApproveParticipant(p.id)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          {approvalBusy === p.id ? 'Approving...' : 'Approve'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={approvalBusy !== null}
+                          onClick={() => handlePopupRejectParticipant(p)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-50 cursor-pointer"
+                          title="Reject"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                          Reject
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      dismissApprovalModal();
+                      navigateToTab('participants');
+                    }}
+                    className="text-xs font-bold text-indigo-600 hover:text-indigo-800 cursor-pointer"
+                  >
+                    Open Members Tab
+                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={dismissApprovalModal}
+                      className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      Later
+                    </button>
+                    {pendingApplications.length > 1 && (
+                      <button
+                        type="button"
+                        disabled={approvalBusy !== null}
+                        onClick={handlePopupApproveAll}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                      >
+                        <CheckCheck className="h-3.5 w-3.5" />
+                        {approvalBusy === 'ALL' ? 'Approving...' : `Approve All (${pendingApplications.length})`}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
       {/* Welcome Today & Upcoming Popup on App Open */}
       {welcomePopupOpen &&
         !loading &&
         !runningExamId &&
         !viewingNoticeId &&
         !applyViewOpen &&
-        !buildingExam && (
+        !buildingExam &&
+        !(isAdmin && approvalModalOpen && pendingApplications.length > 0) && (
           <WelcomeLiveModal
             organizationName={settings.organizationName}
             notices={notices}
