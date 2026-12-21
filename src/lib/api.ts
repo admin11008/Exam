@@ -103,7 +103,7 @@ async function request<T>(url: string, options?: RequestOptions): Promise<T> {
   const userToken = getUserToken();
   const method = (options?.method || 'GET').toUpperCase();
   const maxRetries = options?.retries ?? (method === 'GET' ? 2 : 0);
-  const timeoutMs = options?.timeoutMs ?? 15000;
+  const timeoutMs = options?.timeoutMs ?? 25000;
 
   let lastError: unknown;
 
@@ -151,7 +151,12 @@ async function request<T>(url: string, options?: RequestOptions): Promise<T> {
         continue;
       }
       if (isTransientNetworkError(err)) {
-        throw new Error('Network connection is slow or temporarily unavailable. Please check your internet and tap Submit again — your answers are saved.');
+        const isSubmit = url.includes('/submit');
+        throw new Error(
+          isSubmit
+            ? 'Network connection is slow or temporarily unavailable. Please check your internet and tap Submit again — your answers are saved.'
+            : 'Connection took too long or internet dropped. Please try again.'
+        );
       }
       throw err;
     }
@@ -233,6 +238,8 @@ export const api = {
     }>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify(payload),
+      retries: 2,
+      timeoutMs: 25000,
     });
     setUserToken(res.token);
     if (res.adminToken) setAdminToken(res.adminToken);
@@ -249,6 +256,8 @@ export const api = {
     }>('/api/auth/firebase', {
       method: 'POST',
       body: JSON.stringify({ idToken, ...(fullName ? { fullName } : {}) }),
+      retries: 2,
+      timeoutMs: 25000,
     });
     setUserToken(res.token);
     if (res.adminToken) setAdminToken(res.adminToken);

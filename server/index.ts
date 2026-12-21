@@ -1039,6 +1039,7 @@ app.post('/api/auth/firebase', async (req, res) => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ idToken }),
+        signal: AbortSignal.timeout(10000),
       }
     );
     if (!lookupRes.ok) {
