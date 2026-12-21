@@ -126,10 +126,18 @@ export function ParticipantsManager({
   }, [activeTargetZion, participants]);
 
   const zionOptions = useMemo(() => {
-    const names = new Set<string>(zions.map((z) => z.name));
-    participants.forEach((p) => names.add(p.zion));
+    const names = new Set<string>();
+    participants.forEach((p) => {
+      if (p.zion && p.zion.trim()) names.add(p.zion.trim());
+    });
     return Array.from(names).sort((a, b) => a.localeCompare(b));
-  }, [zions, participants]);
+  }, [participants]);
+
+  useEffect(() => {
+    if (zionFilter !== 'ALL' && !zionOptions.includes(zionFilter)) {
+      setZionFilter('ALL');
+    }
+  }, [zionFilter, zionOptions]);
 
   const pendingApplications = useMemo(
     () => participants.filter((p) => p.approvalStatus === 'pending'),

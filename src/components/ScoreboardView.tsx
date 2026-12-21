@@ -200,10 +200,23 @@ export function ScoreboardView({
   }, [matrix, sortKey]);
 
   const zionOptions = useMemo(() => {
-    const set = new Set<string>(zions.map((z) => z.name));
-    matrix?.rows.forEach((r) => set.add(r.participant.zion));
+    const set = new Set<string>();
+    if (!managementId || managementId === 'ALL') {
+      zions.forEach((z) => {
+        if (z.name && z.name.trim()) set.add(z.name.trim());
+      });
+    }
+    matrix?.rows.forEach((r) => {
+      if (r.participant.zion && r.participant.zion.trim()) set.add(r.participant.zion.trim());
+    });
     return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [zions, matrix]);
+  }, [zions, matrix, managementId]);
+
+  useEffect(() => {
+    if (zionFilter !== 'ALL' && matrix && !zionOptions.includes(zionFilter)) {
+      setZionFilter('ALL');
+    }
+  }, [zionFilter, zionOptions, matrix]);
 
   async function openCellDetail(submissionId: string) {
     setInspectLoading(true);
