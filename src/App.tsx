@@ -1412,7 +1412,7 @@ export function App() {
             initialPracticeMode={runningExamPractice}
             liveToken={runningExamLiveToken}
             liveRevision={liveRevision}
-            preselectedParticipantId={runnerParticipantId}
+            preselectedParticipantId={runnerParticipantId || (!isAdmin && currentUser?.participantId ? currentUser.participantId : null)}
             completedExamIdsInSession={completedSessionExamIds}
             onContinueNextExam={(nextExam, completedExamId, participantId) => {
               setCompletedSessionExamIds((prev) =>
@@ -1513,7 +1513,7 @@ export function App() {
             myVotes={myVotes}
             onReact={handleReact}
             isAdmin={isAdmin}
-            managementId={effectiveManagementId || undefined}
+            managementId={effectiveManagementId || (!isAdmin && currentUser?.managementId ? currentUser.managementId : undefined)}
             initialExamId={scoreboardExamFilter}
             liveRevision={liveRevision}
           />
