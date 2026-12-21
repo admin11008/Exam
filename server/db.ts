@@ -20,6 +20,7 @@ function resolvePersistentDataDir(): string {
     fs.mkdirSync(persistentDir, { recursive: true });
     const targetDb = path.join(persistentDir, 'exam_platform.db');
     const targetDbSize = fs.existsSync(targetDb) ? fs.statSync(targetDb).size : 0;
+    console.log(`[DB] persistentDir=${persistentDir} targetDbSize=${targetDbSize}`);
 
     // One-time auto-migration: if persistent DB doesn't exist yet (or is still an empty initial schema),
     // recover the most populated DB from previous builds (including restored backup version folders).
@@ -35,15 +36,19 @@ function resolvePersistentDataDir(): string {
           const candidateDataDir = path.join(versionsDir, entry.name, 'nodejs', 'data');
           const candidateDb = path.join(candidateDataDir, 'exam_platform.db');
           try {
-            if (!fs.existsSync(candidateDb)) continue;
+            if (!fs.existsSync(candidateDb)) {
+              console.log(`[DB] scan ${entry.name}: no exam_platform.db`);
+              continue;
+            }
             const st = fs.statSync(candidateDb);
+            console.log(`[DB] scan ${entry.name}: exam_platform.db size=${st.size}`);
             if (st.size > bestSize || (st.size === bestSize && st.mtimeMs > bestMtime)) {
               bestSize = st.size;
               bestMtime = st.mtimeMs;
               bestDir = candidateDataDir;
             }
-          } catch {
-            // ignore unreadable version folder
+          } catch (e) {
+            console.log(`[DB] scan ${entry.name}: err=${String(e)}`);
           }
         }
         // Also check current cwd/data as fallback
