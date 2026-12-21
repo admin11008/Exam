@@ -19,12 +19,14 @@ function resolvePersistentDataDir(): string {
     const persistentDir = path.join(domainRoot, 'persistent-data');
     fs.mkdirSync(persistentDir, { recursive: true });
     const targetDb = path.join(persistentDir, 'exam_platform.db');
+    const targetDbSize = fs.existsSync(targetDb) ? fs.statSync(targetDb).size : 0;
 
-    // One-time auto-migration: if persistent DB doesn't exist yet, recover the most populated DB from previous builds
-    if (!fs.existsSync(targetDb)) {
+    // One-time auto-migration: if persistent DB doesn't exist yet (or is still an empty initial schema),
+    // recover the most populated DB from previous builds (including restored backup version folders).
+    if (targetDbSize < 220000) {
       const versionsDir = path.join(domainRoot, 'hbuilds', 'versions');
       let bestDir: string | null = null;
-      let bestSize = 0;
+      let bestSize = targetDbSize;
       let bestMtime = 0;
       try {
         const entries = fs.readdirSync(versionsDir, { withFileTypes: true });
@@ -55,7 +57,13 @@ function resolvePersistentDataDir(): string {
           }
         }
 
-        if (bestDir && bestSize > 0) {
+        if (bestDir && bestSize > targetDbSize) {
+          for (const file of ['exam_platform.db-wal', 'exam_platform.db-shm']) {
+            const stale = path.join(persistentDir, file);
+            if (fs.existsSync(stale)) {
+              try { fs.unlinkSync(stale); } catch { /* ignore */ }
+            }
+          }
           for (const file of ['exam_platform.db', 'exam_platform.db-wal', 'exam_platform.db-shm']) {
             const src = path.join(bestDir, file);
             if (fs.existsSync(src)) {
