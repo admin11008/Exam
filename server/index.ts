@@ -1477,6 +1477,106 @@ app.post('/api/admin/claim-requests/:userId/reject', requireAdmin, (req, res) =>
   res.json({ ok: true });
 });
 
+// Admin: list all registered user accounts (for direct Link/Merge in Participants table)
+app.get('/api/admin/users', requireAdmin, (_req, res) => {
+  const rows = db
+    .prepare(
+      `SELECT u.*,
+        m.name AS managementName,
+        p.memberCode AS memberCode
+       FROM users u
+       LEFT JOIN managements m ON m.id = u.managementId
+       LEFT JOIN participants p ON p.id = u.participantId
+       ORDER BY u.fullName COLLATE NOCASE ASC, u.createdAt DESC`
+    )
+    .all() as Record<string, unknown>[];
+  res.json(rows.map(rowToUser));
+});
+
+// Admin: directly link/merge an old unlinked participant row into any logged-in user account (ZERO data loss)
+app.post('/api/admin/participants/:id/link-user', requireAdmin, (req, res) => {
+  const oldPartId = String(req.params.id);
+  const userId = String(req.body?.userId ?? '').trim();
+  if (!userId) {
+    res.status(400).json({ error: 'Please select a logged-in user account' });
+    return;
+  }
+  try {
+    const result = withWriteTransaction(() => {
+      const oldPart = db.prepare('SELECT * FROM participants WHERE id = ?').get(oldPartId) as
+        | Record<string, unknown>
+        | undefined;
+      if (!oldPart) throw new Error('Participant not found');
+
+      const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as
+        | Record<string, unknown>
+        | undefined;
+      if (!userRow) throw new Error('Selected user account not found');
+
+      if (oldPart.userId && String(oldPart.userId) !== userId) {
+        throw new Error('This participant is already linked to another user account.');
+      }
+
+      const targetMgmtId = String(oldPart.managementId || DEFAULT_MANAGEMENT_ID);
+      const oldName = String(oldPart.fullName);
+      const newFullName = String(userRow.fullName).trim() || oldName;
+      const newZion = String(userRow.zion || oldPart.zion || 'Other').trim();
+      const newBranch = String(userRow.branch || oldPart.branch || '').trim();
+      const newPhone = String(userRow.phone || oldPart.phone || '').trim();
+
+      // If user already had another participant row (created during signup/join), merge ALL its submissions here!
+      const prevPartId = userRow.participantId ? String(userRow.participantId) : '';
+      let mergedFromPrev = 0;
+      if (prevPartId && prevPartId !== oldPartId) {
+        const moveRes = db
+          .prepare('UPDATE submissions SET participantId = ?, managementId = ? WHERE participantId = ?')
+          .run(oldPartId, targetMgmtId, prevPartId);
+        mergedFromPrev = Number(moveRes.changes);
+        db.prepare('DELETE FROM participants WHERE id = ?').run(prevPartId);
+      }
+
+      // Avoid duplicate name collision against any *other* participant row
+      let finalName = newFullName;
+      const dup = db
+        .prepare('SELECT id FROM participants WHERE fullName = ? COLLATE NOCASE AND id != ?')
+        .get(finalName, oldPartId);
+      if (dup) {
+        finalName = `${newFullName} (${String(userRow.email).split('@')[0]})`;
+      }
+
+      ensureZionExists(newZion);
+
+      db.prepare(
+        "UPDATE participants SET fullName = ?, zion = ?, branch = ?, phone = ?, userId = ?, active = 1, approvalStatus = 'approved' WHERE id = ?"
+      ).run(finalName, newZion, newBranch, newPhone, userId, oldPartId);
+
+      // Update display name/zion on ALL submissions belonging to this participant (ZERO submissions lost!)
+      const subRes = db
+        .prepare('UPDATE submissions SET participantName = ?, zion = ?, managementId = ? WHERE participantId = ?')
+        .run(finalName, newZion, targetMgmtId, oldPartId);
+
+      const now = new Date().toISOString();
+      db.prepare(
+        "UPDATE users SET fullName = ?, participantId = ?, managementId = ?, status = 'joined', claimedParticipantId = '', claimStatus = 'approved', updatedAt = ? WHERE id = ?"
+      ).run(finalName, oldPartId, targetMgmtId, now, userId);
+
+      return {
+        oldName,
+        newName: finalName,
+        totalSubmissions: Number(subRes.changes),
+        mergedFromPrev,
+      };
+    });
+
+    broadcastLiveUpdate('participants');
+    broadcastLiveUpdate('submissions');
+    broadcastLiveUpdate('managements');
+    res.json({ ok: true, ...result, user: getUserWithDetails(userId)! });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to link and merge participant' });
+  }
+});
+
 app.get('/api/settings', (_req, res) => {
   res.json(getCachedSettings());
 });

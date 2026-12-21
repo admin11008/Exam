@@ -283,6 +283,19 @@ export const api = {
     ),
   rejectClaimRequest: (userId: string) =>
     request<{ ok: boolean }>(`/api/admin/claim-requests/${userId}/reject`, { method: 'POST' }),
+  getAllUsers: () => request<UserAccount[]>('/api/admin/users'),
+  linkParticipantToUser: (participantId: string, userId: string) =>
+    request<{
+      ok: boolean;
+      oldName: string;
+      newName: string;
+      totalSubmissions: number;
+      mergedFromPrev: number;
+      user: UserAccount;
+    }>(`/api/admin/participants/${participantId}/link-user`, {
+      method: 'POST',
+      body: JSON.stringify({ userId }),
+    }),
 
   // Managements & Hosts
   getManagements: () => request<Management[]>('/api/managements'),

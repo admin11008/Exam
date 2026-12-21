@@ -21,7 +21,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { AppSettings, Management, Participant, ZionGroup } from '../../shared/types';
+import type { AppSettings, Management, Participant, UserAccount, ZionGroup } from '../../shared/types';
 import { api } from '../lib/api';
 import { ZionBadge } from './Badge';
 
@@ -76,6 +76,13 @@ export function ParticipantsManager({
   const [transferTargetId, setTransferTargetId] = useState('');
   const [transferBusy, setTransferBusy] = useState(false);
   const [copiedJoinCode, setCopiedJoinCode] = useState(false);
+
+  // Direct Link / Merge old member into a logged-in User account (Super Admin only)
+  const [linkingParticipant, setLinkingParticipant] = useState<Participant | null>(null);
+  const [allUsers, setAllUsers] = useState<UserAccount[]>([]);
+  const [linkUserSearch, setLinkUserSearch] = useState('');
+  const [selectedLinkUserId, setSelectedLinkUserId] = useState('');
+  const [linkBusy, setLinkBusy] = useState(false);
 
   // Bulk import modal
   const [bulkOpen, setBulkOpen] = useState(false);
@@ -311,6 +318,49 @@ export function ParticipantsManager({
       setTransferBusy(false);
     }
   }
+
+  async function openLinkUserModal(p: Participant) {
+    setError('');
+    setLinkingParticipant(p);
+    setLinkUserSearch('');
+    setSelectedLinkUserId('');
+    try {
+      const users = await api.getAllUsers();
+      setAllUsers(users);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load signed-in users');
+    }
+  }
+
+  async function handleConfirmLinkUser() {
+    if (!linkingParticipant || !selectedLinkUserId) return;
+    setError('');
+    setLinkBusy(true);
+    try {
+      const res = await api.linkParticipantToUser(linkingParticipant.id, selectedLinkUserId);
+      setSuccessMsg(
+        `Merged "${res.oldName}" → "${res.newName}" (${res.totalSubmissions} total exam result(s) preserved with zero data loss)!`
+      );
+      setLinkingParticipant(null);
+      setSelectedLinkUserId('');
+      await onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to link & merge member');
+    } finally {
+      setLinkBusy(false);
+    }
+  }
+
+  const filteredLinkUsers = allUsers.filter((u) => {
+    const q = linkUserSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      u.fullName.toLowerCase().includes(q) ||
+      u.email.toLowerCase().includes(q) ||
+      u.zion.toLowerCase().includes(q) ||
+      u.branch.toLowerCase().includes(q)
+    );
+  });
 
   const activeMgmt = activeManagementId ? managements.find((m) => m.id === activeManagementId) || null : null;
 
@@ -771,6 +821,26 @@ export function ParticipantsManager({
                             </div>
                           ) : (
                             <div className="inline-flex items-center gap-1">
+                              {isSuperAdmin && !p.userId && (
+                                <button
+                                  type="button"
+                                  onClick={() => void openLinkUserModal(p)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                                  title="Link & merge this old member's exam scores into a logged-in user account"
+                                >
+                                  <Link2 className="h-3.5 w-3.5" />
+                                  Merge
+                                </button>
+                              )}
+                              {p.userId && (
+                                <span
+                                  className="inline-flex items-center gap-1 rounded-full bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[10px] font-bold text-indigo-700"
+                                  title="Linked to a logged-in user account"
+                                >
+                                  <Check className="h-3 w-3" />
+                                  Linked
+                                </span>
+                              )}
                               {isSuperAdmin && managements.length > 1 && (
                                 <button
                                   type="button"
@@ -813,6 +883,105 @@ export function ParticipantsManager({
           </div>
         </div>
       </div>
+
+      {/* Link / Merge Old Member to Logged-in User Modal */}
+      {linkingParticipant && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 backdrop-blur-xs p-4">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900 inline-flex items-center gap-2">
+                <Link2 className="h-4 w-4 text-emerald-600" />
+                Merge Old Member to Logged-in User
+              </h3>
+              <button
+                type="button"
+                onClick={() => setLinkingParticipant(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 leading-relaxed">
+              Old name: <strong>{linkingParticipant.fullName}</strong> ({linkingParticipant.zion}
+              {linkingParticipant.memberCode ? ` · ${linkingParticipant.memberCode}` : ''})
+              <br />
+              Select the logged-in Google / Gmail user below. <strong>All old exam results</strong> will merge into their
+              account with <strong>zero data loss</strong>, and their current login name will replace the old name.
+            </div>
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+              <input
+                type="text"
+                autoFocus
+                value={linkUserSearch}
+                onChange={(e) => setLinkUserSearch(e.target.value)}
+                placeholder="Search signed-in user by name, email, Zion..."
+                className="w-full rounded-xl border border-slate-300 pl-8 pr-3 py-2 text-xs focus:border-emerald-500 focus:outline-none"
+              />
+            </div>
+            <div className="max-h-56 overflow-y-auto rounded-xl border border-slate-200 divide-y divide-slate-100">
+              {allUsers.length === 0 ? (
+                <div className="py-8 px-4 text-center text-xs text-slate-400">
+                  No users have signed up / logged in with Google or Gmail yet. Once a member logs in, they will appear
+                  here!
+                </div>
+              ) : filteredLinkUsers.length === 0 ? (
+                <div className="py-6 text-center text-xs text-slate-400">No matching users found.</div>
+              ) : (
+                filteredLinkUsers.map((u) => {
+                  const active = selectedLinkUserId === u.id;
+                  return (
+                    <button
+                      key={u.id}
+                      type="button"
+                      onClick={() => setSelectedLinkUserId(u.id)}
+                      className={`w-full px-3.5 py-2.5 text-left text-xs flex items-center justify-between gap-2 transition cursor-pointer ${
+                        active ? 'bg-emerald-600 text-white' : 'hover:bg-emerald-50 text-slate-800'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="font-bold truncate">{u.fullName}</div>
+                        <div className={`text-[11px] truncate ${active ? 'text-emerald-100' : 'text-slate-500'}`}>
+                          {u.email}
+                        </div>
+                        <div className={`text-[10px] ${active ? 'text-emerald-100' : 'text-slate-500'}`}>
+                          Zion: {u.zion || '—'} · Branch: {u.branch || '—'}
+                        </div>
+                      </div>
+                      {u.participantId && (
+                        <span
+                          className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            active ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
+                          }`}
+                        >
+                          Has profile
+                        </span>
+                      )}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setLinkingParticipant(null)}
+                className="rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-bold text-slate-600 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={linkBusy || !selectedLinkUserId}
+                onClick={() => void handleConfirmLinkUser()}
+                className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
+              >
+                {linkBusy ? 'Merging...' : 'Merge & Replace Name'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Transfer Member Modal */}
       {transferringParticipant && (
