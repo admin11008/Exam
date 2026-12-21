@@ -277,6 +277,16 @@ db.exec(`
     updatedAt TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS old_status_transfers (
+    id TEXT PRIMARY KEY,
+    oldParticipantId TEXT NOT NULL,
+    targetUserId TEXT NOT NULL,
+    targetParticipantId TEXT NOT NULL,
+    copiedCount INTEGER NOT NULL DEFAULT 0,
+    copiedAt TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_old_status_transfers_old ON old_status_transfers(oldParticipantId);
   CREATE INDEX IF NOT EXISTS idx_hosts_management ON hosts(managementId);
   CREATE INDEX IF NOT EXISTS idx_users_status ON users(status);
   CREATE INDEX IF NOT EXISTS idx_users_management ON users(managementId);

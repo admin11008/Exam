@@ -5,6 +5,7 @@ import type {
   ExamNotice,
   HostAccount,
   Management,
+  OldStatusEntry,
   Participant,
   ReactionCounts,
   ReactionMap,
@@ -284,6 +285,19 @@ export const api = {
   rejectClaimRequest: (userId: string) =>
     request<{ ok: boolean }>(`/api/admin/claim-requests/${userId}/reject`, { method: 'POST' }),
   getAllUsers: () => request<UserAccount[]>('/api/admin/users'),
+  getOldStatus: () => request<OldStatusEntry[]>('/api/admin/old-status'),
+  copyOldStatusToUser: (participantId: string, userId: string) =>
+    request<{
+      ok: boolean;
+      oldName: string;
+      targetName: string;
+      totalOldSubs: number;
+      copiedCount: number;
+      skippedCount: number;
+    }>(`/api/admin/old-status/${participantId}/copy-to-user`, {
+      method: 'POST',
+      body: JSON.stringify({ userId }),
+    }),
   linkParticipantToUser: (participantId: string, userId: string) =>
     request<{
       ok: boolean;

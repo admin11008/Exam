@@ -1,13 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import {
+  ArrowLeftRight,
   ArrowRight,
   Building2,
   Check,
   Clock,
   Copy,
+  FolderArchive,
   KeyRound,
   Plus,
   RefreshCw,
+  Search,
   ShieldCheck,
   Trash2,
   UserCheck,
@@ -15,7 +18,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { HostAccount, Management, UserAccount } from '../../shared/types';
+import type { HostAccount, Management, OldStatusEntry, UserAccount } from '../../shared/types';
 import { api } from '../lib/api';
 
 interface ManagementsManagerProps {
@@ -35,8 +38,91 @@ export function ManagementsManager({
   onEnterHostRoom,
   onRefresh,
 }: ManagementsManagerProps) {
-  const [subTab, setSubTab] = useState<'managements' | 'waiting' | 'claims'>('managements');
+  const [subTab, setSubTab] = useState<'managements' | 'waiting' | 'claims' | 'old-status'>('managements');
   const [claimBusyId, setClaimBusyId] = useState<string | null>(null);
+  const [oldStatusList, setOldStatusList] = useState<OldStatusEntry[]>([]);
+  const [oldStatusLoading, setOldStatusLoading] = useState(false);
+  const [oldSearch, setOldSearch] = useState('');
+  const [copyingOldEntry, setCopyingOldEntry] = useState<OldStatusEntry | null>(null);
+  const [joinedUsers, setJoinedUsers] = useState<UserAccount[]>([]);
+  const [targetUserSearch, setTargetUserSearch] = useState('');
+  const [selectedTargetUserId, setSelectedTargetUserId] = useState('');
+  const [copyBusy, setCopyBusy] = useState(false);
+
+  async function loadOldStatusData() {
+    setOldStatusLoading(true);
+    try {
+      const [list, users] = await Promise.all([api.getOldStatus(), api.getAllUsers()]);
+      setOldStatusList(list);
+      setJoinedUsers(users);
+    } catch {
+      // ignore
+    } finally {
+      setOldStatusLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (subTab === 'old-status') {
+      void loadOldStatusData();
+    }
+  }, [subTab]);
+
+  async function openCopyOldModal(entry: OldStatusEntry) {
+    setError('');
+    setCopyingOldEntry(entry);
+    setTargetUserSearch('');
+    setSelectedTargetUserId('');
+    if (joinedUsers.length === 0) {
+      try {
+        const users = await api.getAllUsers();
+        setJoinedUsers(users);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  async function handleConfirmCopyOld() {
+    if (!copyingOldEntry || !selectedTargetUserId) return;
+    setError('');
+    setSuccess('');
+    setCopyBusy(true);
+    try {
+      const res = await api.copyOldStatusToUser(copyingOldEntry.id, selectedTargetUserId);
+      setSuccess(
+        `Copied ${res.copiedCount} exam result(s) from "${res.oldName}" to "${res.targetName}"${res.skippedCount > 0 ? ` (${res.skippedCount} already present)` : ''}! Old Status backup kept safely.`
+      );
+      setCopyingOldEntry(null);
+      setSelectedTargetUserId('');
+      await Promise.all([loadOldStatusData(), onRefresh()]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to copy results');
+    } finally {
+      setCopyBusy(false);
+    }
+  }
+
+  const filteredOldStatus = oldStatusList.filter((e) => {
+    const q = oldSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      e.fullName.toLowerCase().includes(q) ||
+      e.zion.toLowerCase().includes(q) ||
+      (e.memberCode || '').toLowerCase().includes(q)
+    );
+  });
+
+  const filteredTargetUsers = joinedUsers.filter((u) => {
+    const q = targetUserSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      u.fullName.toLowerCase().includes(q) ||
+      u.email.toLowerCase().includes(q) ||
+      u.zion.toLowerCase().includes(q) ||
+      u.branch.toLowerCase().includes(q)
+    );
+  });
   const [newName, setNewName] = useState('');
   const [newDesc, setNewDesc] = useState('');
   const [newCode, setNewCode] = useState('');
@@ -264,6 +350,16 @@ export function ManagementsManager({
                 {claimRequests.length}
               </span>
             )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('old-status')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 transition ${
+              subTab === 'old-status' ? 'bg-white text-emerald-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <FolderArchive className="h-3.5 w-3.5" />
+            Old Status
           </button>
         </div>
       </div>
@@ -577,6 +673,200 @@ export function ManagementsManager({
                   </div>
                 </div>
               ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {subTab === 'old-status' && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-base font-bold text-slate-900 inline-flex items-center gap-2">
+                <FolderArchive className="h-4 w-4 text-emerald-600" />
+                Old Status Folder ({oldStatusList.length})
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                All previous names &amp; exam results are safely stored here. Select any name and click{' '}
+                <strong>Transfer</strong> to copy its exam results to a joined user — Old Status stays safely intact.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <div className="relative">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+                <input
+                  type="text"
+                  value={oldSearch}
+                  onChange={(e) => setOldSearch(e.target.value)}
+                  placeholder="Search old name, Zion, ID..."
+                  className="rounded-xl border border-slate-300 bg-white pl-8 pr-3 py-1.5 text-xs focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadOldStatusData()}
+                className="rounded-xl border border-slate-200 bg-slate-50 p-2 text-slate-600 hover:bg-slate-100 cursor-pointer"
+                title="Refresh Old Status"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {oldStatusLoading ? (
+            <div className="py-12 text-center text-sm text-slate-400">Loading Old Status records...</div>
+          ) : filteredOldStatus.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-200 py-12 text-center text-sm text-slate-400">
+              No Old Status records match your search.
+            </div>
+          ) : (
+            <div className="overflow-x-auto rounded-xl border border-slate-200">
+              <table className="min-w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 font-bold uppercase tracking-wider text-slate-500">
+                    <th className="py-2.5 px-3">#</th>
+                    <th className="py-2.5 px-3">Old Name</th>
+                    <th className="py-2.5 px-3">Zion</th>
+                    <th className="py-2.5 px-3">ID</th>
+                    <th className="py-2.5 px-3">Exams</th>
+                    <th className="py-2.5 px-3">Total Score</th>
+                    <th className="py-2.5 px-3">Status</th>
+                    <th className="py-2.5 px-3 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredOldStatus.map((entry, idx) => (
+                    <tr key={entry.id} className="hover:bg-slate-50/70">
+                      <td className="py-2.5 px-3 text-slate-400 font-mono-num">{idx + 1}</td>
+                      <td className="py-2.5 px-3 font-bold text-slate-900">{entry.fullName}</td>
+                      <td className="py-2.5 px-3 text-slate-600">{entry.zion}</td>
+                      <td className="py-2.5 px-3 font-mono text-slate-500">{entry.memberCode || '—'}</td>
+                      <td className="py-2.5 px-3">
+                        <span className="rounded-full bg-indigo-50 px-2 py-0.5 font-bold text-indigo-700">
+                          {entry.submissionCount}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 font-mono-num text-slate-700">
+                        {entry.submissionCount > 0 ? `${entry.totalScore}/${entry.maxScore} (${entry.averagePercent}%)` : '—'}
+                      </td>
+                      <td className="py-2.5 px-3">
+                        {entry.copiedToUsers && entry.copiedToUsers.length > 0 ? (
+                          <span
+                            className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-700"
+                            title={`Copied to ${entry.copiedToUsers.map((c) => `${c.userName} (${c.userEmail})`).join(', ')}`}
+                          >
+                            <Check className="h-3 w-3" />
+                            Sent to {entry.copiedToUsers[0].userName}
+                          </span>
+                        ) : (
+                          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500">
+                            Stored
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() => void openCopyOldModal(entry)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                        >
+                          <ArrowLeftRight className="h-3 w-3" />
+                          Transfer
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {/* Copy Old Status Results Modal */}
+          {copyingOldEntry && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 backdrop-blur-xs p-4">
+              <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-bold text-slate-900 inline-flex items-center gap-2">
+                    <FolderArchive className="h-4 w-4 text-emerald-600" />
+                    Transfer Old Status Results
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setCopyingOldEntry(null)}
+                    className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-950 leading-relaxed">
+                  Source: <strong>{copyingOldEntry.fullName}</strong> ({copyingOldEntry.zion}) —{' '}
+                  <strong>{copyingOldEntry.submissionCount} exam result(s)</strong>
+                  <br />
+                  Select a joined user below. All results will be <strong>copied</strong> to that user&apos;s account
+                  automatically, and this Old Status record stays safely preserved.
+                </div>
+                <div className="relative">
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+                  <input
+                    type="text"
+                    autoFocus
+                    value={targetUserSearch}
+                    onChange={(e) => setTargetUserSearch(e.target.value)}
+                    placeholder="Search joined user by name, email, Zion..."
+                    className="w-full rounded-xl border border-slate-300 pl-8 pr-3 py-2 text-xs focus:border-emerald-500 focus:outline-none"
+                  />
+                </div>
+                <div className="max-h-56 overflow-y-auto rounded-xl border border-slate-200 divide-y divide-slate-100">
+                  {joinedUsers.length === 0 ? (
+                    <div className="py-8 px-4 text-center text-xs text-slate-400">
+                      No users have joined yet. Once a user logs in, they will appear here.
+                    </div>
+                  ) : filteredTargetUsers.length === 0 ? (
+                    <div className="py-6 text-center text-xs text-slate-400">No matching users found.</div>
+                  ) : (
+                    filteredTargetUsers.map((u) => {
+                      const active = selectedTargetUserId === u.id;
+                      return (
+                        <button
+                          key={u.id}
+                          type="button"
+                          onClick={() => setSelectedTargetUserId(u.id)}
+                          className={`w-full px-3.5 py-2.5 text-left text-xs flex items-center justify-between gap-2 transition cursor-pointer ${
+                            active ? 'bg-emerald-600 text-white' : 'hover:bg-emerald-50 text-slate-800'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="font-bold truncate">{u.fullName}</div>
+                            <div className={`text-[11px] truncate ${active ? 'text-emerald-100' : 'text-slate-500'}`}>
+                              {u.email}
+                            </div>
+                            <div className={`text-[10px] ${active ? 'text-emerald-100' : 'text-slate-500'}`}>
+                              {u.managementName || 'No management'} · Zion: {u.zion || '—'} · Branch: {u.branch || '—'}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setCopyingOldEntry(null)}
+                    className="rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-bold text-slate-600 hover:bg-slate-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={copyBusy || !selectedTargetUserId}
+                    onClick={() => void handleConfirmCopyOld()}
+                    className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
+                  >
+                    {copyBusy ? 'Copying...' : 'Copy Results to User'}
+                  </button>
+                </div>
+              </div>
             </div>
           )}
         </div>

@@ -1477,7 +1477,7 @@ app.post('/api/admin/claim-requests/:userId/reject', requireAdmin, (req, res) =>
   res.json({ ok: true });
 });
 
-// Admin: list all registered user accounts (for direct Link/Merge in Participants table)
+// Admin: list all registered user accounts (for direct Link/Merge in Participants table & Old Status transfers)
 app.get('/api/admin/users', requireAdmin, (_req, res) => {
   const rows = db
     .prepare(
@@ -1491,6 +1491,207 @@ app.get('/api/admin/users', requireAdmin, (_req, res) => {
     )
     .all() as Record<string, unknown>[];
   res.json(rows.map(rowToUser));
+});
+
+// Admin: Old Status folder — all legacy unlinked participant names & exam results stats
+app.get('/api/admin/old-status', requireAdmin, (_req, res) => {
+  const rows = db
+    .prepare(
+      `SELECT
+        p.id,
+        p.fullName,
+        p.zion,
+        p.memberCode,
+        p.managementId,
+        m.name AS managementName,
+        COUNT(s.id) AS submissionCount,
+        COALESCE(SUM(s.score), 0) AS totalScore,
+        COALESCE(SUM(s.maxScore), 0) AS maxScore,
+        MAX(s.submittedAt) AS lastSubmittedAt
+       FROM participants p
+       LEFT JOIN managements m ON m.id = p.managementId
+       LEFT JOIN submissions s ON s.participantId = p.id
+       WHERE (p.userId IS NULL OR p.userId = '')
+       GROUP BY p.id
+       ORDER BY p.fullName COLLATE NOCASE ASC`
+    )
+    .all() as Record<string, unknown>[];
+
+  const transfersRaw = db
+    .prepare(
+      `SELECT t.oldParticipantId, t.targetUserId, t.copiedCount, t.copiedAt,
+              u.fullName AS userName, u.email AS userEmail
+       FROM old_status_transfers t
+       LEFT JOIN users u ON u.id = t.targetUserId
+       ORDER BY t.copiedAt DESC`
+    )
+    .all() as Record<string, unknown>[];
+
+  const transfersByOldId = new Map<
+    string,
+    Array<{ userId: string; userName: string; userEmail: string; copiedCount: number; copiedAt: string }>
+  >();
+  for (const t of transfersRaw) {
+    const key = String(t.oldParticipantId);
+    const list = transfersByOldId.get(key) || [];
+    list.push({
+      userId: String(t.targetUserId),
+      userName: t.userName ? String(t.userName) : 'User',
+      userEmail: t.userEmail ? String(t.userEmail) : '',
+      copiedCount: Number(t.copiedCount ?? 0),
+      copiedAt: String(t.copiedAt),
+    });
+    transfersByOldId.set(key, list);
+  }
+
+  res.json(
+    rows.map((r) => {
+      const totalScore = Number(r.totalScore ?? 0);
+      const maxScore = Number(r.maxScore ?? 0);
+      const averagePercent = maxScore > 0 ? Math.round((totalScore / maxScore) * 1000) / 10 : 0;
+      const id = String(r.id);
+      return {
+        id,
+        fullName: String(r.fullName),
+        zion: String(r.zion),
+        memberCode: r.memberCode ? String(r.memberCode) : '',
+        managementId: r.managementId ? String(r.managementId) : DEFAULT_MANAGEMENT_ID,
+        managementName: r.managementName ? String(r.managementName) : 'Main Management',
+        submissionCount: Number(r.submissionCount ?? 0),
+        totalScore,
+        maxScore,
+        averagePercent,
+        lastSubmittedAt: r.lastSubmittedAt ? String(r.lastSubmittedAt) : undefined,
+        copiedToUsers: transfersByOldId.get(id) || [],
+      };
+    })
+  );
+});
+
+// Admin: Copy all exam results from an Old Status participant to a joined user (keeps Old Status intact, zero duplicates)
+app.post('/api/admin/old-status/:participantId/copy-to-user', requireAdmin, (req, res) => {
+  const oldParticipantId = String(req.params.participantId);
+  const targetUserId = String(req.body?.userId ?? '').trim();
+  if (!targetUserId) {
+    res.status(400).json({ error: 'Please select a joined user to copy results to.' });
+    return;
+  }
+
+  try {
+    const out = withWriteTransaction(() => {
+      const oldPart = db.prepare('SELECT * FROM participants WHERE id = ?').get(oldParticipantId) as
+        | Record<string, unknown>
+        | undefined;
+      if (!oldPart) throw new Error('Old Status member not found.');
+
+      const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(targetUserId) as
+        | Record<string, unknown>
+        | undefined;
+      if (!userRow) throw new Error('Selected user not found.');
+
+      const now = new Date().toISOString();
+      let targetParticipantId = userRow.participantId ? String(userRow.participantId) : '';
+      let targetPart = targetParticipantId
+        ? (db.prepare('SELECT * FROM participants WHERE id = ?').get(targetParticipantId) as
+            | Record<string, unknown>
+            | undefined)
+        : undefined;
+
+      if (!targetPart) {
+        // Ensure joined user has a linked participant record
+        const targetMgmtId = String(userRow.managementId || oldPart.managementId || getDefaultManagementId());
+        const targetZion = String(userRow.zion || oldPart.zion || 'Other').trim() || 'Other';
+        const targetBranch = String(userRow.branch || '').trim();
+        const targetPhone = String(userRow.phone || '').trim();
+        ensureZionExists(targetZion);
+
+        let finalName = String(userRow.fullName).trim() || String(oldPart.fullName);
+        const dup = db.prepare('SELECT id FROM participants WHERE fullName = ? COLLATE NOCASE').get(finalName);
+        if (dup) {
+          finalName = `${finalName} (${String(userRow.email).split('@')[0]})`;
+        }
+        targetParticipantId = crypto.randomUUID();
+        const memberCode = getNextMemberCode(targetZion).memberCode;
+        db.prepare(
+          "INSERT INTO participants (id, fullName, zion, branch, memberCode, phone, managementId, userId, active, approvalStatus, appliedViaLink, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 'approved', 1, ?)"
+        ).run(targetParticipantId, finalName, targetZion, targetBranch, memberCode, targetPhone, targetMgmtId, targetUserId, now);
+        db.prepare("UPDATE users SET participantId = ?, managementId = ?, status = 'joined', updatedAt = ? WHERE id = ?").run(
+          targetParticipantId,
+          targetMgmtId,
+          now,
+          targetUserId
+        );
+        targetPart = db.prepare('SELECT * FROM participants WHERE id = ?').get(targetParticipantId) as Record<string, unknown>;
+      }
+
+      const targetMgmtId = String(targetPart.managementId || DEFAULT_MANAGEMENT_ID);
+      const targetName = String(targetPart.fullName);
+      const targetZion = String(targetPart.zion);
+
+      const oldSubs = db
+        .prepare('SELECT * FROM submissions WHERE participantId = ? ORDER BY submittedAt ASC')
+        .all(oldParticipantId) as Record<string, unknown>[];
+
+      const checkDup = db.prepare(
+        'SELECT id FROM submissions WHERE participantId = ? AND examId = ? AND submittedAt = ? LIMIT 1'
+      );
+      const insertSub = db.prepare(
+        `INSERT INTO submissions (
+          id, examId, participantId, participantName, zion, answersJson,
+          score, maxScore, percentage, passed, correctCount, totalQuestions,
+          startedAt, submittedAt, durationSeconds, managementId
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+
+      let copiedCount = 0;
+      let skippedCount = 0;
+      for (const s of oldSubs) {
+        const exists = checkDup.get(targetParticipantId, String(s.examId), String(s.submittedAt));
+        if (exists) {
+          skippedCount += 1;
+          continue;
+        }
+        insertSub.run(
+          crypto.randomUUID(),
+          String(s.examId),
+          targetParticipantId,
+          targetName,
+          targetZion,
+          String(s.answersJson),
+          Number(s.score),
+          Number(s.maxScore),
+          Number(s.percentage),
+          Number(s.passed),
+          Number(s.correctCount),
+          Number(s.totalQuestions),
+          String(s.startedAt),
+          String(s.submittedAt),
+          Number(s.durationSeconds ?? 0),
+          targetMgmtId
+        );
+        copiedCount += 1;
+      }
+
+      db.prepare(
+        'INSERT INTO old_status_transfers (id, oldParticipantId, targetUserId, targetParticipantId, copiedCount, copiedAt) VALUES (?, ?, ?, ?, ?, ?)'
+      ).run(crypto.randomUUID(), oldParticipantId, targetUserId, targetParticipantId, copiedCount, now);
+
+      return {
+        oldName: String(oldPart.fullName),
+        targetName,
+        totalOldSubs: oldSubs.length,
+        copiedCount,
+        skippedCount,
+      };
+    });
+
+    broadcastLiveUpdate('participants');
+    broadcastLiveUpdate('submissions');
+    broadcastLiveUpdate('managements');
+    res.json({ ok: true, ...out });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to copy results' });
+  }
 });
 
 // Admin: directly link/merge an old unlinked participant row into any logged-in user account (ZERO data loss)

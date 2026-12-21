@@ -600,96 +600,9 @@ export function UserAuthModal({
           </form>
         )}
 
-        {/* STATE 3: Waiting for Join / Claim Previous Name / Enter Management Code */}
+        {/* STATE 3: Waiting for Join / Enter Management Code */}
         {user && needsJoin && (
-          <div className="space-y-4 max-h-[65vh] overflow-y-auto pr-0.5">
-            {user.claimStatus === 'pending' && user.claimedParticipantName ? (
-              <div className="rounded-xl border border-indigo-200 bg-indigo-50 p-3.5 space-y-2">
-                <div className="flex items-center gap-2 text-xs font-bold text-indigo-800">
-                  <Clock className="h-4 w-4" />
-                  Name Merge Request Sent
-                </div>
-                <p className="text-[11px] text-indigo-800 leading-relaxed">
-                  You selected <strong>{user.claimedParticipantName}</strong>
-                  {user.claimedParticipantCode ? ` (${user.claimedParticipantCode})` : ''}. Waiting for Admin approval
-                  to merge all past exam results to <strong>{user.fullName}</strong>.
-                </p>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={handleCancelClaim}
-                  className="text-[11px] font-bold text-indigo-700 underline hover:text-indigo-900"
-                >
-                  Change selected name
-                </button>
-              </div>
-            ) : (
-              unclaimedList.length > 0 && (
-                <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-3.5 space-y-2.5">
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-indigo-900">
-                    <UserCheck className="h-4 w-4 text-indigo-600" />
-                    Did you write exams before? Select your old name:
-                  </div>
-                  <p className="text-[11px] text-slate-600">
-                    Select the name you previously used. After Admin approves, all your existing results will merge into
-                    your account and show your current name (<strong>{user.fullName}</strong>).
-                  </p>
-                  <div className="relative">
-                    <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
-                    <input
-                      type="text"
-                      value={claimSearch}
-                      onChange={(e) => setClaimSearch(e.target.value)}
-                      placeholder="Search your previous name..."
-                      className="w-full rounded-lg border border-slate-300 bg-white pl-8 pr-3 py-1.5 text-xs focus:border-indigo-500 focus:outline-none"
-                    />
-                  </div>
-                  <div className="max-h-36 overflow-y-auto rounded-lg border border-slate-200 bg-white divide-y divide-slate-100">
-                    {filteredUnclaimed.length === 0 ? (
-                      <div className="px-3 py-2.5 text-[11px] text-slate-400 text-center">No matching names</div>
-                    ) : (
-                      filteredUnclaimed.map((p) => {
-                        const active = selectedClaimId === p.id;
-                        return (
-                          <button
-                            key={p.id}
-                            type="button"
-                            onClick={() => setSelectedClaimId(p.id)}
-                            className={`w-full px-3 py-2 text-left text-xs flex items-center justify-between gap-2 transition ${
-                              active ? 'bg-indigo-600 text-white' : 'hover:bg-indigo-50 text-slate-800'
-                            }`}
-                          >
-                            <div className="min-w-0">
-                              <div className="font-bold truncate">{p.fullName}</div>
-                              <div className={`text-[10px] ${active ? 'text-indigo-100' : 'text-slate-500'}`}>
-                                {p.zion}
-                                {p.memberCode ? ` · ${p.memberCode}` : ''}
-                              </div>
-                            </div>
-                            <span
-                              className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                                active ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
-                              }`}
-                            >
-                              {p.submissionCount} exam{p.submissionCount === 1 ? '' : 's'}
-                            </span>
-                          </button>
-                        );
-                      })
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    disabled={!selectedClaimId || busy}
-                    onClick={handleSubmitClaim}
-                    className="w-full rounded-lg bg-indigo-600 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
-                  >
-                    {busy ? 'Sending...' : 'Request Merge with Selected Name'}
-                  </button>
-                </div>
-              )
-            )}
-
+          <div className="space-y-4">
             <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 space-y-1.5">
               <div className="flex items-center gap-2 text-xs font-bold text-amber-800">
                 <Clock className="h-4 w-4" />

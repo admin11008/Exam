@@ -109,6 +109,27 @@ export interface UnclaimedParticipantSummary {
   submissionCount: number;
 }
 
+export interface OldStatusEntry {
+  id: string;
+  fullName: string;
+  zion: string;
+  memberCode?: string;
+  managementId?: string;
+  managementName?: string;
+  submissionCount: number;
+  totalScore: number;
+  maxScore: number;
+  averagePercent: number;
+  lastSubmittedAt?: string;
+  copiedToUsers?: Array<{
+    userId: string;
+    userName: string;
+    userEmail: string;
+    copiedCount: number;
+    copiedAt: string;
+  }>;
+}
+
 export interface Participant {
   id: string;
   fullName: string;
