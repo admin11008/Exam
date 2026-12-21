@@ -1,0 +1,17 @@
+{
+  "auth": {
+    "providers": {
+      "emailPassword": true,
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "Exam Portal",
+        "supportEmail": "surya11008@gmail.com",
+        "authorizedRedirectUris": [
+          "https://exam-sni-app.firebaseapp.com/__/auth/handler",
+          "https://exam.sni.org.in/__/auth/handler",
+          "http://localhost:5173",
+          "http://localhost:3001"
+        ]
+      }
+    }
+  }
+}

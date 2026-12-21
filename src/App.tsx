@@ -990,6 +990,105 @@ export function App() {
     }
   }
 
+  const isPublicDirectLink = Boolean(runningExamId || viewingNoticeId || applyViewOpen);
+  const needsMandatoryOnboarding = Boolean(
+    currentUser && (!currentUser.zion.trim() || !currentUser.branch.trim())
+  );
+  const showFullPageAuthGate =
+    !loading && !hasAdminSession && !isPublicDirectLink && (!currentUser || needsMandatoryOnboarding);
+
+  if (showFullPageAuthGate) {
+    return (
+      <>
+        <UserAuthModal
+          open={true}
+          fullPage={true}
+          user={currentUser}
+          googleClientId={googleClientId}
+          organizationName={settings.organizationName}
+          onClose={() => {}}
+          onUserChanged={(u) => {
+            setCurrentUser(u);
+            if (u) void loadAll();
+          }}
+          forceMandatory={needsMandatoryOnboarding}
+          onOpenAdminLogin={() => {
+            setLoginUsername('');
+            setLoginPassword('');
+            setShowLoginPassword(false);
+            setLoginError('');
+            setLoginModalOpen(true);
+          }}
+        />
+        {loginModalOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
+            <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden">
+              <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 bg-slate-50">
+                <div className="flex items-center gap-2 font-bold text-slate-900 text-sm">
+                  <Unlock className="h-4 w-4 text-indigo-600" />
+                  Admin / Host Login
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLoginModalOpen(false)}
+                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700 cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <form onSubmit={submitAdminLogin} className="p-5 space-y-3.5">
+                {loginError && (
+                  <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                    {loginError}
+                  </div>
+                )}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Admin / Host ID</label>
+                  <input
+                    type="text"
+                    required
+                    autoFocus
+                    value={loginUsername}
+                    onChange={(e) => setLoginUsername(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-indigo-500 focus:outline-none"
+                    placeholder="Enter ID"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Password</label>
+                  <div className="relative">
+                    <input
+                      type={showLoginPassword ? 'text' : 'password'}
+                      required
+                      value={loginPassword}
+                      onChange={(e) => setLoginPassword(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 pl-3.5 pr-10 py-2.5 text-sm focus:border-indigo-500 focus:outline-none"
+                      placeholder="Enter password"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowLoginPassword((s) => !s)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                    >
+                      {showLoginPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
+                </div>
+                <button
+                  type="submit"
+                  disabled={loginSubmitting}
+                  className="w-full rounded-xl bg-indigo-600 py-2.5 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-60 cursor-pointer"
+                >
+                  {loginSubmitting ? 'Signing in...' : 'Login'}
+                </button>
+              </form>
+            </div>
+          </div>
+        )}
+      </>
+    );
+  }
+
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
       {/* Top Navbar */}
@@ -1456,12 +1555,13 @@ export function App() {
         open={userAuthOpen}
         user={currentUser}
         googleClientId={googleClientId}
+        organizationName={settings.organizationName}
         onClose={() => setUserAuthOpen(false)}
         onUserChanged={(u) => {
           setCurrentUser(u);
           if (u) void loadAll();
         }}
-        forceMandatory={Boolean(currentUser && (!currentUser.zion.trim() || !currentUser.branch.trim()))}
+        forceMandatory={needsMandatoryOnboarding}
       />
 
       {/* Phone & Tablet Bottom App Navigation Bar */}

@@ -996,6 +996,78 @@ app.post('/api/auth/login', (req, res) => {
   res.json({ ok: true, token, user: getUserWithDetails(id)! });
 });
 
+const FIREBASE_WEB_API_KEY = process.env.FIREBASE_WEB_API_KEY || 'AIzaSyA1RP7QKzANuGMKQy8Cnjlu8IhXOJO0QCk';
+
+app.post('/api/auth/firebase', async (req, res) => {
+  const idToken = String(req.body?.idToken ?? '').trim();
+  const fallbackName = String(req.body?.fullName ?? '').trim();
+  if (!idToken) {
+    res.status(400).json({ error: 'Missing Firebase ID token' });
+    return;
+  }
+  try {
+    const lookupRes = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(FIREBASE_WEB_API_KEY)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+      }
+    );
+    if (!lookupRes.ok) {
+      res.status(401).json({ error: 'Invalid Firebase authentication token. Please sign in again.' });
+      return;
+    }
+    const data = (await lookupRes.json()) as {
+      users?: Array<{
+        localId?: string;
+        email?: string;
+        displayName?: string;
+        providerUserInfo?: Array<{ providerId?: string }>;
+      }>;
+    };
+    const fbUser = data.users?.[0];
+    if (!fbUser?.email) {
+      res.status(401).json({ error: 'Could not read email from Firebase account' });
+      return;
+    }
+
+    const email = fbUser.email.trim().toLowerCase();
+    const googleSub = fbUser.localId || '';
+    const isGoogle = Boolean(fbUser.providerUserInfo?.some((p) => p.providerId === 'google.com'));
+    const displayName = (fallbackName || fbUser.displayName || email.split('@')[0]).trim();
+
+    const existing = db.prepare('SELECT id, fullName FROM users WHERE email = ? COLLATE NOCASE').get(email) as
+      | { id: string; fullName: string }
+      | undefined;
+
+    let userId: string;
+    const now = new Date().toISOString();
+    if (existing) {
+      userId = existing.id;
+      if (isGoogle || googleSub) {
+        db.prepare('UPDATE users SET googleSub = COALESCE(NULLIF(googleSub, \'\'), ?), updatedAt = ? WHERE id = ?').run(
+          googleSub,
+          now,
+          userId
+        );
+      }
+    } else {
+      userId = crypto.randomUUID();
+      db.prepare(
+        "INSERT INTO users (id, email, passwordHash, googleSub, fullName, zion, branch, phone, managementId, participantId, status, createdAt, updatedAt) VALUES (?, ?, '', ?, ?, '', '', '', '', '', 'onboarding', ?, ?)"
+      ).run(userId, email, isGoogle ? googleSub : '', displayName, now, now);
+      broadcastLiveUpdate('managements');
+    }
+
+    const token = createUserToken(userId);
+    res.json({ ok: true, token, user: getUserWithDetails(userId)! });
+  } catch (err) {
+    console.error('[AUTH] Firebase verify error:', err);
+    res.status(500).json({ error: 'Could not verify Firebase sign-in right now. Please try again.' });
+  }
+});
+
 app.post('/api/auth/google', async (req, res) => {
   const credential = String(req.body?.credential ?? '').trim();
   const clientId = (getCachedSettings().googleClientId || '').trim();

@@ -229,6 +229,14 @@ export const api = {
     setUserToken(res.token);
     return res;
   },
+  userFirebaseAuth: async (idToken: string, fullName?: string) => {
+    const res = await request<{ ok: boolean; token: string; user: UserAccount }>('/api/auth/firebase', {
+      method: 'POST',
+      body: JSON.stringify({ idToken, ...(fullName ? { fullName } : {}) }),
+    });
+    setUserToken(res.token);
+    return res;
+  },
   userGoogleLogin: async (credential: string) => {
     const res = await request<{ ok: boolean; token: string; user: UserAccount }>('/api/auth/google', {
       method: 'POST',
