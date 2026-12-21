@@ -4,10 +4,97 @@ import path from 'node:path';
 import fs from 'node:fs';
 import type { AppSettings } from '../shared/types.js';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
-if (!fs.existsSync(DATA_DIR)) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
+function resolvePersistentDataDir(): string {
+  if (process.env.DATA_DIR && process.env.DATA_DIR.trim()) {
+    const customDir = path.resolve(process.env.DATA_DIR.trim());
+    fs.mkdirSync(customDir, { recursive: true });
+    return customDir;
+  }
+
+  const cwd = process.cwd();
+  const hbuildsMarker = `${path.sep}hbuilds${path.sep}versions${path.sep}`;
+  const idx = cwd.indexOf(hbuildsMarker);
+  if (idx !== -1) {
+    const domainRoot = cwd.slice(0, idx);
+    const persistentDir = path.join(domainRoot, 'persistent-data');
+    fs.mkdirSync(persistentDir, { recursive: true });
+    const targetDb = path.join(persistentDir, 'exam_platform.db');
+
+    // One-time auto-migration: if persistent DB doesn't exist yet, recover the most populated DB from previous builds
+    if (!fs.existsSync(targetDb)) {
+      const versionsDir = path.join(domainRoot, 'hbuilds', 'versions');
+      let bestDir: string | null = null;
+      let bestSize = 0;
+      let bestMtime = 0;
+      try {
+        const entries = fs.readdirSync(versionsDir, { withFileTypes: true });
+        for (const entry of entries) {
+          if (!entry.isDirectory()) continue;
+          const candidateDataDir = path.join(versionsDir, entry.name, 'nodejs', 'data');
+          const candidateDb = path.join(candidateDataDir, 'exam_platform.db');
+          try {
+            if (!fs.existsSync(candidateDb)) continue;
+            const st = fs.statSync(candidateDb);
+            if (st.size > bestSize || (st.size === bestSize && st.mtimeMs > bestMtime)) {
+              bestSize = st.size;
+              bestMtime = st.mtimeMs;
+              bestDir = candidateDataDir;
+            }
+          } catch {
+            // ignore unreadable version folder
+          }
+        }
+        // Also check current cwd/data as fallback
+        const localData = path.join(cwd, 'data');
+        const localDb = path.join(localData, 'exam_platform.db');
+        if (fs.existsSync(localDb)) {
+          const st = fs.statSync(localDb);
+          if (st.size > bestSize) {
+            bestSize = st.size;
+            bestDir = localData;
+          }
+        }
+
+        if (bestDir && bestSize > 0) {
+          for (const file of ['exam_platform.db', 'exam_platform.db-wal', 'exam_platform.db-shm']) {
+            const src = path.join(bestDir, file);
+            if (fs.existsSync(src)) {
+              fs.copyFileSync(src, path.join(persistentDir, file));
+            }
+          }
+          const srcUploads = path.join(bestDir, 'uploads');
+          const dstUploads = path.join(persistentDir, 'uploads');
+          if (fs.existsSync(srcUploads)) {
+            fs.mkdirSync(dstUploads, { recursive: true });
+            for (const f of fs.readdirSync(srcUploads)) {
+              const s = path.join(srcUploads, f);
+              const d = path.join(dstUploads, f);
+              try {
+                if (fs.statSync(s).isFile() && !fs.existsSync(d)) {
+                  fs.copyFileSync(s, d);
+                }
+              } catch {
+                // ignore individual file copy error
+              }
+            }
+          }
+          console.log(`[DB] Migrated existing live data from ${bestDir} (${bestSize} bytes) -> ${persistentDir}`);
+        }
+      } catch (err) {
+        console.error('[DB] Auto-migration scan error:', err);
+      }
+    }
+    return persistentDir;
+  }
+
+  const localDir = path.resolve(cwd, 'data');
+  if (!fs.existsSync(localDir)) {
+    fs.mkdirSync(localDir, { recursive: true });
+  }
+  return localDir;
 }
+
+export const DATA_DIR = resolvePersistentDataDir();
 
 const DB_PATH = path.join(DATA_DIR, 'exam_platform.db');
 export const db = new DatabaseSync(DB_PATH);

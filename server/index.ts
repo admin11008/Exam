@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs';
 import {
+  DATA_DIR,
   checkpointWal,
   createAdminToken,
   db,
@@ -39,7 +40,7 @@ import type {
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3001;
-const UPLOADS_DIR = path.resolve(process.cwd(), 'data', 'uploads');
+const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
 if (!fs.existsSync(UPLOADS_DIR)) {
   fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 }
