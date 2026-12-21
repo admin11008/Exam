@@ -15,6 +15,7 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
   const [newPassword, setNewPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [requireMemberApproval, setRequireMemberApproval] = useState(settings.requireMemberApproval);
+  const [googleClientId, setGoogleClientId] = useState(settings.googleClientId || '');
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
@@ -35,6 +36,7 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
         adminUsername: adminUsername.trim(),
         ...(newPassword ? { adminPassword: newPassword } : {}),
         requireMemberApproval,
+        googleClientId: googleClientId.trim(),
       });
       onUpdated(res);
       setNewPassword('');
@@ -88,6 +90,22 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
             onChange={(e) => setDefaultQuestionPoints(Math.max(1, Number(e.target.value) || 5))}
             className="w-36 rounded-xl border border-slate-300 px-3.5 py-2 text-sm font-bold font-mono-num focus:border-indigo-500 focus:outline-none"
           />
+        </div>
+
+        <div>
+          <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+            Google OAuth Client ID (for Continue with Google)
+          </label>
+          <input
+            type="text"
+            value={googleClientId}
+            onChange={(e) => setGoogleClientId(e.target.value)}
+            placeholder="xxxx.apps.googleusercontent.com (optional)"
+            className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-mono focus:border-indigo-500 focus:outline-none"
+          />
+          <p className="mt-1 text-[11px] text-slate-500">
+            Paste your Google Cloud Web OAuth Client ID here to activate Continue with Google on the Sign Up / Login screen.
+          </p>
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">

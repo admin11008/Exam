@@ -3,13 +3,18 @@ import type {
   Exam,
   ExamLiveLink,
   ExamNotice,
+  HostAccount,
+  Management,
   Participant,
   ReactionCounts,
   ReactionMap,
   ReactionTargetType,
   ScoreMatrixResponse,
+  StaffSession,
   Submission,
   SubmissionWithDetails,
+  UnclaimedParticipantSummary,
+  UserAccount,
   UserVoteMap,
   ZionGroup,
 } from '../../shared/types';
@@ -33,6 +38,7 @@ export function getVisitorId(): string {
 }
 
 const ADMIN_TOKEN_KEY = 'exam_admin_token';
+const USER_TOKEN_KEY = 'exam_user_token';
 
 export function getAdminToken(): string | null {
   try {
@@ -48,6 +54,26 @@ export function setAdminToken(token: string | null) {
       localStorage.setItem(ADMIN_TOKEN_KEY, token);
     } else {
       localStorage.removeItem(ADMIN_TOKEN_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getUserToken(): string | null {
+  try {
+    return localStorage.getItem(USER_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setUserToken(token: string | null) {
+  try {
+    if (token) {
+      localStorage.setItem(USER_TOKEN_KEY, token);
+    } else {
+      localStorage.removeItem(USER_TOKEN_KEY);
     }
   } catch {
     // ignore storage errors
@@ -73,6 +99,7 @@ function sleep(ms: number): Promise<void> {
 
 async function request<T>(url: string, options?: RequestOptions): Promise<T> {
   const token = getAdminToken();
+  const userToken = getUserToken();
   const method = (options?.method || 'GET').toUpperCase();
   const maxRetries = options?.retries ?? (method === 'GET' ? 2 : 0);
   const timeoutMs = options?.timeoutMs ?? 15000;
@@ -89,6 +116,7 @@ async function request<T>(url: string, options?: RequestOptions): Promise<T> {
         headers: {
           'Content-Type': 'application/json',
           ...(token ? { 'x-admin-token': token } : {}),
+          ...(userToken ? { 'x-user-token': userToken } : {}),
           ...(options?.headers || {}),
         },
       });
@@ -143,6 +171,7 @@ export interface ScoreboardQuery {
   zion?: string;
   search?: string;
   examId?: string;
+  managementId?: string;
   participantId?: string;
   includeInactive?: boolean;
   isAdmin?: boolean;
@@ -162,7 +191,15 @@ function toQueryString(params: Record<string, string | boolean | undefined>) {
 export const api = {
   getHealth: () => request<{ ok: boolean; time: string; buildId?: string }>('/api/health'),
   adminLogin: async (username: string, password: string) => {
-    const res = await request<{ ok: boolean; token: string; username: string }>('/api/admin/login', {
+    const res = await request<{
+      ok: boolean;
+      token: string;
+      username: string;
+      role: 'admin' | 'host';
+      managementId?: string | null;
+      managementName?: string | null;
+      displayName?: string | null;
+    }>('/api/admin/login', {
       method: 'POST',
       body: JSON.stringify({ username, password }),
     });
@@ -172,7 +209,99 @@ export const api = {
   adminLogout: () => {
     setAdminToken(null);
   },
-  checkAdminSession: () => request<{ authenticated: boolean; username: string | null }>('/api/admin/session'),
+  checkAdminSession: () => request<StaffSession>('/api/admin/session'),
+
+  // Member user auth (Signup, Login, Google, Onboarding, Join Code, Waiting)
+  getAuthConfig: () => request<{ googleClientId: string | null }>('/api/auth/config'),
+  userSignup: async (payload: { fullName: string; email: string; password: string }) => {
+    const res = await request<{ ok: boolean; token: string; user: UserAccount }>('/api/auth/signup', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    setUserToken(res.token);
+    return res;
+  },
+  userLogin: async (payload: { email: string; password: string }) => {
+    const res = await request<{ ok: boolean; token: string; user: UserAccount }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    setUserToken(res.token);
+    return res;
+  },
+  userGoogleLogin: async (credential: string) => {
+    const res = await request<{ ok: boolean; token: string; user: UserAccount }>('/api/auth/google', {
+      method: 'POST',
+      body: JSON.stringify({ credential }),
+    });
+    setUserToken(res.token);
+    return res;
+  },
+  userLogout: () => {
+    setUserToken(null);
+  },
+  getCurrentUser: () => request<{ user: UserAccount }>('/api/auth/me'),
+  submitOnboarding: (payload: { zion: string; branch: string; phone?: string }) =>
+    request<{ user: UserAccount }>('/api/auth/onboarding', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  joinWithCode: (joinCode: string) =>
+    request<{ ok: boolean; user: UserAccount; participant: Participant }>('/api/auth/join-code', {
+      method: 'POST',
+      body: JSON.stringify({ joinCode }),
+    }),
+  requestWaitForJoin: () =>
+    request<{ ok: boolean; user: UserAccount }>('/api/auth/request-wait', { method: 'POST' }),
+  updateUserProfile: (fullName: string) =>
+    request<{ ok: boolean; user: UserAccount }>('/api/auth/profile', {
+      method: 'PUT',
+      body: JSON.stringify({ fullName }),
+    }),
+  getUnclaimedParticipants: () =>
+    request<UnclaimedParticipantSummary[]>('/api/auth/unclaimed-participants'),
+  claimParticipant: (participantId: string) =>
+    request<{ ok: boolean; user: UserAccount }>('/api/auth/claim-participant', {
+      method: 'POST',
+      body: JSON.stringify({ participantId }),
+    }),
+
+  // Admin Name Claim approval requests
+  getClaimRequests: () => request<UserAccount[]>('/api/admin/claim-requests'),
+  approveClaimRequest: (userId: string) =>
+    request<{ ok: boolean; mergedSubmissions: number; oldName: string; newName: string; user: UserAccount }>(
+      `/api/admin/claim-requests/${userId}/approve`,
+      { method: 'POST' }
+    ),
+  rejectClaimRequest: (userId: string) =>
+    request<{ ok: boolean }>(`/api/admin/claim-requests/${userId}/reject`, { method: 'POST' }),
+
+  // Managements & Hosts
+  getManagements: () => request<Management[]>('/api/managements'),
+  createManagement: (payload: { name: string; description?: string; joinCode?: string }) =>
+    request<Management>('/api/managements', { method: 'POST', body: JSON.stringify(payload) }),
+  updateManagement: (id: string, payload: { name?: string; description?: string; joinCode?: string; regenerateCode?: boolean }) =>
+    request<Management>(`/api/managements/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  deleteManagement: (id: string) =>
+    request<{ deleted: boolean }>(`/api/managements/${id}`, { method: 'DELETE' }),
+  getManagementHosts: (managementId: string) =>
+    request<HostAccount[]>(`/api/managements/${managementId}/hosts`),
+  createManagementHost: (managementId: string, payload: { username: string; password: string; displayName?: string }) =>
+    request<HostAccount>(`/api/managements/${managementId}/hosts`, { method: 'POST', body: JSON.stringify(payload) }),
+  updateHost: (hostId: string, payload: { displayName?: string; active?: boolean; password?: string }) =>
+    request<HostAccount>(`/api/hosts/${hostId}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  deleteHost: (hostId: string) =>
+    request<{ deleted: boolean }>(`/api/hosts/${hostId}`, { method: 'DELETE' }),
+
+  // Admin Waiting for Join queue
+  getWaitingUsers: () => request<UserAccount[]>('/api/admin/waiting-users'),
+  assignWaitingUser: (userId: string, managementId: string) =>
+    request<{ ok: boolean; user: UserAccount; participant: Participant }>(`/api/admin/waiting-users/${userId}/assign`, {
+      method: 'POST',
+      body: JSON.stringify({ managementId }),
+    }),
+  deleteWaitingUser: (userId: string) =>
+    request<{ deleted: boolean }>(`/api/admin/waiting-users/${userId}`, { method: 'DELETE' }),
 
   getSettings: () => request<AppSettings>('/api/settings'),
   updateSettings: (patch: Partial<AppSettings>) =>
@@ -185,8 +314,18 @@ export const api = {
 
   getNextMemberId: (zion: string) =>
     request<{ prefix: string; memberCode: string }>(`/api/participants/next-id?zion=${encodeURIComponent(zion)}`),
-  getParticipants: (activeOnly = false) =>
-    request<Participant[]>(`/api/participants${activeOnly ? '?activeOnly=true' : ''}`),
+  getParticipants: (activeOnly = false, managementId?: string) => {
+    const sp = new URLSearchParams();
+    if (activeOnly) sp.set('activeOnly', 'true');
+    if (managementId && managementId !== 'ALL') sp.set('managementId', managementId);
+    const qs = sp.toString();
+    return request<Participant[]>(`/api/participants${qs ? `?${qs}` : ''}`);
+  },
+  transferParticipant: (id: string, targetManagementId: string) =>
+    request<{ ok: boolean; participant: Participant; movedSubmissions: number; targetManagement: Management }>(
+      `/api/participants/${id}/transfer`,
+      { method: 'POST', body: JSON.stringify({ targetManagementId }) }
+    ),
   createParticipant: (payload: Omit<Participant, 'id' | 'createdAt'>) =>
     request<Participant>('/api/participants', { method: 'POST', body: JSON.stringify(payload) }),
   applyAsMember: (payload: { fullName: string; zion: string; phone?: string }) =>
@@ -200,10 +339,14 @@ export const api = {
     request<{ deleted: boolean }>(`/api/participants/${id}/reject`, { method: 'POST' }),
   approveAllParticipants: () =>
     request<{ approvedCount: number }>('/api/participants/approve-all', { method: 'POST' }),
-  bulkCreateParticipants: (entries: Array<{ fullName: string; zion?: string; memberCode?: string; phone?: string }>, defaultZion: string) =>
+  bulkCreateParticipants: (
+    entries: Array<{ fullName: string; zion?: string; branch?: string; memberCode?: string; phone?: string }>,
+    defaultZion: string,
+    managementId?: string
+  ) =>
     request<{ added: Participant[]; skipped: string[] }>('/api/participants/bulk', {
       method: 'POST',
-      body: JSON.stringify({ entries, defaultZion }),
+      body: JSON.stringify({ entries, defaultZion, ...(managementId ? { managementId } : {}) }),
     }),
   updateParticipant: (id: string, payload: Partial<Participant>) =>
     request<Participant>(`/api/participants/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),

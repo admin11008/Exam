@@ -6,23 +6,33 @@ import path from 'node:path';
 import fs from 'node:fs';
 import {
   DATA_DIR,
+  DEFAULT_MANAGEMENT_ID,
   checkpointWal,
-  createAdminToken,
+  createStaffToken,
+  createUserToken,
   db,
   deriveZionPrefix,
+  generateJoinCode,
   getNextMemberCode,
   getSettings,
+  hashPassword,
   isSqliteBusyError,
   updateSettings,
   verifyAdminCredentials,
-  verifyAdminToken,
+  verifyHostCredentials,
+  verifyPassword,
+  verifyStaffToken,
+  verifyUserToken,
   withWriteTransaction,
+  type StaffTokenPayload,
 } from './db.js';
 import { renderNoticeOgImage } from './noticeOgImage.js';
 import type {
   Exam,
   ExamLiveLink,
   ExamNotice,
+  HostAccount,
+  Management,
   Participant,
   Question,
   QuestionOption,
@@ -35,6 +45,7 @@ import type {
   Submission,
   SubmissionAnswerDetail,
   SubmissionWithDetails,
+  UserAccount,
   ZionGroup,
 } from '../shared/types.js';
 
@@ -105,13 +116,98 @@ app.post(
 
 // --- Helpers ---
 
+function rowToManagement(r: Record<string, unknown>): Management {
+  return {
+    id: String(r.id),
+    name: String(r.name),
+    description: r.description ? String(r.description) : '',
+    joinCode: String(r.joinCode),
+    isDefault: Boolean(r.isDefault),
+    memberCount: r.memberCount !== undefined ? Number(r.memberCount) : undefined,
+    hostCount: r.hostCount !== undefined ? Number(r.hostCount) : undefined,
+    createdAt: String(r.createdAt),
+  };
+}
+
+function rowToHost(r: Record<string, unknown>): HostAccount {
+  return {
+    id: String(r.id),
+    managementId: String(r.managementId),
+    username: String(r.username),
+    displayName: r.displayName ? String(r.displayName) : '',
+    active: Boolean(r.active),
+    createdAt: String(r.createdAt),
+  };
+}
+
+function rowToUser(r: Record<string, unknown>): UserAccount {
+  return {
+    id: String(r.id),
+    email: String(r.email),
+    fullName: String(r.fullName),
+    zion: r.zion ? String(r.zion) : '',
+    branch: r.branch ? String(r.branch) : '',
+    phone: r.phone ? String(r.phone) : '',
+    managementId: r.managementId ? String(r.managementId) : '',
+    managementName: r.managementName ? String(r.managementName) : undefined,
+    participantId: r.participantId ? String(r.participantId) : '',
+    memberCode: r.memberCode ? String(r.memberCode) : undefined,
+    claimedParticipantId: r.claimedParticipantId ? String(r.claimedParticipantId) : '',
+    claimedParticipantName: r.claimedParticipantName ? String(r.claimedParticipantName) : undefined,
+    claimedParticipantZion: r.claimedParticipantZion ? String(r.claimedParticipantZion) : undefined,
+    claimedParticipantCode: r.claimedParticipantCode ? String(r.claimedParticipantCode) : undefined,
+    claimedParticipantSubmissions:
+      r.claimedParticipantSubmissions !== undefined ? Number(r.claimedParticipantSubmissions) : undefined,
+    claimStatus: (r.claimStatus as UserAccount['claimStatus']) || 'none',
+    status: (r.status as UserAccount['status']) || 'onboarding',
+    hasGoogle: Boolean(r.googleSub),
+    createdAt: String(r.createdAt),
+    updatedAt: String(r.updatedAt),
+  };
+}
+
+function getManagementById(id: string): Management | null {
+  const row = db.prepare('SELECT * FROM managements WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+  return row ? rowToManagement(row) : null;
+}
+
+function getDefaultManagementId(): string {
+  const row =
+    (db.prepare('SELECT id FROM managements WHERE isDefault = 1 LIMIT 1').get() as { id: string } | undefined) ??
+    (db.prepare('SELECT id FROM managements ORDER BY createdAt ASC LIMIT 1').get() as { id: string } | undefined);
+  return row?.id || DEFAULT_MANAGEMENT_ID;
+}
+
+function getUserWithDetails(userId: string): UserAccount | null {
+  const row = db
+    .prepare(
+      `SELECT u.*,
+        m.name AS managementName,
+        p.memberCode AS memberCode,
+        cp.fullName AS claimedParticipantName,
+        cp.zion AS claimedParticipantZion,
+        cp.memberCode AS claimedParticipantCode,
+        (SELECT COUNT(*) FROM submissions s WHERE s.participantId = u.claimedParticipantId) AS claimedParticipantSubmissions
+       FROM users u
+       LEFT JOIN managements m ON m.id = u.managementId
+       LEFT JOIN participants p ON p.id = u.participantId
+       LEFT JOIN participants cp ON cp.id = u.claimedParticipantId
+       WHERE u.id = ?`
+    )
+    .get(userId) as Record<string, unknown> | undefined;
+  return row ? rowToUser(row) : null;
+}
+
 function rowToParticipant(r: Record<string, unknown>): Participant {
   return {
     id: String(r.id),
     fullName: String(r.fullName),
     zion: String(r.zion),
+    branch: r.branch ? String(r.branch) : '',
     memberCode: r.memberCode ? String(r.memberCode) : '',
     phone: r.phone ? String(r.phone) : '',
+    managementId: r.managementId ? String(r.managementId) : DEFAULT_MANAGEMENT_ID,
+    userId: r.userId ? String(r.userId) : '',
     active: Boolean(r.active),
     approvalStatus: (r.approvalStatus as Participant['approvalStatus']) || 'approved',
     appliedViaLink: Boolean(r.appliedViaLink),
@@ -262,8 +358,24 @@ function extractAdminToken(req: express.Request): string | undefined {
   return undefined;
 }
 
+function extractUserToken(req: express.Request): string | undefined {
+  const headerToken = req.headers['x-user-token'];
+  if (typeof headerToken === 'string' && headerToken.trim()) {
+    return headerToken.trim();
+  }
+  return undefined;
+}
+
+function getRequestStaff(req: express.Request): StaffTokenPayload | null {
+  return verifyStaffToken(extractAdminToken(req));
+}
+
 function isRequestAdmin(req: express.Request): boolean {
-  return Boolean(verifyAdminToken(extractAdminToken(req)));
+  return getRequestStaff(req)?.role === 'admin';
+}
+
+function isRequestStaff(req: express.Request): boolean {
+  return Boolean(getRequestStaff(req));
 }
 
 function requireAdmin(req: express.Request, res: express.Response, next: express.NextFunction) {
@@ -271,6 +383,24 @@ function requireAdmin(req: express.Request, res: express.Response, next: express
     res.status(401).json({ error: 'Admin login required' });
     return;
   }
+  next();
+}
+
+function requireStaff(req: express.Request, res: express.Response, next: express.NextFunction) {
+  if (!getRequestStaff(req)) {
+    res.status(401).json({ error: 'Admin or Host login required' });
+    return;
+  }
+  next();
+}
+
+function requireUser(req: express.Request, res: express.Response, next: express.NextFunction) {
+  const verified = verifyUserToken(extractUserToken(req));
+  if (!verified) {
+    res.status(401).json({ error: 'Please sign in first' });
+    return;
+  }
+  (req as express.Request & { userId?: string }).userId = verified.userId;
   next();
 }
 
@@ -290,7 +420,7 @@ function resolveServerBuildId(): string {
 
 const SERVER_BUILD_ID = resolveServerBuildId();
 
-type LiveScope = 'all' | 'settings' | 'zions' | 'participants' | 'exams' | 'submissions' | 'notices' | 'reactions';
+type LiveScope = 'all' | 'settings' | 'zions' | 'participants' | 'exams' | 'submissions' | 'notices' | 'reactions' | 'managements';
 const liveClients = new Set<express.Response>();
 
 // --- High-speed in-memory caches (invalidated automatically on every mutation) ---
@@ -457,20 +587,822 @@ app.post('/api/admin/login', (req, res) => {
   const username = String(req.body?.username ?? '').trim();
   const password = String(req.body?.password ?? '');
   if (!username || !password) {
-    res.status(400).json({ error: 'Admin ID and Password are required' });
+    res.status(400).json({ error: 'ID and Password are required' });
     return;
   }
-  if (!verifyAdminCredentials(username, password)) {
-    res.status(401).json({ error: 'Invalid Admin ID or Password' });
+  if (verifyAdminCredentials(username, password)) {
+    const token = createStaffToken({ username, role: 'admin' });
+    res.json({
+      ok: true,
+      token,
+      username,
+      role: 'admin',
+      managementId: null,
+      managementName: null,
+      displayName: 'Super Admin',
+    });
     return;
   }
-  const token = createAdminToken(username);
-  res.json({ ok: true, token, username });
+  const host = verifyHostCredentials(username, password);
+  if (host) {
+    const mgmt = getManagementById(host.managementId);
+    const token = createStaffToken({
+      username: host.username,
+      role: 'host',
+      managementId: host.managementId,
+      hostId: host.id,
+      displayName: host.displayName,
+    });
+    res.json({
+      ok: true,
+      token,
+      username: host.username,
+      role: 'host',
+      managementId: host.managementId,
+      managementName: mgmt?.name || 'Management',
+      displayName: host.displayName,
+    });
+    return;
+  }
+  res.status(401).json({ error: 'Invalid ID or Password' });
 });
 
 app.get('/api/admin/session', (req, res) => {
-  const verified = verifyAdminToken(extractAdminToken(req));
-  res.json({ authenticated: Boolean(verified), username: verified?.username ?? null });
+  const staff = getRequestStaff(req);
+  if (!staff) {
+    res.json({
+      authenticated: false,
+      username: null,
+      role: null,
+      managementId: null,
+      managementName: null,
+      displayName: null,
+    });
+    return;
+  }
+  const mgmt = staff.managementId ? getManagementById(staff.managementId) : null;
+  res.json({
+    authenticated: true,
+    username: staff.username,
+    role: staff.role,
+    managementId: staff.managementId ?? null,
+    managementName: mgmt?.name ?? null,
+    displayName: staff.displayName ?? (staff.role === 'admin' ? 'Super Admin' : staff.username),
+  });
+});
+
+// --- Managements & Hosts ---
+
+app.get('/api/managements', (req, res) => {
+  const staff = getRequestStaff(req);
+  const rows = db
+    .prepare(
+      `SELECT m.*,
+        (SELECT COUNT(*) FROM participants p WHERE p.managementId = m.id) AS memberCount,
+        (SELECT COUNT(*) FROM hosts h WHERE h.managementId = m.id) AS hostCount
+       FROM managements m
+       ORDER BY m.isDefault DESC, m.createdAt ASC`
+    )
+    .all() as Record<string, unknown>[];
+
+  if (staff?.role === 'admin') {
+    res.json(rows.map(rowToManagement));
+    return;
+  }
+  if (staff?.role === 'host' && staff.managementId) {
+    res.json(rows.filter((r) => String(r.id) === staff.managementId).map(rowToManagement));
+    return;
+  }
+  // Public callers only get basic management names/ids (never join codes)
+  res.json(
+    rows.map((r) => ({
+      id: String(r.id),
+      name: String(r.name),
+      description: r.description ? String(r.description) : '',
+      joinCode: '',
+      isDefault: Boolean(r.isDefault),
+      memberCount: Number(r.memberCount ?? 0),
+      createdAt: String(r.createdAt),
+    }))
+  );
+});
+
+app.post('/api/managements', requireAdmin, (req, res) => {
+  const name = String(req.body?.name ?? '').trim();
+  const description = String(req.body?.description ?? '').trim();
+  const rawCode = String(req.body?.joinCode ?? '').trim().toUpperCase();
+  if (!name) {
+    res.status(400).json({ error: 'Management name is required' });
+    return;
+  }
+  const dup = db.prepare('SELECT id FROM managements WHERE name = ? COLLATE NOCASE').get(name);
+  if (dup) {
+    res.status(409).json({ error: `Management "${name}" already exists` });
+    return;
+  }
+  let joinCode = rawCode || generateJoinCode(name);
+  let attempts = 0;
+  while (db.prepare('SELECT id FROM managements WHERE joinCode = ? COLLATE NOCASE').get(joinCode) && attempts < 10) {
+    joinCode = generateJoinCode(name);
+    attempts++;
+  }
+  const id = crypto.randomUUID();
+  const createdAt = new Date().toISOString();
+  db.prepare(
+    'INSERT INTO managements (id, name, description, joinCode, isDefault, createdAt) VALUES (?, ?, ?, ?, 0, ?)'
+  ).run(id, name, description, joinCode, createdAt);
+  broadcastLiveUpdate('managements');
+  res.status(201).json({ id, name, description, joinCode, isDefault: false, memberCount: 0, hostCount: 0, createdAt });
+});
+
+app.put('/api/managements/:id', requireAdmin, (req, res) => {
+  const existing = db.prepare('SELECT * FROM managements WHERE id = ?').get(req.params.id) as
+    | Record<string, unknown>
+    | undefined;
+  if (!existing) {
+    res.status(404).json({ error: 'Management not found' });
+    return;
+  }
+  const name = String(req.body?.name ?? existing.name).trim();
+  const description = req.body?.description !== undefined ? String(req.body.description).trim() : String(existing.description ?? '');
+  let joinCode = req.body?.joinCode !== undefined ? String(req.body.joinCode).trim().toUpperCase() : String(existing.joinCode);
+  if (req.body?.regenerateCode) {
+    joinCode = generateJoinCode(name);
+  }
+  if (!name || !joinCode) {
+    res.status(400).json({ error: 'Name and Join Code are required' });
+    return;
+  }
+  const dupName = db
+    .prepare('SELECT id FROM managements WHERE name = ? COLLATE NOCASE AND id != ?')
+    .get(name, req.params.id);
+  if (dupName) {
+    res.status(409).json({ error: `Another management named "${name}" already exists` });
+    return;
+  }
+  const dupCode = db
+    .prepare('SELECT id FROM managements WHERE joinCode = ? COLLATE NOCASE AND id != ?')
+    .get(joinCode, req.params.id);
+  if (dupCode) {
+    res.status(409).json({ error: `Join code "${joinCode}" is already in use` });
+    return;
+  }
+  db.prepare('UPDATE managements SET name = ?, description = ?, joinCode = ? WHERE id = ?').run(
+    name,
+    description,
+    joinCode,
+    req.params.id
+  );
+  broadcastLiveUpdate('managements');
+  res.json(getManagementById(String(req.params.id)));
+});
+
+app.delete('/api/managements/:id', requireAdmin, (req, res) => {
+  const existing = db.prepare('SELECT * FROM managements WHERE id = ?').get(req.params.id) as
+    | Record<string, unknown>
+    | undefined;
+  if (!existing) {
+    res.status(404).json({ error: 'Management not found' });
+    return;
+  }
+  if (existing.isDefault) {
+    res.status(400).json({ error: 'Default management cannot be deleted' });
+    return;
+  }
+  const memberCount = (
+    db.prepare('SELECT COUNT(*) as c FROM participants WHERE managementId = ?').get(req.params.id) as { c: number }
+  ).c;
+  if (memberCount > 0) {
+    res.status(400).json({ error: `Transfer all ${memberCount} member(s) before deleting this management.` });
+    return;
+  }
+  db.prepare('DELETE FROM managements WHERE id = ?').run(req.params.id);
+  broadcastLiveUpdate('managements');
+  res.json({ deleted: true });
+});
+
+app.get('/api/managements/:id/hosts', requireAdmin, (req, res) => {
+  const rows = db
+    .prepare('SELECT * FROM hosts WHERE managementId = ? ORDER BY createdAt ASC')
+    .all(req.params.id) as Record<string, unknown>[];
+  res.json(rows.map(rowToHost));
+});
+
+app.post('/api/managements/:id/hosts', requireAdmin, (req, res) => {
+  const mgmt = getManagementById(String(req.params.id));
+  if (!mgmt) {
+    res.status(404).json({ error: 'Management not found' });
+    return;
+  }
+  const username = String(req.body?.username ?? '').trim();
+  const password = String(req.body?.password ?? '');
+  const displayName = String(req.body?.displayName ?? '').trim() || username;
+  if (!username || !password) {
+    res.status(400).json({ error: 'Host username and password are required' });
+    return;
+  }
+  if (password.length < 4) {
+    res.status(400).json({ error: 'Password must be at least 4 characters' });
+    return;
+  }
+  const adminUser = getCachedSettings().adminUsername;
+  if (username.toLowerCase() === adminUser.toLowerCase()) {
+    res.status(409).json({ error: 'Username is reserved for Admin' });
+    return;
+  }
+  const dup = db.prepare('SELECT id FROM hosts WHERE username = ? COLLATE NOCASE').get(username);
+  if (dup) {
+    res.status(409).json({ error: `Host username "${username}" already exists` });
+    return;
+  }
+  const id = crypto.randomUUID();
+  const createdAt = new Date().toISOString();
+  db.prepare(
+    'INSERT INTO hosts (id, managementId, username, passwordHash, displayName, active, createdAt) VALUES (?, ?, ?, ?, ?, 1, ?)'
+  ).run(id, mgmt.id, username, hashPassword(password), displayName, createdAt);
+  broadcastLiveUpdate('managements');
+  res.status(201).json({ id, managementId: mgmt.id, username, displayName, active: true, createdAt });
+});
+
+app.put('/api/hosts/:hostId', requireAdmin, (req, res) => {
+  const existing = db.prepare('SELECT * FROM hosts WHERE id = ?').get(req.params.hostId) as
+    | Record<string, unknown>
+    | undefined;
+  if (!existing) {
+    res.status(404).json({ error: 'Host not found' });
+    return;
+  }
+  const displayName =
+    req.body?.displayName !== undefined ? String(req.body.displayName).trim() : String(existing.displayName ?? '');
+  const active = req.body?.active !== undefined ? (req.body.active ? 1 : 0) : Number(existing.active);
+  const newPassword = req.body?.password ? String(req.body.password) : '';
+  if (newPassword) {
+    if (newPassword.length < 4) {
+      res.status(400).json({ error: 'Password must be at least 4 characters' });
+      return;
+    }
+    db.prepare('UPDATE hosts SET displayName = ?, active = ?, passwordHash = ? WHERE id = ?').run(
+      displayName,
+      active,
+      hashPassword(newPassword),
+      req.params.hostId
+    );
+  } else {
+    db.prepare('UPDATE hosts SET displayName = ?, active = ? WHERE id = ?').run(displayName, active, req.params.hostId);
+  }
+  const updated = db.prepare('SELECT * FROM hosts WHERE id = ?').get(req.params.hostId) as Record<string, unknown>;
+  broadcastLiveUpdate('managements');
+  res.json(rowToHost(updated));
+});
+
+app.delete('/api/hosts/:hostId', requireAdmin, (req, res) => {
+  db.prepare('DELETE FROM hosts WHERE id = ?').run(req.params.hostId);
+  broadcastLiveUpdate('managements');
+  res.json({ deleted: true });
+});
+
+// --- Member User Auth, Google Sign-In, Mandatory Zion+Branch Onboarding & Waiting for Join ---
+
+function attachUserToManagement(userId: string, managementId: string): { user: UserAccount; participant: Participant } {
+  return withWriteTransaction(() => {
+    const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as Record<string, unknown> | undefined;
+    if (!userRow) throw new Error('User not found');
+    const mgmt = getManagementById(managementId);
+    if (!mgmt) throw new Error('Management not found');
+
+    const fullName = String(userRow.fullName).trim();
+    const zion = String(userRow.zion || 'Other').trim() || 'Other';
+    const branch = String(userRow.branch || '').trim();
+    const phone = String(userRow.phone || '').trim();
+    ensureZionExists(zion);
+
+    // Check if user already has a linked participant
+    let participantId = userRow.participantId ? String(userRow.participantId) : '';
+    const existingById = participantId
+      ? (db.prepare('SELECT * FROM participants WHERE id = ?').get(participantId) as Record<string, unknown> | undefined)
+      : undefined;
+
+    let participantRow: Record<string, unknown>;
+    if (existingById) {
+      db.prepare(
+        "UPDATE participants SET managementId = ?, zion = ?, branch = ?, phone = ?, userId = ?, active = 1, approvalStatus = 'approved' WHERE id = ?"
+      ).run(managementId, zion, branch, phone, userId, participantId);
+      db.prepare('UPDATE submissions SET managementId = ?, zion = ? WHERE participantId = ?').run(
+        managementId,
+        zion,
+        participantId
+      );
+      participantRow = db.prepare('SELECT * FROM participants WHERE id = ?').get(participantId) as Record<string, unknown>;
+    } else {
+      // Avoid name collision by matching existing participant or appending short suffix
+      const byName = db.prepare('SELECT * FROM participants WHERE fullName = ? COLLATE NOCASE').get(fullName) as
+        | Record<string, unknown>
+        | undefined;
+      if (byName && !byName.userId) {
+        participantId = String(byName.id);
+        db.prepare(
+          "UPDATE participants SET managementId = ?, zion = ?, branch = ?, phone = ?, userId = ?, active = 1, approvalStatus = 'approved' WHERE id = ?"
+        ).run(managementId, zion, branch, phone, userId, participantId);
+        db.prepare('UPDATE submissions SET managementId = ?, zion = ? WHERE participantId = ?').run(
+          managementId,
+          zion,
+          participantId
+        );
+        participantRow = db.prepare('SELECT * FROM participants WHERE id = ?').get(participantId) as Record<string, unknown>;
+      } else {
+        const finalName = byName ? `${fullName} (${String(userRow.email).split('@')[0]})` : fullName;
+        participantId = crypto.randomUUID();
+        const memberCode = getNextMemberCode(zion).memberCode;
+        const createdAt = new Date().toISOString();
+        db.prepare(
+          'INSERT INTO participants (id, fullName, zion, branch, memberCode, phone, managementId, userId, active, approvalStatus, appliedViaLink, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 1, ?)'
+        ).run(participantId, finalName, zion, branch, memberCode, phone, managementId, userId, 'approved', createdAt);
+        participantRow = db.prepare('SELECT * FROM participants WHERE id = ?').get(participantId) as Record<string, unknown>;
+      }
+    }
+
+    const now = new Date().toISOString();
+    db.prepare("UPDATE users SET managementId = ?, participantId = ?, status = 'joined', updatedAt = ? WHERE id = ?").run(
+      managementId,
+      participantId,
+      now,
+      userId
+    );
+    const updatedUser = getUserWithDetails(userId)!;
+    return { user: updatedUser, participant: rowToParticipant(participantRow) };
+  });
+}
+
+app.get('/api/auth/config', (_req, res) => {
+  const s = getCachedSettings();
+  res.json({ googleClientId: s.googleClientId || null });
+});
+
+app.post('/api/auth/signup', (req, res) => {
+  const fullName = String(req.body?.fullName ?? '').trim();
+  const email = String(req.body?.email ?? '').trim().toLowerCase();
+  const password = String(req.body?.password ?? '');
+
+  if (!fullName || !email || !password) {
+    res.status(400).json({ error: 'Full Name, Email, and Password are required' });
+    return;
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    res.status(400).json({ error: 'Please enter a valid email address' });
+    return;
+  }
+  if (password.length < 6) {
+    res.status(400).json({ error: 'Password must be at least 6 characters' });
+    return;
+  }
+  const dup = db.prepare('SELECT id FROM users WHERE email = ? COLLATE NOCASE').get(email);
+  if (dup) {
+    res.status(409).json({ error: 'An account with this email already exists. Please login instead.' });
+    return;
+  }
+
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  db.prepare(
+    "INSERT INTO users (id, email, passwordHash, googleSub, fullName, zion, branch, phone, managementId, participantId, status, createdAt, updatedAt) VALUES (?, ?, ?, '', ?, '', '', '', '', '', 'onboarding', ?, ?)"
+  ).run(id, email, hashPassword(password), fullName, now, now);
+
+  const token = createUserToken(id);
+  const user = getUserWithDetails(id)!;
+  broadcastLiveUpdate('managements');
+  res.status(201).json({ ok: true, token, user });
+});
+
+app.post('/api/auth/login', (req, res) => {
+  const email = String(req.body?.email ?? '').trim().toLowerCase();
+  const password = String(req.body?.password ?? '');
+  if (!email || !password) {
+    res.status(400).json({ error: 'Email and Password are required' });
+    return;
+  }
+  const row = db.prepare('SELECT * FROM users WHERE email = ? COLLATE NOCASE').get(email) as
+    | Record<string, unknown>
+    | undefined;
+  if (!row || !row.passwordHash) {
+    res.status(401).json({ error: 'Invalid email or password (if you used Google Sign-In, click Continue with Google).' });
+    return;
+  }
+  if (!verifyPassword(password, String(row.passwordHash))) {
+    res.status(401).json({ error: 'Invalid email or password' });
+    return;
+  }
+  const id = String(row.id);
+  const token = createUserToken(id);
+  res.json({ ok: true, token, user: getUserWithDetails(id)! });
+});
+
+app.post('/api/auth/google', async (req, res) => {
+  const credential = String(req.body?.credential ?? '').trim();
+  const clientId = (getCachedSettings().googleClientId || '').trim();
+  if (!clientId) {
+    res.status(400).json({ error: 'Google Sign-In is not configured yet. Please ask Admin to set Google Client ID in Settings.' });
+    return;
+  }
+  if (!credential) {
+    res.status(400).json({ error: 'Missing Google credential' });
+    return;
+  }
+  try {
+    const verifyRes = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`);
+    if (!verifyRes.ok) {
+      res.status(401).json({ error: 'Invalid Google sign-in token' });
+      return;
+    }
+    const info = (await verifyRes.json()) as {
+      aud?: string;
+      sub?: string;
+      email?: string;
+      email_verified?: string | boolean;
+      name?: string;
+    };
+    if (info.aud !== clientId) {
+      res.status(401).json({ error: 'Google token audience mismatch' });
+      return;
+    }
+    if (!info.email || (info.email_verified !== 'true' && info.email_verified !== true)) {
+      res.status(401).json({ error: 'Google email is not verified' });
+      return;
+    }
+
+    const email = info.email.toLowerCase();
+    const googleSub = String(info.sub || '');
+    const fullName = String(info.name || email.split('@')[0]).trim();
+    const existing = db.prepare('SELECT id FROM users WHERE email = ? COLLATE NOCASE').get(email) as
+      | { id: string }
+      | undefined;
+
+    let userId: string;
+    const now = new Date().toISOString();
+    if (existing) {
+      userId = existing.id;
+      db.prepare('UPDATE users SET googleSub = ?, updatedAt = ? WHERE id = ?').run(googleSub, now, userId);
+    } else {
+      userId = crypto.randomUUID();
+      db.prepare(
+        "INSERT INTO users (id, email, passwordHash, googleSub, fullName, zion, branch, phone, managementId, participantId, status, createdAt, updatedAt) VALUES (?, ?, '', ?, ?, '', '', '', '', '', 'onboarding', ?, ?)"
+      ).run(userId, email, googleSub, fullName, now, now);
+      broadcastLiveUpdate('managements');
+    }
+
+    const token = createUserToken(userId);
+    res.json({ ok: true, token, user: getUserWithDetails(userId)! });
+  } catch (err) {
+    console.error('[AUTH] Google verify error:', err);
+    res.status(500).json({ error: 'Could not verify Google sign-in right now. Please try again.' });
+  }
+});
+
+app.get('/api/auth/me', requireUser, (req, res) => {
+  const userId = (req as express.Request & { userId: string }).userId;
+  const user = getUserWithDetails(userId);
+  if (!user) {
+    res.status(404).json({ error: 'Account not found' });
+    return;
+  }
+  res.json({ user });
+});
+
+app.post('/api/auth/onboarding', requireUser, (req, res) => {
+  const userId = (req as express.Request & { userId: string }).userId;
+  const zion = String(req.body?.zion ?? '').trim();
+  const branch = String(req.body?.branch ?? '').trim();
+  const phone = String(req.body?.phone ?? '').trim();
+  if (!zion || !branch) {
+    res.status(400).json({ error: 'Both Zion and Branch are required.' });
+    return;
+  }
+  const existing = db.prepare('SELECT status, participantId FROM users WHERE id = ?').get(userId) as
+    | { status: string; participantId?: string }
+    | undefined;
+  if (!existing) {
+    res.status(404).json({ error: 'Account not found' });
+    return;
+  }
+  ensureZionExists(zion);
+  const nextStatus = existing.status === 'joined' ? 'joined' : 'waiting';
+  const now = new Date().toISOString();
+  db.prepare('UPDATE users SET zion = ?, branch = ?, phone = ?, status = ?, updatedAt = ? WHERE id = ?').run(
+    zion,
+    branch,
+    phone,
+    nextStatus,
+    now,
+    userId
+  );
+  if (existing.participantId) {
+    db.prepare('UPDATE participants SET zion = ?, branch = ?, phone = ? WHERE id = ?').run(
+      zion,
+      branch,
+      phone,
+      existing.participantId
+    );
+    db.prepare('UPDATE submissions SET zion = ? WHERE participantId = ?').run(zion, existing.participantId);
+    broadcastLiveUpdate('participants');
+  }
+  broadcastLiveUpdate('managements');
+  res.json({ user: getUserWithDetails(userId)! });
+});
+
+app.post('/api/auth/join-code', requireUser, (req, res) => {
+  const userId = (req as express.Request & { userId: string }).userId;
+  const joinCode = String(req.body?.joinCode ?? '').trim().toUpperCase();
+  if (!joinCode) {
+    res.status(400).json({ error: 'Please enter a Management Join Code' });
+    return;
+  }
+  const current = getUserWithDetails(userId);
+  if (!current) {
+    res.status(404).json({ error: 'Account not found' });
+    return;
+  }
+  if (!current.zion || !current.branch) {
+    res.status(400).json({ error: 'Please fill in both Zion and Branch first.' });
+    return;
+  }
+  const mgmt = db
+    .prepare('SELECT id, name FROM managements WHERE joinCode = ? COLLATE NOCASE')
+    .get(joinCode) as { id: string; name: string } | undefined;
+  if (!mgmt) {
+    res.status(404).json({ error: 'Invalid join code. Please check with your Host or wait for Admin to assign you.' });
+    return;
+  }
+  const result = attachUserToManagement(userId, mgmt.id);
+  broadcastLiveUpdate('participants');
+  broadcastLiveUpdate('managements');
+  res.json({ ok: true, user: result.user, participant: result.participant });
+});
+
+app.post('/api/auth/request-wait', requireUser, (req, res) => {
+  const userId = (req as express.Request & { userId: string }).userId;
+  const current = getUserWithDetails(userId);
+  if (!current) {
+    res.status(404).json({ error: 'Account not found' });
+    return;
+  }
+  if (!current.zion || !current.branch) {
+    res.status(400).json({ error: 'Please fill in both Zion and Branch first.' });
+    return;
+  }
+  if (current.status !== 'joined') {
+    db.prepare("UPDATE users SET status = 'waiting', updatedAt = ? WHERE id = ?").run(new Date().toISOString(), userId);
+  }
+  broadcastLiveUpdate('managements');
+  res.json({ ok: true, user: getUserWithDetails(userId)! });
+});
+
+// Admin Waiting for Join queue
+app.get('/api/admin/waiting-users', requireAdmin, (_req, res) => {
+  const rows = db
+    .prepare(
+      `SELECT u.* FROM users u
+       WHERE u.status != 'joined' OR u.managementId IS NULL OR u.managementId = ''
+       ORDER BY u.createdAt DESC`
+    )
+    .all() as Record<string, unknown>[];
+  res.json(rows.map(rowToUser));
+});
+
+app.post('/api/admin/waiting-users/:userId/assign', requireAdmin, (req, res) => {
+  const managementId = String(req.body?.managementId ?? '').trim();
+  if (!managementId) {
+    res.status(400).json({ error: 'Please select a Management' });
+    return;
+  }
+  try {
+    const result = attachUserToManagement(String(req.params.userId), managementId);
+    broadcastLiveUpdate('participants');
+    broadcastLiveUpdate('managements');
+    res.json({ ok: true, user: result.user, participant: result.participant });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to assign user' });
+  }
+});
+
+app.delete('/api/admin/waiting-users/:userId', requireAdmin, (req, res) => {
+  db.prepare('DELETE FROM users WHERE id = ?').run(req.params.userId);
+  broadcastLiveUpdate('managements');
+  res.json({ deleted: true });
+});
+
+// Logged-in user: edit their display name (syncs linked participant & past submissions immediately)
+app.put('/api/auth/profile', requireUser, (req, res) => {
+  const userId = (req as express.Request & { userId: string }).userId;
+  const fullName = String(req.body?.fullName ?? '').trim();
+  if (!fullName) {
+    res.status(400).json({ error: 'Name cannot be empty' });
+    return;
+  }
+  const existing = db.prepare('SELECT id, participantId FROM users WHERE id = ?').get(userId) as
+    | { id: string; participantId?: string }
+    | undefined;
+  if (!existing) {
+    res.status(404).json({ error: 'Account not found' });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  try {
+    withWriteTransaction(() => {
+      db.prepare('UPDATE users SET fullName = ?, updatedAt = ? WHERE id = ?').run(fullName, now, userId);
+      if (existing.participantId) {
+        const dup = db
+          .prepare('SELECT id FROM participants WHERE fullName = ? COLLATE NOCASE AND id != ?')
+          .get(fullName, existing.participantId);
+        if (dup) {
+          throw new Error(`Another member named "${fullName}" already exists. Please use a slightly different name.`);
+        }
+        db.prepare('UPDATE participants SET fullName = ? WHERE id = ?').run(fullName, existing.participantId);
+        db.prepare('UPDATE submissions SET participantName = ? WHERE participantId = ?').run(
+          fullName,
+          existing.participantId
+        );
+      }
+    });
+  } catch (err) {
+    res.status(409).json({ error: err instanceof Error ? err.message : 'Could not update name' });
+    return;
+  }
+
+  if (existing.participantId) {
+    broadcastLiveUpdate('participants');
+    broadcastLiveUpdate('submissions');
+  }
+  broadcastLiveUpdate('managements');
+  res.json({ ok: true, user: getUserWithDetails(userId)! });
+});
+
+// List existing unclaimed participant names so logging-in users can pick the name they used before
+app.get('/api/auth/unclaimed-participants', (_req, res) => {
+  const rows = db
+    .prepare(
+      `SELECT p.id, p.fullName, p.zion, p.memberCode, p.managementId,
+        (SELECT COUNT(*) FROM submissions s WHERE s.participantId = p.id) AS submissionCount
+       FROM participants p
+       WHERE (p.userId IS NULL OR p.userId = '')
+         AND p.approvalStatus = 'approved'
+       ORDER BY p.fullName COLLATE NOCASE ASC`
+    )
+    .all() as Record<string, unknown>[];
+  res.json(
+    rows.map((r) => ({
+      id: String(r.id),
+      fullName: String(r.fullName),
+      zion: String(r.zion),
+      memberCode: r.memberCode ? String(r.memberCode) : '',
+      managementId: r.managementId ? String(r.managementId) : DEFAULT_MANAGEMENT_ID,
+      submissionCount: Number(r.submissionCount ?? 0),
+    }))
+  );
+});
+
+// User submits a request to claim/merge an old participant record
+app.post('/api/auth/claim-participant', requireUser, (req, res) => {
+  const userId = (req as express.Request & { userId: string }).userId;
+  const participantId = String(req.body?.participantId ?? '').trim();
+  const now = new Date().toISOString();
+
+  if (!participantId) {
+    // Allow clearing/cancelling a pending claim
+    db.prepare("UPDATE users SET claimedParticipantId = '', claimStatus = 'none', updatedAt = ? WHERE id = ?").run(
+      now,
+      userId
+    );
+    broadcastLiveUpdate('managements');
+    res.json({ ok: true, user: getUserWithDetails(userId)! });
+    return;
+  }
+
+  const target = db.prepare('SELECT id, userId FROM participants WHERE id = ?').get(participantId) as
+    | { id: string; userId?: string }
+    | undefined;
+  if (!target) {
+    res.status(404).json({ error: 'Selected name not found' });
+    return;
+  }
+  if (target.userId && target.userId !== userId) {
+    res.status(409).json({ error: 'That name is already linked to another account.' });
+    return;
+  }
+
+  db.prepare(
+    "UPDATE users SET claimedParticipantId = ?, claimStatus = 'pending', updatedAt = ? WHERE id = ?"
+  ).run(participantId, now, userId);
+  broadcastLiveUpdate('managements');
+  res.json({ ok: true, user: getUserWithDetails(userId)! });
+});
+
+// Admin: list all pending name claim requests
+app.get('/api/admin/claim-requests', requireAdmin, (_req, res) => {
+  const rows = db
+    .prepare(
+      `SELECT u.*,
+        m.name AS managementName,
+        cp.fullName AS claimedParticipantName,
+        cp.zion AS claimedParticipantZion,
+        cp.memberCode AS claimedParticipantCode,
+        (SELECT COUNT(*) FROM submissions s WHERE s.participantId = u.claimedParticipantId) AS claimedParticipantSubmissions
+       FROM users u
+       LEFT JOIN managements m ON m.id = u.managementId
+       LEFT JOIN participants cp ON cp.id = u.claimedParticipantId
+       WHERE u.claimStatus = 'pending' AND u.claimedParticipantId != ''
+       ORDER BY u.updatedAt DESC`
+    )
+    .all() as Record<string, unknown>[];
+  res.json(rows.map(rowToUser));
+});
+
+// Admin: approve claim -> merge old participant data to logged-in user & replace old name with user's name
+app.post('/api/admin/claim-requests/:userId/approve', requireAdmin, (req, res) => {
+  const userId = String(req.params.userId);
+  try {
+    const out = withWriteTransaction(() => {
+      const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as
+        | Record<string, unknown>
+        | undefined;
+      if (!userRow) throw new Error('User not found');
+      const claimedId = String(userRow.claimedParticipantId ?? '').trim();
+      if (!claimedId) throw new Error('No pending name claim for this user');
+
+      const oldPart = db.prepare('SELECT * FROM participants WHERE id = ?').get(claimedId) as
+        | Record<string, unknown>
+        | undefined;
+      if (!oldPart) throw new Error('Old participant record no longer exists');
+      if (oldPart.userId && String(oldPart.userId) !== userId) {
+        throw new Error('This participant is already linked to another user');
+      }
+
+      const newFullName = String(userRow.fullName).trim();
+      const newZion = String(userRow.zion || oldPart.zion || 'Other').trim();
+      const newBranch = String(userRow.branch || oldPart.branch || '').trim();
+      const newPhone = String(userRow.phone || oldPart.phone || '').trim();
+      const targetMgmtId = String(oldPart.managementId || DEFAULT_MANAGEMENT_ID);
+
+      // Handle rare duplicate name conflict with another participant row
+      let finalName = newFullName;
+      const dup = db
+        .prepare('SELECT id FROM participants WHERE fullName = ? COLLATE NOCASE AND id != ?')
+        .get(finalName, claimedId);
+      if (dup) {
+        finalName = `${newFullName} (${String(userRow.email).split('@')[0]})`;
+      }
+
+      ensureZionExists(newZion);
+
+      // If user already had a separate empty participant record created earlier, remove it cleanly
+      const prevParticipantId = userRow.participantId ? String(userRow.participantId) : '';
+      if (prevParticipantId && prevParticipantId !== claimedId) {
+        db.prepare('UPDATE submissions SET participantId = ?, managementId = ? WHERE participantId = ?').run(
+          claimedId,
+          targetMgmtId,
+          prevParticipantId
+        );
+        db.prepare('DELETE FROM participants WHERE id = ?').run(prevParticipantId);
+      }
+
+      // Replace old name with logged-in user's name & link userId (keeps ALL scores & memberCode!)
+      db.prepare(
+        "UPDATE participants SET fullName = ?, zion = ?, branch = ?, phone = ?, userId = ?, active = 1, approvalStatus = 'approved' WHERE id = ?"
+      ).run(finalName, newZion, newBranch, newPhone, userId, claimedId);
+
+      // Replace participantName in all past submissions so results & scoreboard show the new name
+      const subRes = db
+        .prepare('UPDATE submissions SET participantName = ?, zion = ?, managementId = ? WHERE participantId = ?')
+        .run(finalName, newZion, targetMgmtId, claimedId);
+
+      const now = new Date().toISOString();
+      db.prepare(
+        "UPDATE users SET fullName = ?, participantId = ?, managementId = ?, status = 'joined', claimedParticipantId = '', claimStatus = 'approved', updatedAt = ? WHERE id = ?"
+      ).run(finalName, claimedId, targetMgmtId, now, userId);
+
+      return {
+        mergedSubmissions: Number(subRes.changes),
+        oldName: String(oldPart.fullName),
+        newName: finalName,
+      };
+    });
+
+    broadcastLiveUpdate('participants');
+    broadcastLiveUpdate('submissions');
+    broadcastLiveUpdate('managements');
+    res.json({ ok: true, ...out, user: getUserWithDetails(userId)! });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Could not approve claim' });
+  }
+});
+
+// Admin: reject claim request (leaves old participant untouched)
+app.post('/api/admin/claim-requests/:userId/reject', requireAdmin, (req, res) => {
+  const now = new Date().toISOString();
+  db.prepare(
+    "UPDATE users SET claimedParticipantId = '', claimStatus = 'rejected', updatedAt = ? WHERE id = ?"
+  ).run(now, req.params.userId);
+  broadcastLiveUpdate('managements');
+  res.json({ ok: true });
 });
 
 app.get('/api/settings', (_req, res) => {
@@ -548,6 +1480,16 @@ app.get('/api/participants/next-id', (req, res) => {
 
 app.get('/api/participants', (req, res) => {
   const onlyActive = req.query.activeOnly === 'true';
+  const staff = getRequestStaff(req);
+  const requestedMgmt = req.query.managementId ? String(req.query.managementId).trim() : '';
+  const effectiveMgmt =
+    staff?.role === 'host' && staff.managementId
+      ? staff.managementId
+      : requestedMgmt && requestedMgmt !== 'ALL'
+        ? requestedMgmt
+        : '';
+
+  let list: Participant[];
   if (onlyActive) {
     if (!cache.participantsActive) {
       const rows = db
@@ -555,22 +1497,33 @@ app.get('/api/participants', (req, res) => {
         .all() as Record<string, unknown>[];
       cache.participantsActive = rows.map(rowToParticipant);
     }
-    res.json(cache.participantsActive);
-    return;
+    list = cache.participantsActive;
+  } else {
+    if (!cache.participantsAll) {
+      const rows = db.prepare('SELECT * FROM participants ORDER BY fullName COLLATE NOCASE ASC').all() as Record<string, unknown>[];
+      cache.participantsAll = rows.map(rowToParticipant);
+    }
+    list = cache.participantsAll;
   }
-  if (!cache.participantsAll) {
-    const rows = db.prepare('SELECT * FROM participants ORDER BY fullName COLLATE NOCASE ASC').all() as Record<string, unknown>[];
-    cache.participantsAll = rows.map(rowToParticipant);
+
+  if (effectiveMgmt) {
+    list = list.filter((p) => (p.managementId || DEFAULT_MANAGEMENT_ID) === effectiveMgmt);
   }
-  res.json(cache.participantsAll);
+  res.json(list);
 });
 
-app.post('/api/participants', requireAdmin, (req, res) => {
+app.post('/api/participants', requireStaff, (req, res) => {
+  const staff = getRequestStaff(req)!;
   const fullName = String(req.body?.fullName ?? '').trim();
   const zion = String(req.body?.zion ?? '').trim();
+  const branch = String(req.body?.branch ?? '').trim();
   const rawMemberCode = String(req.body?.memberCode ?? '').trim();
   const phone = String(req.body?.phone ?? '').trim();
   const active = req.body?.active !== false;
+  const managementId =
+    staff.role === 'host' && staff.managementId
+      ? staff.managementId
+      : String(req.body?.managementId ?? '').trim() || getDefaultManagementId();
 
   if (!fullName) {
     res.status(400).json({ error: 'Full Name is required' });
@@ -594,8 +1547,10 @@ app.post('/api/participants', requireAdmin, (req, res) => {
     id: crypto.randomUUID(),
     fullName,
     zion,
+    branch,
     memberCode,
     phone,
+    managementId,
     active,
     approvalStatus: 'approved',
     appliedViaLink: false,
@@ -603,13 +1558,15 @@ app.post('/api/participants', requireAdmin, (req, res) => {
   };
 
   db.prepare(
-    'INSERT INTO participants (id, fullName, zion, memberCode, phone, active, approvalStatus, appliedViaLink, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    'INSERT INTO participants (id, fullName, zion, branch, memberCode, phone, managementId, active, approvalStatus, appliedViaLink, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
   ).run(
     participant.id,
     participant.fullName,
     participant.zion,
+    participant.branch ?? '',
     participant.memberCode ?? '',
     participant.phone ?? '',
+    participant.managementId ?? DEFAULT_MANAGEMENT_ID,
     participant.active ? 1 : 0,
     'approved',
     0,
@@ -617,6 +1574,7 @@ app.post('/api/participants', requireAdmin, (req, res) => {
   );
 
   broadcastLiveUpdate('participants');
+  broadcastLiveUpdate('managements');
   res.status(201).json(participant);
 });
 
@@ -685,18 +1643,29 @@ app.post('/api/participants/apply', (req, res) => {
   res.status(201).json({ participant, requireApproval });
 });
 
-app.post('/api/participants/approve-all', requireAdmin, (_req, res) => {
-  const info = db
-    .prepare("UPDATE participants SET approvalStatus = 'approved', active = 1 WHERE approvalStatus = 'pending'")
-    .run();
+app.post('/api/participants/approve-all', requireStaff, (req, res) => {
+  const staff = getRequestStaff(req)!;
+  const info =
+    staff.role === 'host' && staff.managementId
+      ? db
+          .prepare("UPDATE participants SET approvalStatus = 'approved', active = 1 WHERE approvalStatus = 'pending' AND managementId = ?")
+          .run(staff.managementId)
+      : db.prepare("UPDATE participants SET approvalStatus = 'approved', active = 1 WHERE approvalStatus = 'pending'").run();
   broadcastLiveUpdate('participants');
   res.json({ approvedCount: Number(info.changes) });
 });
 
-app.post('/api/participants/:id/approve', requireAdmin, (req, res) => {
-  const existing = db.prepare('SELECT * FROM participants WHERE id = ?').get(req.params.id);
+app.post('/api/participants/:id/approve', requireStaff, (req, res) => {
+  const staff = getRequestStaff(req)!;
+  const existing = db.prepare('SELECT * FROM participants WHERE id = ?').get(req.params.id) as
+    | Record<string, unknown>
+    | undefined;
   if (!existing) {
     res.status(404).json({ error: 'Participant not found' });
+    return;
+  }
+  if (staff.role === 'host' && String(existing.managementId) !== staff.managementId) {
+    res.status(403).json({ error: 'You can only manage members in your own management.' });
     return;
   }
   db.prepare("UPDATE participants SET approvalStatus = 'approved', active = 1 WHERE id = ?").run(req.params.id);
@@ -705,26 +1674,88 @@ app.post('/api/participants/:id/approve', requireAdmin, (req, res) => {
   res.json(rowToParticipant(updated));
 });
 
-app.post('/api/participants/:id/reject', requireAdmin, (req, res) => {
-  const existing = db.prepare('SELECT * FROM participants WHERE id = ?').get(req.params.id);
+app.post('/api/participants/:id/reject', requireStaff, (req, res) => {
+  const staff = getRequestStaff(req)!;
+  const existing = db.prepare('SELECT * FROM participants WHERE id = ?').get(req.params.id) as
+    | Record<string, unknown>
+    | undefined;
   if (!existing) {
     res.status(404).json({ error: 'Participant not found' });
     return;
   }
+  if (staff.role === 'host' && String(existing.managementId) !== staff.managementId) {
+    res.status(403).json({ error: 'You can only manage members in your own management.' });
+    return;
+  }
   db.prepare('DELETE FROM participants WHERE id = ?').run(req.params.id);
   broadcastLiveUpdate('participants');
+  broadcastLiveUpdate('managements');
   res.json({ deleted: true });
 });
 
-app.post('/api/participants/bulk', requireAdmin, (req, res) => {
+// Super Admin: transfer member + ALL their submissions/scores to another management (zero data loss)
+app.post('/api/participants/:id/transfer', requireAdmin, (req, res) => {
+  const targetManagementId = String(req.body?.targetManagementId ?? '').trim();
+  if (!targetManagementId) {
+    res.status(400).json({ error: 'Target management is required' });
+    return;
+  }
+  const existing = db.prepare('SELECT * FROM participants WHERE id = ?').get(req.params.id) as
+    | Record<string, unknown>
+    | undefined;
+  if (!existing) {
+    res.status(404).json({ error: 'Participant not found' });
+    return;
+  }
+  const targetMgmt = getManagementById(targetManagementId);
+  if (!targetMgmt) {
+    res.status(404).json({ error: 'Target management not found' });
+    return;
+  }
+
+  let movedSubmissions = 0;
+  withWriteTransaction(() => {
+    db.prepare('UPDATE participants SET managementId = ? WHERE id = ?').run(targetManagementId, req.params.id);
+    const subRes = db
+      .prepare('UPDATE submissions SET managementId = ? WHERE participantId = ?')
+      .run(targetManagementId, req.params.id);
+    movedSubmissions = Number(subRes.changes);
+    if (existing.userId) {
+      db.prepare('UPDATE users SET managementId = ?, updatedAt = ? WHERE id = ?').run(
+        targetManagementId,
+        new Date().toISOString(),
+        String(existing.userId)
+      );
+    }
+  });
+
+  const updated = db.prepare('SELECT * FROM participants WHERE id = ?').get(req.params.id) as Record<string, unknown>;
+  broadcastLiveUpdate('participants');
+  broadcastLiveUpdate('submissions');
+  broadcastLiveUpdate('managements');
+  res.json({
+    ok: true,
+    participant: rowToParticipant(updated),
+    movedSubmissions,
+    targetManagement: targetMgmt,
+  });
+});
+
+app.post('/api/participants/bulk', requireStaff, (req, res) => {
+  const staff = getRequestStaff(req)!;
   const entries = Array.isArray(req.body?.entries) ? req.body.entries : [];
   const defaultZion = String(req.body?.defaultZion ?? 'Zion Central').trim() || 'Zion Central';
+  const managementId =
+    staff.role === 'host' && staff.managementId
+      ? staff.managementId
+      : String(req.body?.managementId ?? '').trim() || getDefaultManagementId();
   const added: Participant[] = [];
   const skipped: string[] = [];
 
   for (const entry of entries) {
     const fullName = String(entry?.fullName ?? '').trim();
     const zion = String(entry?.zion ?? defaultZion).trim() || defaultZion;
+    const branch = String(entry?.branch ?? '').trim();
     const rawCode = String(entry?.memberCode ?? '').trim();
     const phone = String(entry?.phone ?? '').trim();
     if (!fullName) continue;
@@ -741,26 +1772,30 @@ app.post('/api/participants/bulk', requireAdmin, (req, res) => {
       id: crypto.randomUUID(),
       fullName,
       zion,
+      branch,
       memberCode,
       phone,
+      managementId,
       active: true,
       approvalStatus: 'approved',
       appliedViaLink: false,
       createdAt: new Date().toISOString(),
     };
     db.prepare(
-      'INSERT INTO participants (id, fullName, zion, memberCode, phone, active, approvalStatus, appliedViaLink, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-    ).run(p.id, p.fullName, p.zion, p.memberCode ?? '', p.phone ?? '', 1, 'approved', 0, p.createdAt);
+      'INSERT INTO participants (id, fullName, zion, branch, memberCode, phone, managementId, active, approvalStatus, appliedViaLink, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(p.id, p.fullName, p.zion, p.branch ?? '', p.memberCode ?? '', p.phone ?? '', managementId, 1, 'approved', 0, p.createdAt);
     added.push(p);
   }
 
   if (added.length > 0) {
     broadcastLiveUpdate('participants');
+    broadcastLiveUpdate('managements');
   }
   res.status(201).json({ added, skipped });
 });
 
-app.put('/api/participants/:id', requireAdmin, (req, res) => {
+app.put('/api/participants/:id', requireStaff, (req, res) => {
+  const staff = getRequestStaff(req)!;
   const existing = db.prepare('SELECT * FROM participants WHERE id = ?').get(req.params.id) as
     | Record<string, unknown>
     | undefined;
@@ -768,9 +1803,14 @@ app.put('/api/participants/:id', requireAdmin, (req, res) => {
     res.status(404).json({ error: 'Participant not found' });
     return;
   }
+  if (staff.role === 'host' && String(existing.managementId) !== staff.managementId) {
+    res.status(403).json({ error: 'You can only edit members in your own management.' });
+    return;
+  }
 
   const fullName = String(req.body?.fullName ?? existing.fullName).trim();
   const zion = String(req.body?.zion ?? existing.zion).trim();
+  const branch = req.body?.branch !== undefined ? String(req.body.branch).trim() : String(existing.branch ?? '');
   const memberCode = String(req.body?.memberCode ?? existing.memberCode ?? '').trim();
   const phone = String(req.body?.phone ?? existing.phone ?? '').trim();
   const active = req.body?.active !== undefined ? Boolean(req.body.active) : Boolean(existing.active);
@@ -791,8 +1831,8 @@ app.put('/api/participants/:id', requireAdmin, (req, res) => {
   ensureZionExists(zion);
 
   db.prepare(
-    'UPDATE participants SET fullName = ?, zion = ?, memberCode = ?, phone = ?, active = ? WHERE id = ?'
-  ).run(fullName, zion, memberCode, phone, active ? 1 : 0, req.params.id);
+    'UPDATE participants SET fullName = ?, zion = ?, branch = ?, memberCode = ?, phone = ?, active = ? WHERE id = ?'
+  ).run(fullName, zion, branch, memberCode, phone, active ? 1 : 0, req.params.id);
 
   // Keep submissions display snapshot consistent so name/zion edits reflect in sheet
   db.prepare('UPDATE submissions SET participantName = ?, zion = ? WHERE participantId = ?').run(
@@ -806,9 +1846,22 @@ app.put('/api/participants/:id', requireAdmin, (req, res) => {
   res.json(rowToParticipant(updated));
 });
 
-app.delete('/api/participants/:id', requireAdmin, (req, res) => {
+app.delete('/api/participants/:id', requireStaff, (req, res) => {
+  const staff = getRequestStaff(req)!;
+  const existing = db.prepare('SELECT * FROM participants WHERE id = ?').get(req.params.id) as
+    | Record<string, unknown>
+    | undefined;
+  if (!existing) {
+    res.json({ deleted: true });
+    return;
+  }
+  if (staff.role === 'host' && String(existing.managementId) !== staff.managementId) {
+    res.status(403).json({ error: 'You can only delete members in your own management.' });
+    return;
+  }
   db.prepare('DELETE FROM participants WHERE id = ?').run(req.params.id);
   broadcastLiveUpdate('participants');
+  broadcastLiveUpdate('managements');
   res.json({ deleted: true });
 });
 
@@ -1313,8 +2366,8 @@ app.post('/api/exams/:id/submit', (req, res) => {
         `INSERT INTO submissions (
           id, examId, participantId, participantName, zion, answersJson,
           score, maxScore, percentage, passed, correctCount, totalQuestions,
-          startedAt, submittedAt, durationSeconds, clientSubmissionId
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          startedAt, submittedAt, durationSeconds, clientSubmissionId, managementId
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         submissionId,
         exam.id,
@@ -1331,7 +2384,8 @@ app.post('/api/exams/:id/submit', (req, res) => {
         startedAt,
         submittedAt,
         durationSeconds,
-        clientSubmissionId
+        clientSubmissionId,
+        participant.managementId || DEFAULT_MANAGEMENT_ID
       );
 
       return { inserted: true as const };
@@ -1711,6 +2765,7 @@ function buildScoreMatrix(query: {
   zion?: string;
   search?: string;
   examId?: string;
+  managementId?: string;
   includeInactive?: string;
   isAdmin?: boolean;
 }): ScoreMatrixResponse {
@@ -1737,15 +2792,18 @@ function buildScoreMatrix(query: {
 
   const searchTerm = (query.search ?? '').trim().toLowerCase();
   const zionFilter = query.zion && query.zion !== 'ALL' ? query.zion : null;
+  const mgmtFilter = query.managementId && query.managementId !== 'ALL' ? query.managementId : null;
   const includeInactive = query.includeInactive === 'true';
 
   const participants = participantsRaw.map(rowToParticipant).filter((p) => {
     if (!includeInactive && !p.active) return false;
+    if (mgmtFilter && (p.managementId || DEFAULT_MANAGEMENT_ID) !== mgmtFilter) return false;
     if (zionFilter && p.zion !== zionFilter) return false;
     if (
       searchTerm &&
       !p.fullName.toLowerCase().includes(searchTerm) &&
       !p.zion.toLowerCase().includes(searchTerm) &&
+      !(p.branch ?? '').toLowerCase().includes(searchTerm) &&
       !(p.memberCode ?? '').toLowerCase().includes(searchTerm)
     ) {
       return false;
@@ -1912,6 +2970,9 @@ function buildScoreMatrix(query: {
 }
 
 app.get('/api/scoreboard', (req, res) => {
+  const staff = getRequestStaff(req);
+  const requestedMgmt = req.query.managementId ? String(req.query.managementId) : undefined;
+  const effectiveMgmt = staff?.role === 'host' && staff.managementId ? staff.managementId : requestedMgmt;
   const matrix = buildScoreMatrix({
     filterMode: req.query.filterMode ? String(req.query.filterMode) : 'all',
     date: req.query.date ? String(req.query.date) : undefined,
@@ -1922,13 +2983,17 @@ app.get('/api/scoreboard', (req, res) => {
     zion: req.query.zion ? String(req.query.zion) : undefined,
     search: req.query.search ? String(req.query.search) : undefined,
     examId: req.query.examId ? String(req.query.examId) : undefined,
+    managementId: effectiveMgmt,
     includeInactive: req.query.includeInactive ? String(req.query.includeInactive) : undefined,
-    isAdmin: req.query.isAdmin === 'true' && isRequestAdmin(req),
+    isAdmin: req.query.isAdmin === 'true' && isRequestStaff(req),
   });
   res.json(matrix);
 });
 
 app.get('/api/scoreboard/export', (req, res) => {
+  const staff = getRequestStaff(req);
+  const requestedMgmt = req.query.managementId ? String(req.query.managementId) : undefined;
+  const effectiveMgmt = staff?.role === 'host' && staff.managementId ? staff.managementId : requestedMgmt;
   const matrix = buildScoreMatrix({
     filterMode: req.query.filterMode ? String(req.query.filterMode) : 'all',
     date: req.query.date ? String(req.query.date) : undefined,
@@ -1939,6 +3004,7 @@ app.get('/api/scoreboard/export', (req, res) => {
     zion: req.query.zion ? String(req.query.zion) : undefined,
     search: req.query.search ? String(req.query.search) : undefined,
     examId: req.query.examId ? String(req.query.examId) : undefined,
+    managementId: effectiveMgmt,
   });
 
   const escapeCsv = (val: string | number) => {

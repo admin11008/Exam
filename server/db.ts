@@ -241,6 +241,45 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_submissions_participant ON submissions(participantId);
   CREATE INDEX IF NOT EXISTS idx_submissions_exam_participant ON submissions(examId, participantId);
   CREATE INDEX IF NOT EXISTS idx_submissions_submitted ON submissions(submittedAt DESC);
+  CREATE TABLE IF NOT EXISTS managements (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    description TEXT DEFAULT '',
+    joinCode TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    isDefault INTEGER NOT NULL DEFAULT 0,
+    createdAt TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS hosts (
+    id TEXT PRIMARY KEY,
+    managementId TEXT NOT NULL,
+    username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    passwordHash TEXT NOT NULL,
+    displayName TEXT DEFAULT '',
+    active INTEGER NOT NULL DEFAULT 1,
+    createdAt TEXT NOT NULL,
+    FOREIGN KEY (managementId) REFERENCES managements(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    passwordHash TEXT DEFAULT '',
+    googleSub TEXT DEFAULT '',
+    fullName TEXT NOT NULL,
+    zion TEXT DEFAULT '',
+    branch TEXT DEFAULT '',
+    phone TEXT DEFAULT '',
+    managementId TEXT DEFAULT '',
+    participantId TEXT DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'onboarding',
+    createdAt TEXT NOT NULL,
+    updatedAt TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_hosts_management ON hosts(managementId);
+  CREATE INDEX IF NOT EXISTS idx_users_status ON users(status);
+  CREATE INDEX IF NOT EXISTS idx_users_management ON users(managementId);
   CREATE INDEX IF NOT EXISTS idx_reaction_votes_voter ON reaction_votes(voterKey);
   CREATE INDEX IF NOT EXISTS idx_exam_live_links_exam ON exam_live_links(examId);
   CREATE INDEX IF NOT EXISTS idx_exam_live_links_exam_token ON exam_live_links(examId, token);
@@ -256,12 +295,56 @@ function ensureColumn(table: string, column: string, definition: string) {
 ensureColumn('zions', 'codePrefix', "TEXT DEFAULT ''");
 ensureColumn('participants', 'approvalStatus', "TEXT NOT NULL DEFAULT 'approved'");
 ensureColumn('participants', 'appliedViaLink', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('participants', 'managementId', "TEXT NOT NULL DEFAULT 'mgmt-default'");
+ensureColumn('participants', 'branch', "TEXT DEFAULT ''");
+ensureColumn('participants', 'userId', "TEXT DEFAULT ''");
+ensureColumn('users', 'claimedParticipantId', "TEXT DEFAULT ''");
+ensureColumn('users', 'claimStatus', "TEXT DEFAULT 'none'");
 ensureColumn('exams', 'resultDateTime', "TEXT DEFAULT ''");
 ensureColumn('submissions', 'clientSubmissionId', 'TEXT');
+ensureColumn('submissions', 'managementId', "TEXT NOT NULL DEFAULT 'mgmt-default'");
+
+export const DEFAULT_MANAGEMENT_ID = 'mgmt-default';
+
+export function generateJoinCode(prefix = 'MGMT'): string {
+  const cleanPrefix = prefix.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 4) || 'MGMT';
+  const rand = crypto.randomBytes(3).toString('hex').toUpperCase().slice(0, 4);
+  return `${cleanPrefix}-${rand}`;
+}
+
+function ensureDefaultManagement() {
+  const existing = db.prepare('SELECT id FROM managements LIMIT 1').get() as { id: string } | undefined;
+  if (!existing) {
+    db.prepare(
+      'INSERT INTO managements (id, name, description, joinCode, isDefault, createdAt) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run(
+      DEFAULT_MANAGEMENT_ID,
+      'Main Management',
+      'Default management containing existing members and scores.',
+      'MAIN2026',
+      1,
+      new Date().toISOString()
+    );
+  }
+  const defaultMgmt =
+    (db.prepare('SELECT id FROM managements WHERE isDefault = 1 LIMIT 1').get() as { id: string } | undefined) ??
+    (db.prepare('SELECT id FROM managements ORDER BY createdAt ASC LIMIT 1').get() as { id: string } | undefined);
+  const fallbackId = defaultMgmt?.id || DEFAULT_MANAGEMENT_ID;
+  db.prepare("UPDATE participants SET managementId = ? WHERE managementId IS NULL OR managementId = ''").run(fallbackId);
+  db.prepare("UPDATE submissions SET managementId = ? WHERE managementId IS NULL OR managementId = ''").run(fallbackId);
+}
+
+ensureDefaultManagement();
 
 db.exec(`
   CREATE INDEX IF NOT EXISTS idx_participants_active_status
   ON participants(active, approvalStatus);
+
+  CREATE INDEX IF NOT EXISTS idx_participants_management
+  ON participants(managementId);
+
+  CREATE INDEX IF NOT EXISTS idx_submissions_management
+  ON submissions(managementId);
 
   CREATE UNIQUE INDEX IF NOT EXISTS idx_submissions_client_id
   ON submissions(clientSubmissionId)
@@ -379,16 +462,35 @@ export function verifyAdminCredentials(username: string, password: string): bool
   return verifyPassword(password, storedHash);
 }
 
-export function createAdminToken(username: string): string {
+export type StaffTokenPayload = {
+  username: string;
+  role: 'admin' | 'host';
+  managementId?: string;
+  hostId?: string;
+  displayName?: string;
+};
+
+export function createStaffToken(info: StaffTokenPayload): string {
   const secret = getSettingValue('authSecret') || 'fallback-secret';
   const payload = Buffer.from(
-    JSON.stringify({ u: username, exp: Date.now() + 365 * 24 * 60 * 60 * 1000 })
+    JSON.stringify({
+      u: info.username,
+      r: info.role,
+      m: info.managementId || undefined,
+      h: info.hostId || undefined,
+      d: info.displayName || undefined,
+      exp: Date.now() + 365 * 24 * 60 * 60 * 1000,
+    })
   ).toString('base64url');
   const sig = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
   return `${payload}.${sig}`;
 }
 
-export function verifyAdminToken(token: string | undefined | null): { username: string } | null {
+export function createAdminToken(username: string): string {
+  return createStaffToken({ username, role: 'admin' });
+}
+
+export function verifyStaffToken(token: string | undefined | null): StaffTokenPayload | null {
   if (!token) return null;
   const parts = token.split('.');
   if (parts.length !== 2) return null;
@@ -403,12 +505,92 @@ export function verifyAdminToken(token: string | undefined | null): { username: 
   try {
     const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as {
       u?: string;
+      r?: 'admin' | 'host';
+      m?: string;
+      h?: string;
+      d?: string;
       exp?: number;
     };
     if (!parsed.u || !parsed.exp || Date.now() > parsed.exp) return null;
-    const currentAdmin = getSettingValue('adminUsername') ?? 'surya11008';
-    if (parsed.u !== currentAdmin) return null;
-    return { username: parsed.u };
+    const role = parsed.r || 'admin';
+    if (role === 'admin') {
+      const currentAdmin = getSettingValue('adminUsername') ?? 'surya11008';
+      if (parsed.u !== currentAdmin) return null;
+      return { username: parsed.u, role: 'admin' };
+    }
+    if (role === 'host' && parsed.h && parsed.m) {
+      const hostRow = db
+        .prepare('SELECT id, username, managementId, displayName, active FROM hosts WHERE id = ?')
+        .get(parsed.h) as { id: string; username: string; managementId: string; displayName: string; active: number } | undefined;
+      if (!hostRow || !hostRow.active) return null;
+      return {
+        username: hostRow.username,
+        role: 'host',
+        managementId: hostRow.managementId,
+        hostId: hostRow.id,
+        displayName: hostRow.displayName || hostRow.username,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function verifyAdminToken(token: string | undefined | null): { username: string } | null {
+  const staff = verifyStaffToken(token);
+  if (!staff || staff.role !== 'admin') return null;
+  return { username: staff.username };
+}
+
+export function verifyHostCredentials(
+  username: string,
+  password: string
+): { id: string; username: string; managementId: string; displayName: string } | null {
+  const row = db
+    .prepare('SELECT id, username, managementId, passwordHash, displayName, active FROM hosts WHERE username = ? COLLATE NOCASE')
+    .get(username.trim()) as
+    | { id: string; username: string; managementId: string; passwordHash: string; displayName: string; active: number }
+    | undefined;
+  if (!row || !row.active) return null;
+  if (!verifyPassword(password, row.passwordHash)) return null;
+  return {
+    id: row.id,
+    username: row.username,
+    managementId: row.managementId,
+    displayName: row.displayName || row.username,
+  };
+}
+
+export function createUserToken(userId: string): string {
+  const secret = getSettingValue('authSecret') || 'fallback-secret';
+  const payload = Buffer.from(
+    JSON.stringify({ uid: userId, t: 'user', exp: Date.now() + 365 * 24 * 60 * 60 * 1000 })
+  ).toString('base64url');
+  const sig = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+export function verifyUserToken(token: string | undefined | null): { userId: string } | null {
+  if (!token) return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [payloadB64, sig] = parts;
+  const secret = getSettingValue('authSecret') || 'fallback-secret';
+  const expectedSig = crypto.createHmac('sha256', secret).update(payloadB64).digest('base64url');
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as {
+      uid?: string;
+      t?: string;
+      exp?: number;
+    };
+    if (!parsed.uid || parsed.t !== 'user' || !parsed.exp || Date.now() > parsed.exp) return null;
+    return { userId: parsed.uid };
   } catch {
     return null;
   }
@@ -422,6 +604,7 @@ export function getSettings(): AppSettings {
     adminUsername: map.get('adminUsername') ?? 'surya11008',
     defaultQuestionPoints: Number(map.get('defaultQuestionPoints') ?? 5),
     requireMemberApproval: map.get('requireMemberApproval') !== 'false',
+    googleClientId: map.get('googleClientId') ?? (process.env.GOOGLE_CLIENT_ID || ''),
   };
 }
 
@@ -444,6 +627,9 @@ export function updateSettings(patch: Partial<AppSettings>): AppSettings {
   }
   if (patch.requireMemberApproval !== undefined) {
     upsert.run('requireMemberApproval', patch.requireMemberApproval ? 'true' : 'false');
+  }
+  if (patch.googleClientId !== undefined) {
+    upsert.run('googleClientId', patch.googleClientId.trim());
   }
   return getSettings();
 }

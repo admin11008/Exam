@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeftRight,
   Building2,
   Check,
   CheckCheck,
@@ -7,6 +8,7 @@ import {
   Copy,
   Edit3,
   ExternalLink,
+  KeyRound,
   Link2,
   Lock,
   Plus,
@@ -19,7 +21,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { AppSettings, Participant, ZionGroup } from '../../shared/types';
+import type { AppSettings, Management, Participant, ZionGroup } from '../../shared/types';
 import { api } from '../lib/api';
 import { ZionBadge } from './Badge';
 
@@ -27,6 +29,9 @@ interface ParticipantsManagerProps {
   participants: Participant[];
   zions: ZionGroup[];
   settings: AppSettings;
+  managements?: Management[];
+  activeManagementId?: string | null;
+  isSuperAdmin?: boolean;
   onSettingsUpdated: (s: AppSettings) => void;
   onOpenApplyView: () => void;
   onRefresh: () => Promise<void>;
@@ -36,6 +41,9 @@ export function ParticipantsManager({
   participants,
   zions,
   settings,
+  managements = [],
+  activeManagementId = null,
+  isSuperAdmin = false,
   onSettingsUpdated,
   onOpenApplyView,
   onRefresh,
@@ -62,6 +70,12 @@ export function ParticipantsManager({
   const [editName, setEditName] = useState('');
   const [editZion, setEditZion] = useState('');
   const [editCode, setEditCode] = useState('');
+
+  // Transfer member modal (Super Admin only)
+  const [transferringParticipant, setTransferringParticipant] = useState<Participant | null>(null);
+  const [transferTargetId, setTransferTargetId] = useState('');
+  const [transferBusy, setTransferBusy] = useState(false);
+  const [copiedJoinCode, setCopiedJoinCode] = useState(false);
 
   // Bulk import modal
   const [bulkOpen, setBulkOpen] = useState(false);
@@ -176,6 +190,7 @@ export function ParticipantsManager({
         fullName: fullName.trim(),
         zion: chosenZion,
         memberCode: '',
+        ...(activeManagementId ? { managementId: activeManagementId } : {}),
         active: true,
       });
       setFullName('');
@@ -279,8 +294,62 @@ export function ParticipantsManager({
     await onRefresh();
   }
 
+  async function handleConfirmTransfer() {
+    if (!transferringParticipant || !transferTargetId) return;
+    setError('');
+    setTransferBusy(true);
+    try {
+      const res = await api.transferParticipant(transferringParticipant.id, transferTargetId);
+      setSuccessMsg(
+        `Transferred "${res.participant.fullName}" (${res.movedSubmissions} submission(s) moved with zero data loss) to ${res.targetManagement.name}!`
+      );
+      setTransferringParticipant(null);
+      await onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Transfer failed');
+    } finally {
+      setTransferBusy(false);
+    }
+  }
+
+  const activeMgmt = activeManagementId ? managements.find((m) => m.id === activeManagementId) || null : null;
+
   return (
     <div className="space-y-6">
+      {activeMgmt && (
+        <div className="rounded-2xl border border-indigo-200 bg-indigo-50/70 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="rounded-lg bg-indigo-600 p-1.5 text-white">
+              <Building2 className="h-4 w-4" />
+            </div>
+            <div>
+              <div className="text-xs font-bold text-indigo-950">Host Room: {activeMgmt.name}</div>
+              <div className="text-[11px] text-indigo-800/80">
+                Members shown here belong to this management only.
+              </div>
+            </div>
+          </div>
+          {activeMgmt.joinCode && (
+            <div className="flex items-center gap-2 rounded-xl bg-white border border-indigo-200 px-3 py-1.5">
+              <KeyRound className="h-3.5 w-3.5 text-indigo-600" />
+              <span className="text-[11px] font-semibold text-slate-600">Join Code:</span>
+              <span className="font-mono text-xs font-extrabold text-indigo-700">{activeMgmt.joinCode}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard?.writeText(activeMgmt.joinCode).catch(() => {});
+                  setCopiedJoinCode(true);
+                  setTimeout(() => setCopiedJoinCode(false), 1800);
+                }}
+                className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700 hover:bg-indigo-100"
+              >
+                {copiedJoinCode ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                {copiedJoinCode ? 'Copied' : 'Copy'}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
       {/* Shareable Member Apply Link Card */}
       <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="flex items-start gap-3">
@@ -702,6 +771,20 @@ export function ParticipantsManager({
                             </div>
                           ) : (
                             <div className="inline-flex items-center gap-1">
+                              {isSuperAdmin && managements.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setTransferringParticipant(p);
+                                    const other = managements.find((m) => m.id !== (p.managementId || 'mgmt-default'));
+                                    setTransferTargetId(other?.id || managements[0]?.id || '');
+                                  }}
+                                  className="rounded p-1.5 text-indigo-600 hover:bg-indigo-50 cursor-pointer"
+                                  title="Transfer to another management"
+                                >
+                                  <ArrowLeftRight className="h-4 w-4" />
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => startEdit(p)}
@@ -730,6 +813,64 @@ export function ParticipantsManager({
           </div>
         </div>
       </div>
+
+      {/* Transfer Member Modal */}
+      {transferringParticipant && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+          <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900 inline-flex items-center gap-2">
+                <ArrowLeftRight className="h-4 w-4 text-indigo-600" />
+                Transfer Member
+              </h3>
+              <button
+                type="button"
+                onClick={() => setTransferringParticipant(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Transfer <strong>{transferringParticipant.fullName}</strong> to another management. All their exam scores,
+              submissions, and stats will move automatically with <strong>zero data loss</strong>.
+            </p>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Target Management</label>
+              <select
+                value={transferTargetId}
+                onChange={(e) => setTransferTargetId(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold focus:border-indigo-500 focus:outline-none"
+              >
+                {managements
+                  .filter((m) => m.id !== transferringParticipant.managementId)
+                  .map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
+              </select>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setTransferringParticipant(null)}
+                className="rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-bold text-slate-600 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={transferBusy || !transferTargetId}
+                onClick={handleConfirmTransfer}
+                className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-60"
+              >
+                {transferBusy ? 'Transferring...' : 'Transfer Now'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Bulk Import Modal */}
       {bulkOpen && (

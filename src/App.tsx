@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Building2,
   Check,
   CheckCheck,
   Clock,
@@ -18,27 +19,42 @@ import {
   Shield,
   Smartphone,
   Unlock,
+  User as UserIcon,
   UserPlus,
   Users,
   X,
 } from 'lucide-react';
-import type { AppSettings, Exam, ExamNotice, Participant, ReactionMap, ReactionTargetType, UserVoteMap, ZionGroup } from '../shared/types';
-import { api, getAdminToken } from './lib/api';
+import type {
+  AppSettings,
+  Exam,
+  ExamNotice,
+  Management,
+  Participant,
+  ReactionMap,
+  ReactionTargetType,
+  StaffRole,
+  UserAccount,
+  UserVoteMap,
+  ZionGroup,
+} from '../shared/types';
+import { api, getAdminToken, getUserToken } from './lib/api';
 import { getExamWindowState, type ExamWindowState } from './lib/format';
 import { isNoticeTodayOrUpcoming } from './lib/dateTracking';
 import { ExamNoticesSection } from './components/ExamNoticesSection';
 import { ExamsHub } from './components/ExamsHub';
 import { ExamBuilder } from './components/ExamBuilder';
 import { ExamRunner } from './components/ExamRunner';
+import { ManagementsManager } from './components/ManagementsManager';
 import { MemberApplyView } from './components/MemberApplyView';
 import { NoticeDetailView } from './components/NoticeDetailView';
 import { ParticipantsManager } from './components/ParticipantsManager';
 import { ScoreboardView } from './components/ScoreboardView';
 import { SettingsView } from './components/SettingsView';
+import { UserAuthModal } from './components/UserAuthModal';
 import { WelcomeLiveModal } from './components/WelcomeLiveModal';
 import { ZionBadge } from './components/Badge';
 
-type ActiveTab = 'notices' | 'exams' | 'scoreboard' | 'participants' | 'settings';
+type ActiveTab = 'notices' | 'exams' | 'scoreboard' | 'participants' | 'managements' | 'settings';
 
 const TAB_STORAGE_KEY = 'exam_active_tab';
 
@@ -50,6 +66,7 @@ function readInitialTab(): ActiveTab {
       saved === 'exams' ||
       saved === 'scoreboard' ||
       saved === 'participants' ||
+      saved === 'managements' ||
       saved === 'settings'
     ) {
       return saved;
@@ -64,7 +81,21 @@ export function App() {
   const [tab, setTab] = useState<ActiveTab>(readInitialTab);
   const [hasAdminSession, setHasAdminSession] = useState<boolean>(false);
   const [isAdmin, setIsAdmin] = useState<boolean>(false);
+  const [staffRole, setStaffRole] = useState<StaffRole | null>(null);
+  const [staffManagementId, setStaffManagementId] = useState<string | null>(null);
+  const [staffManagementName, setStaffManagementName] = useState<string | null>(null);
+  const [activeManagementId, setActiveManagementId] = useState<string | null>(null);
+  const [managements, setManagements] = useState<Management[]>([]);
+  const [waitingUsers, setWaitingUsers] = useState<UserAccount[]>([]);
+  const [claimRequests, setClaimRequests] = useState<UserAccount[]>([]);
+  const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
+  const [googleClientId, setGoogleClientId] = useState<string | null>(null);
+  const [userAuthOpen, setUserAuthOpen] = useState(false);
   const [loginModalOpen, setLoginModalOpen] = useState(false);
+
+  const isSuperAdmin = isAdmin && staffRole !== 'host';
+  const isHost = isAdmin && staffRole === 'host';
+  const effectiveManagementId = isHost ? staffManagementId : activeManagementId;
   const [loginUsername, setLoginUsername] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [showLoginPassword, setShowLoginPassword] = useState(false);
@@ -243,19 +274,37 @@ export function App() {
   }
 
   const loadAll = useCallback(async () => {
-    const [s, ex, nts, parts, zs, rxData] = await Promise.all([
+    const hasStaffToken = Boolean(getAdminToken());
+    const [s, ex, nts, parts, zs, rxData, mgmts, authCfg] = await Promise.all([
       api.getSettings(),
       api.getExams(),
       api.getNotices(false),
       api.getParticipants(false),
       api.getZions(),
       api.getReactionsWithVotes().catch(() => null),
+      api.getManagements().catch(() => [] as Management[]),
+      api.getAuthConfig().catch(() => ({ googleClientId: null as string | null })),
     ]);
     setSettings(s);
     setExams(ex);
     setNotices(nts);
     setParticipants(parts);
     setZions(zs);
+    setManagements(mgmts);
+    setGoogleClientId(authCfg.googleClientId || s.googleClientId || null);
+    if (hasStaffToken) {
+      api
+        .getWaitingUsers()
+        .then((list) => setWaitingUsers(list))
+        .catch(() => setWaitingUsers([]));
+      api
+        .getClaimRequests()
+        .then((list) => setClaimRequests(list))
+        .catch(() => setClaimRequests([]));
+    } else {
+      setWaitingUsers([]);
+      setClaimRequests([]);
+    }
     if (rxData) {
       setReactions((prev) => {
         const merged: ReactionMap = { ...rxData.counts };
@@ -422,8 +471,19 @@ export function App() {
         if (session) {
           if (token && !session.authenticated) {
             api.adminLogout();
+            setStaffRole(null);
+            setStaffManagementId(null);
+            setStaffManagementName(null);
           }
           setHasAdminSession(session.authenticated);
+          if (session.authenticated) {
+            setStaffRole(session.role || 'admin');
+            setStaffManagementId(session.managementId || null);
+            setStaffManagementName(session.managementName || null);
+            if (session.role === 'host' && session.managementId) {
+              setActiveManagementId(session.managementId);
+            }
+          }
           if (session.authenticated && !isApplyLink && !examParam && !noticeParam) {
             setIsAdmin(true);
           }
@@ -432,6 +492,20 @@ export function App() {
           setHasAdminSession(true);
           if (!isApplyLink && !examParam && !noticeParam) {
             setIsAdmin(true);
+          }
+        }
+
+        // Restore signed-in member account session if present
+        if (getUserToken()) {
+          try {
+            const me = await api.getCurrentUser();
+            setCurrentUser(me.user);
+            if (!me.user.zion.trim() || !me.user.branch.trim()) {
+              setUserAuthOpen(true);
+            }
+          } catch {
+            api.userLogout();
+            setCurrentUser(null);
           }
         }
       } finally {
@@ -856,8 +930,14 @@ export function App() {
     api.adminLogout();
     setHasAdminSession(false);
     setIsAdmin(false);
+    setStaffRole(null);
+    setStaffManagementId(null);
+    setStaffManagementName(null);
+    setActiveManagementId(null);
+    setWaitingUsers([]);
+    setClaimRequests([]);
     setBuildingExam(null);
-    if (tab === 'participants' || tab === 'settings') {
+    if (tab === 'participants' || tab === 'managements' || tab === 'settings') {
       setTab('exams');
     }
   }
@@ -866,7 +946,7 @@ export function App() {
     if (isAdmin) {
       setIsAdmin(false);
       setBuildingExam(null);
-      if (tab === 'participants' || tab === 'settings') {
+      if (tab === 'participants' || tab === 'managements' || tab === 'settings') {
         setTab('exams');
       }
       return;
@@ -886,18 +966,25 @@ export function App() {
     e.preventDefault();
     setLoginError('');
     if (!loginUsername.trim() || !loginPassword) {
-      setLoginError('Please enter Admin ID and Password');
+      setLoginError('Please enter ID and Password');
       return;
     }
     setLoginSubmitting(true);
     try {
-      await api.adminLogin(loginUsername.trim(), loginPassword);
+      const res = await api.adminLogin(loginUsername.trim(), loginPassword);
       setHasAdminSession(true);
       setIsAdmin(true);
+      setStaffRole(res.role || 'admin');
+      setStaffManagementId(res.managementId || null);
+      setStaffManagementName(res.managementName || null);
+      if (res.role === 'host' && res.managementId) {
+        setActiveManagementId(res.managementId);
+        setTab('participants');
+      }
       setLoginModalOpen(false);
       await loadAll();
     } catch (err) {
-      setLoginError(err instanceof Error ? err.message : 'Invalid Admin ID or Password');
+      setLoginError(err instanceof Error ? err.message : 'Invalid ID or Password');
     } finally {
       setLoginSubmitting(false);
     }
@@ -988,7 +1075,7 @@ export function App() {
                     }`}
                   >
                     <Users className="h-4 w-4" />
-                    Participants & Zions
+                    {isHost ? 'My Members' : 'Participants'}
                     {pendingCount > 0 && (
                       <span className="rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-white leading-none">
                         {pendingCount}
@@ -996,18 +1083,40 @@ export function App() {
                     )}
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => navigateToTab('settings')}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer transition ${
-                      tab === 'settings' && !runningExamId && !applyViewOpen && !viewingNoticeId
-                        ? 'bg-indigo-50 text-indigo-700'
-                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                    }`}
-                  >
-                    <Settings className="h-4 w-4" />
-                    Settings
-                  </button>
+                  {isSuperAdmin && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => navigateToTab('managements')}
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer transition ${
+                          tab === 'managements' && !runningExamId && !applyViewOpen && !viewingNoticeId
+                            ? 'bg-indigo-50 text-indigo-700'
+                            : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                        }`}
+                      >
+                        <Building2 className="h-4 w-4" />
+                        Managements
+                        {waitingUsers.length + claimRequests.length > 0 && (
+                          <span className="rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-white leading-none">
+                            {waitingUsers.length + claimRequests.length}
+                          </span>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => navigateToTab('settings')}
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer transition ${
+                          tab === 'settings' && !runningExamId && !applyViewOpen && !viewingNoticeId
+                            ? 'bg-indigo-50 text-indigo-700'
+                            : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                        }`}
+                      >
+                        <Settings className="h-4 w-4" />
+                        Settings
+                      </button>
+                    </>
+                  )}
                 </>
               )}
             </nav>
@@ -1028,14 +1137,32 @@ export function App() {
             )}
 
             {!isAdmin && !applyViewOpen && !runningExamId && (
-              <button
-                type="button"
-                onClick={() => setApplyViewOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 sm:px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 cursor-pointer whitespace-nowrap"
-              >
-                <UserPlus className="h-4 w-4" />
-                Apply as Member
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => setUserAuthOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 sm:px-3 py-2 text-xs font-bold text-slate-700 shadow-xs hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+                >
+                  <UserIcon className="h-3.5 w-3.5 text-indigo-600" />
+                  <span className="hidden sm:inline">
+                    {currentUser
+                      ? currentUser.status === 'joined'
+                        ? currentUser.fullName.split(' ')[0]
+                        : 'Waiting...'
+                      : 'Sign Up / Login'}
+                  </span>
+                  <span className="sm:hidden">{currentUser ? 'Account' : 'Login'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setApplyViewOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-2.5 sm:px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 cursor-pointer whitespace-nowrap"
+                >
+                  <UserPlus className="h-4 w-4" />
+                  <span className="hidden sm:inline">Apply as Member</span>
+                  <span className="sm:hidden">Apply</span>
+                </button>
+              </>
             )}
             {isAdmin && !buildingExam && !runningExamId && !applyViewOpen && (
               <button
@@ -1115,6 +1242,50 @@ export function App() {
                 <X className="h-4 w-4" />
               </button>
             </div>
+          </div>
+        )}
+        {isAdmin && !runningExamId && !applyViewOpen && !viewingNoticeId && managements.length > 0 && (
+          <div className="mb-4 rounded-xl border border-indigo-200/80 bg-white px-3.5 py-2 shadow-2xs flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
+              <Building2 className="h-4 w-4 text-indigo-600" />
+              {isHost ? (
+                <span>
+                  Host Room: <span className="text-indigo-700">{staffManagementName || 'My Management'}</span>
+                </span>
+              ) : (
+                <span>Management Scope:</span>
+              )}
+            </div>
+            {isSuperAdmin ? (
+              <div className="flex items-center gap-2">
+                <select
+                  value={activeManagementId || 'ALL'}
+                  onChange={(e) => setActiveManagementId(e.target.value === 'ALL' ? null : e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-bold text-slate-800 focus:border-indigo-500 focus:outline-none"
+                >
+                  <option value="ALL">All Managements ({managements.length})</option>
+                  {managements.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      Host Room: {m.name} ({m.memberCount ?? 0})
+                    </option>
+                  ))}
+                </select>
+                {waitingUsers.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => navigateToTab('managements')}
+                    className="inline-flex items-center gap-1 rounded-lg bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-800 hover:bg-amber-200 cursor-pointer"
+                  >
+                    <Clock className="h-3 w-3" />
+                    {waitingUsers.length} Waiting for Join
+                  </button>
+                )}
+              </div>
+            ) : (
+              <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-[10px] font-bold text-indigo-700">
+                Host Role · Only this Management
+              </span>
+            )}
           </div>
         )}
         {loading ? (
@@ -1243,22 +1414,55 @@ export function App() {
             myVotes={myVotes}
             onReact={handleReact}
             isAdmin={isAdmin}
+            managementId={effectiveManagementId || undefined}
             initialExamId={scoreboardExamFilter}
             liveRevision={liveRevision}
           />
         ) : tab === 'participants' && isAdmin ? (
           <ParticipantsManager
-            participants={participants}
+            participants={
+              effectiveManagementId
+                ? participants.filter((p) => (p.managementId || 'mgmt-default') === effectiveManagementId)
+                : participants
+            }
             zions={zions}
             settings={settings}
+            managements={managements}
+            activeManagementId={effectiveManagementId}
+            isSuperAdmin={isSuperAdmin}
             onSettingsUpdated={(s) => setSettings(s)}
             onOpenApplyView={() => setApplyViewOpen(true)}
             onRefresh={loadAll}
           />
-        ) : tab === 'settings' && isAdmin ? (
+        ) : tab === 'managements' && isSuperAdmin ? (
+          <ManagementsManager
+            managements={managements}
+            waitingUsers={waitingUsers}
+            claimRequests={claimRequests}
+            activeManagementId={activeManagementId}
+            onEnterHostRoom={(mgmt) => {
+              setActiveManagementId(mgmt.id);
+              setTab('participants');
+            }}
+            onRefresh={loadAll}
+          />
+        ) : tab === 'settings' && isSuperAdmin ? (
           <SettingsView settings={settings} onUpdated={(s) => setSettings(s)} />
         ) : null}
       </main>
+
+      {/* Member Sign Up / Login / Google / Mandatory Zion & Branch / Join Code Modal */}
+      <UserAuthModal
+        open={userAuthOpen}
+        user={currentUser}
+        googleClientId={googleClientId}
+        onClose={() => setUserAuthOpen(false)}
+        onUserChanged={(u) => {
+          setCurrentUser(u);
+          if (u) void loadAll();
+        }}
+        forceMandatory={Boolean(currentUser && (!currentUser.zion.trim() || !currentUser.branch.trim()))}
+      />
 
       {/* Phone & Tablet Bottom App Navigation Bar */}
       <nav
@@ -1648,7 +1852,7 @@ export function App() {
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 font-bold text-slate-900 text-sm">
                 <Unlock className="h-4 w-4 text-indigo-600" />
-                Admin Login
+                Admin / Host Login
               </div>
               <button
                 type="button"

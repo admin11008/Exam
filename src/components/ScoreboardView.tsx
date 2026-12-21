@@ -50,6 +50,7 @@ interface ScoreboardViewProps {
   myVotes: UserVoteMap;
   onReact: (targetType: ReactionTargetType, targetId: string, kind: 'heart' | 'thumbsUp') => void;
   isAdmin: boolean;
+  managementId?: string;
   initialExamId?: string;
   liveRevision?: number;
 }
@@ -65,6 +66,7 @@ export function ScoreboardView({
   myVotes,
   onReact,
   isAdmin,
+  managementId,
   initialExamId,
   liveRevision = 0,
 }: ScoreboardViewProps) {
@@ -149,10 +151,11 @@ export function ScoreboardView({
       toDate: filterMode === 'range' ? toDate : undefined,
       zion: zionFilter,
       examId: examFilter,
+      managementId: managementId && managementId !== 'ALL' ? managementId : undefined,
       search,
       isAdmin,
     }),
-    [filterMode, dateVal, weekVal, monthVal, fromDate, toDate, zionFilter, examFilter, search, isAdmin]
+    [filterMode, dateVal, weekVal, monthVal, fromDate, toDate, zionFilter, examFilter, managementId, search, isAdmin]
   );
 
   async function fetchMatrix(silent = false) {

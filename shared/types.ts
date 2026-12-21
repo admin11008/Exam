@@ -45,12 +45,79 @@ export interface Exam {
   submissionCount?: number;
 }
 
-export interface Participant {
+export type StaffRole = 'admin' | 'host';
+export type UserAccountStatus = 'onboarding' | 'waiting' | 'joined';
+
+export interface Management {
+  id: string;
+  name: string;
+  description?: string;
+  joinCode: string;
+  isDefault: boolean;
+  memberCount?: number;
+  hostCount?: number;
+  createdAt: string;
+}
+
+export interface HostAccount {
+  id: string;
+  managementId: string;
+  username: string;
+  displayName?: string;
+  active: boolean;
+  createdAt: string;
+}
+
+export interface UserAccount {
+  id: string;
+  email: string;
+  fullName: string;
+  zion: string;
+  branch: string;
+  phone?: string;
+  managementId?: string;
+  managementName?: string;
+  participantId?: string;
+  memberCode?: string;
+  claimedParticipantId?: string;
+  claimedParticipantName?: string;
+  claimedParticipantZion?: string;
+  claimedParticipantCode?: string;
+  claimedParticipantSubmissions?: number;
+  claimStatus?: 'none' | 'pending' | 'approved' | 'rejected';
+  status: UserAccountStatus;
+  hasGoogle: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StaffSession {
+  authenticated: boolean;
+  username: string | null;
+  role: StaffRole | null;
+  managementId?: string | null;
+  managementName?: string | null;
+  displayName?: string | null;
+}
+
+export interface UnclaimedParticipantSummary {
   id: string;
   fullName: string;
   zion: string;
   memberCode?: string;
+  managementId?: string;
+  submissionCount: number;
+}
+
+export interface Participant {
+  id: string;
+  fullName: string;
+  zion: string;
+  branch?: string;
+  memberCode?: string;
   phone?: string;
+  managementId?: string;
+  userId?: string;
   active: boolean;
   approvalStatus?: ApprovalStatus;
   appliedViaLink?: boolean;
@@ -177,6 +244,7 @@ export interface AppSettings {
   adminPassword?: string;
   defaultQuestionPoints: number;
   requireMemberApproval: boolean;
+  googleClientId?: string;
 }
 
 export interface ExamLiveLink {
