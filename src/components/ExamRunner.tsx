@@ -711,6 +711,30 @@ export function ExamRunner({
       });
   }
 
+  const clientSubmissionIdRef = useRef<string>('');
+  const getClientSubmissionId = (examId: string) => {
+    if (clientSubmissionIdRef.current) return clientSubmissionIdRef.current;
+    const key = `exam_client_sub_id_${examId}`;
+    try {
+      const saved = sessionStorage.getItem(key);
+      if (saved) {
+        clientSubmissionIdRef.current = saved;
+        return saved;
+      }
+      const next =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      sessionStorage.setItem(key, next);
+      clientSubmissionIdRef.current = next;
+      return next;
+    } catch {
+      const next = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      clientSubmissionIdRef.current = next;
+      return next;
+    }
+  };
+
   async function handleSubmit(auto = false) {
     if (!exam) return;
     setSubmitError('');
@@ -759,7 +783,14 @@ export function ExamRunner({
             adminOverride: isAdmin && windowState !== 'live' && !hasValidLiveLink,
             liveToken: liveToken || undefined,
             tzOffsetMinutes: new Date().getTimezoneOffset(),
+            clientSubmissionId: getClientSubmissionId(exam.id),
           });
+      clientSubmissionIdRef.current = '';
+      try {
+        sessionStorage.removeItem(`exam_client_sub_id_${exam.id}`);
+      } catch {
+        // ignore storage cleanup error
+      }
       setResult(res);
       if (soundEnabled) {
         // When auto-submitted on Time Up, let the Time up chime & voice finish cleanly before queuing Submitted

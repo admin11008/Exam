@@ -54,24 +54,83 @@ export function setAdminToken(token: string | null) {
   }
 }
 
-async function request<T>(url: string, options?: RequestInit): Promise<T> {
+interface RequestOptions extends RequestInit {
+  retries?: number;
+  timeoutMs?: number;
+}
+
+function isTransientNetworkError(err: unknown): boolean {
+  if (!err) return false;
+  if (err instanceof DOMException && err.name === 'AbortError') return true;
+  if (err instanceof TypeError) return true; // Browser "Failed to fetch" / network drop
+  const msg = err instanceof Error ? err.message : String(err);
+  return /failed to fetch|networkerror|load failed|network request failed|timed out|abort/i.test(msg);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function request<T>(url: string, options?: RequestOptions): Promise<T> {
   const token = getAdminToken();
-  const res = await fetch(url, {
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { 'x-admin-token': token } : {}),
-      ...(options?.headers || {}),
-    },
-    ...options,
-  });
-  if (!res.ok) {
-    if (res.status === 401 && token && !url.includes('/api/admin/login')) {
-      setAdminToken(null);
+  const method = (options?.method || 'GET').toUpperCase();
+  const maxRetries = options?.retries ?? (method === 'GET' ? 2 : 0);
+  const timeoutMs = options?.timeoutMs ?? 15000;
+
+  let lastError: unknown;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, {
+        ...options,
+        signal: options?.signal ?? controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { 'x-admin-token': token } : {}),
+          ...(options?.headers || {}),
+        },
+      });
+      window.clearTimeout(timer);
+
+      if (!res.ok) {
+        if (res.status === 401 && token && !url.includes('/api/admin/login')) {
+          setAdminToken(null);
+        }
+        // Retry on transient server overload / gateway errors
+        if ((res.status === 502 || res.status === 503 || res.status === 504 || res.status === 429) && attempt < maxRetries) {
+          const retryAfterSec = Number(res.headers.get('Retry-After'));
+          const baseDelay = Number.isFinite(retryAfterSec) && retryAfterSec > 0
+            ? Math.min(retryAfterSec * 1000, 5000)
+            : 400 * Math.pow(2, attempt);
+          const jitter = Math.floor(Math.random() * 350);
+          await sleep(baseDelay + jitter);
+          continue;
+        }
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || `Request failed (${res.status})`);
+      }
+      return res.json();
+    } catch (err) {
+      window.clearTimeout(timer);
+      lastError = err;
+      if (attempt < maxRetries && isTransientNetworkError(err)) {
+        const baseDelay = 450 * Math.pow(2, attempt);
+        const jitter = Math.floor(Math.random() * 400);
+        await sleep(baseDelay + jitter);
+        continue;
+      }
+      if (isTransientNetworkError(err)) {
+        throw new Error('Network connection is slow or temporarily unavailable. Please check your internet and tap Submit again — your answers are saved.');
+      }
+      throw err;
     }
-    const data = await res.json().catch(() => ({}));
-    throw new Error(data.error || `Request failed (${res.status})`);
   }
-  return res.json();
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error('Unable to reach server right now. Please try again.');
 }
 
 export interface ScoreboardQuery {
@@ -176,11 +235,14 @@ export const api = {
       adminOverride?: boolean;
       liveToken?: string;
       tzOffsetMinutes?: number;
+      clientSubmissionId?: string;
     }
   ) =>
     request<SubmissionWithDetails>(`/api/exams/${examId}/submit`, {
       method: 'POST',
       body: JSON.stringify(payload),
+      retries: 4,
+      timeoutMs: 25000,
     }),
 
   getExamLiveLinks: (examId: string) =>
@@ -217,6 +279,8 @@ export const api = {
     request<SubmissionWithDetails>(`/api/exams/${examId}/practice-submit`, {
       method: 'POST',
       body: JSON.stringify(payload),
+      retries: 3,
+      timeoutMs: 20000,
     }),
 
   getSubmissions: (query: ScoreboardQuery = {}) =>

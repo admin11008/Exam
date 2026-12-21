@@ -16,6 +16,8 @@
   },
   "dependencies": {
     "@resvg/resvg-js": "^2.6.2",
+    "@types/compression": "^1.8.1",
+    "compression": "^1.8.2",
     "cors": "^2.8.6",
     "express": "^5.2.1",
     "lucide-react": "^1.47.0",

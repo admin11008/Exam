@@ -456,19 +456,84 @@ export function App() {
         .catch(() => undefined);
     };
 
-    const triggerLiveSync = () => {
+    const triggerLiveSync = (scope = 'all') => {
       if (closed) return;
+      if (scope === 'submissions') {
+        // Lightweight: only notify Scoreboard to refresh if open; never refetch all 6 endpoints!
+        if (syncTimerRef.current !== null) {
+          window.clearTimeout(syncTimerRef.current);
+        }
+        const jitter = 600 + Math.floor(Math.random() * 1400);
+        syncTimerRef.current = window.setTimeout(() => {
+          syncTimerRef.current = null;
+          if (!closed) setLiveRevision((r) => r + 1);
+        }, jitter);
+        return;
+      }
+
       if (syncTimerRef.current !== null) {
         window.clearTimeout(syncTimerRef.current);
       }
+      // Random jitter spreads client refreshes smoothly instead of hitting the server all at once
+      const jitter = 350 + Math.floor(Math.random() * 1200);
       syncTimerRef.current = window.setTimeout(() => {
         syncTimerRef.current = null;
         if (closed || syncingRef.current) return;
         syncingRef.current = true;
-        checkBuildVersion();
-        void loadAll()
+
+        const work: Promise<unknown> = (() => {
+          if (scope === 'settings') {
+            return api.getSettings().then((s) => {
+              if (!closed) setSettings(s);
+            });
+          }
+          if (scope === 'zions') {
+            return api.getZions().then((zs) => {
+              if (!closed) setZions(zs);
+            });
+          }
+          if (scope === 'participants') {
+            return api.getParticipants(false).then((parts) => {
+              if (!closed) setParticipants(parts);
+            });
+          }
+          if (scope === 'exams') {
+            return api.getExams().then((ex) => {
+              if (!closed) setExams(ex);
+            });
+          }
+          if (scope === 'notices') {
+            return api.getNotices(false).then((nts) => {
+              if (!closed) setNotices(nts);
+            });
+          }
+          if (scope === 'reactions') {
+            return api.getReactionsWithVotes().then((rxData) => {
+              if (!closed && rxData) {
+                setReactions((prev) => {
+                  const merged: ReactionMap = { ...rxData.counts };
+                  for (const entry of reactionBatchRef.current.values()) {
+                    const key = `${entry.targetType}:${entry.targetId}`;
+                    const base = merged[key] || prev[key] || { hearts: 0, thumbsUp: 0 };
+                    merged[key] = {
+                      hearts: base.hearts + (entry.kind === 'heart' ? entry.count : 0),
+                      thumbsUp: base.thumbsUp + (entry.kind === 'thumbsUp' ? entry.count : 0),
+                    };
+                  }
+                  return merged;
+                });
+              }
+            });
+          }
+          checkBuildVersion();
+          return loadAll();
+        })();
+
+        void work
           .then(() => {
-            if (!closed) setLiveRevision((r) => r + 1);
+            if (!closed && scope !== 'reactions' && scope !== 'notices') {
+              setLiveRevision((r) => r + 1);
+            }
           })
           .catch(() => {
             // ignore transient network glitches during background sync
@@ -476,7 +541,7 @@ export function App() {
           .finally(() => {
             syncingRef.current = false;
           });
-      }, 150);
+      }, jitter);
     };
 
     checkBuildVersion();
@@ -494,13 +559,20 @@ export function App() {
           // ignore malformed event payload
         }
         if (hasConnectedOnceRef.current) {
-          triggerLiveSync();
+          triggerLiveSync('all');
         } else {
           hasConnectedOnceRef.current = true;
         }
       });
-      es.addEventListener('update', () => {
-        triggerLiveSync();
+      es.addEventListener('update', (ev) => {
+        let scope = 'all';
+        try {
+          const payload = JSON.parse((ev as MessageEvent).data || '{}') as { scope?: string };
+          if (payload.scope) scope = payload.scope;
+        } catch {
+          // fallback to all
+        }
+        triggerLiveSync(scope);
       });
       es.onopen = () => {
         if (!closed) setLiveConnected(true);

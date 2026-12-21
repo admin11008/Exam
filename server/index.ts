@@ -1,17 +1,21 @@
 import express from 'express';
 import cors from 'cors';
+import compression from 'compression';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs';
 import {
+  checkpointWal,
   createAdminToken,
   db,
   deriveZionPrefix,
   getNextMemberCode,
   getSettings,
+  isSqliteBusyError,
   updateSettings,
   verifyAdminCredentials,
   verifyAdminToken,
+  withWriteTransaction,
 } from './db.js';
 import { renderNoticeOgImage } from './noticeOgImage.js';
 import type {
@@ -53,9 +57,21 @@ const MIME_TO_EXT: Record<string, { ext: string; kind: 'image' | 'video' }> = {
   'video/ogg': { ext: 'ogv', kind: 'video' },
 };
 
+app.set('trust proxy', 1);
+app.disable('x-powered-by');
 app.use(cors());
+app.use(
+  compression({
+    level: 6,
+    threshold: 1024,
+    filter: (req, res) => {
+      if (req.path === '/api/live-events') return false;
+      return compression.filter(req, res);
+    },
+  })
+);
 app.use(express.json({ limit: '5mb' }));
-app.use('/uploads', express.static(UPLOADS_DIR, { maxAge: '30d' }));
+app.use('/uploads', express.static(UPLOADS_DIR, { maxAge: '30d', immutable: true }));
 
 app.post(
   '/api/media/upload',
@@ -276,16 +292,122 @@ const SERVER_BUILD_ID = resolveServerBuildId();
 type LiveScope = 'all' | 'settings' | 'zions' | 'participants' | 'exams' | 'submissions' | 'notices' | 'reactions';
 const liveClients = new Set<express.Response>();
 
-function broadcastLiveUpdate(scope: LiveScope) {
+// --- High-speed in-memory caches (invalidated automatically on every mutation) ---
+const cache = {
+  settings: null as ReturnType<typeof getSettings> | null,
+  zions: null as ZionGroup[] | null,
+  participantsAll: null as Participant[] | null,
+  participantsActive: null as Participant[] | null,
+  examsList: null as Exam[] | null,
+  examMetaById: new Map<string, Exam>(),
+  examQuestionsRawById: new Map<string, Question[]>(),
+  examQuestionsStudentById: new Map<string, Question[]>(),
+  examSubCountById: new Map<string, number>(),
+  noticesAll: null as ExamNotice[] | null,
+  noticesActive: null as ExamNotice[] | null,
+  reactionCounts: null as ReactionMap | null,
+};
+
+function invalidateCacheForScope(scope: LiveScope) {
+  if (scope === 'all' || scope === 'settings') {
+    cache.settings = null;
+  }
+  if (scope === 'all' || scope === 'zions') {
+    cache.zions = null;
+  }
+  if (scope === 'all' || scope === 'participants') {
+    cache.participantsAll = null;
+    cache.participantsActive = null;
+  }
+  if (scope === 'all' || scope === 'exams') {
+    cache.examsList = null;
+    cache.examMetaById.clear();
+    cache.examQuestionsRawById.clear();
+    cache.examQuestionsStudentById.clear();
+    cache.examSubCountById.clear();
+  }
+  if (scope === 'all' || scope === 'submissions') {
+    cache.examsList = null;
+    cache.examSubCountById.clear();
+  }
+  if (scope === 'all' || scope === 'notices') {
+    cache.noticesAll = null;
+    cache.noticesActive = null;
+  }
+  if (scope === 'all' || scope === 'reactions') {
+    cache.reactionCounts = null;
+  }
+}
+
+function getCachedSettings() {
+  if (!cache.settings) {
+    cache.settings = getSettings();
+  }
+  return cache.settings;
+}
+
+function getCachedExamMeta(examId: string): Exam | null {
+  const cached = cache.examMetaById.get(examId);
+  if (cached) return cached;
+  const row = db.prepare('SELECT * FROM exams WHERE id = ?').get(examId) as Record<string, unknown> | undefined;
+  if (!row) return null;
+  const exam = rowToExam(row);
+  cache.examMetaById.set(examId, exam);
+  return exam;
+}
+
+function getCachedExamQuestions(examId: string, hideCorrect: boolean): Question[] {
+  const targetMap = hideCorrect ? cache.examQuestionsStudentById : cache.examQuestionsRawById;
+  const cached = targetMap.get(examId);
+  if (cached) return cached;
+
+  let fullQuestions = cache.examQuestionsRawById.get(examId);
+  if (!fullQuestions) {
+    const qRows = db
+      .prepare('SELECT * FROM questions WHERE examId = ? ORDER BY orderIndex ASC')
+      .all(examId) as Record<string, unknown>[];
+    fullQuestions = qRows.map((qr) => rowToQuestion(qr, false));
+    cache.examQuestionsRawById.set(examId, fullQuestions);
+  }
+  if (!hideCorrect) return fullQuestions;
+
+  const studentQuestions = fullQuestions.map((q) => ({
+    ...q,
+    options: q.options.map((o) => ({ id: o.id, text: o.text, isCorrect: false })),
+  }));
+  cache.examQuestionsStudentById.set(examId, studentQuestions);
+  return studentQuestions;
+}
+
+// Coalesced SSE broadcast so submission storms (1000s of concurrent submits) never flood clients or server
+const pendingBroadcastTimers = new Map<LiveScope, ReturnType<typeof setTimeout>>();
+
+function flushBroadcast(scope: LiveScope) {
+  pendingBroadcastTimers.delete(scope);
   if (liveClients.size === 0) return;
   const payload = `event: update\ndata: ${JSON.stringify({ scope, ts: Date.now() })}\n\n`;
   for (const client of liveClients) {
+    if (client.writableEnded || client.destroyed) {
+      liveClients.delete(client);
+      continue;
+    }
     try {
       client.write(payload);
     } catch {
       liveClients.delete(client);
     }
   }
+}
+
+function broadcastLiveUpdate(scope: LiveScope) {
+  invalidateCacheForScope(scope);
+  if (liveClients.size === 0) return;
+  if (pendingBroadcastTimers.has(scope)) return;
+  const delayMs = scope === 'submissions' || scope === 'reactions' ? 2500 : 200;
+  pendingBroadcastTimers.set(
+    scope,
+    setTimeout(() => flushBroadcast(scope), delayMs)
+  );
 }
 
 // Keep API responses uncached so live updates always reflect latest DB state
@@ -307,13 +429,18 @@ app.get('/api/live-events', (req, res) => {
   liveClients.add(res);
 
   const keepAlive = setInterval(() => {
+    if (res.writableEnded || res.destroyed) {
+      clearInterval(keepAlive);
+      liveClients.delete(res);
+      return;
+    }
     try {
       res.write(': ping\n\n');
     } catch {
       clearInterval(keepAlive);
       liveClients.delete(res);
     }
-  }, 25000);
+  }, 30000);
 
   req.on('close', () => {
     clearInterval(keepAlive);
@@ -346,7 +473,7 @@ app.get('/api/admin/session', (req, res) => {
 });
 
 app.get('/api/settings', (_req, res) => {
-  res.json(getSettings());
+  res.json(getCachedSettings());
 });
 
 app.put('/api/settings', requireAdmin, (req, res) => {
@@ -357,15 +484,17 @@ app.put('/api/settings', requireAdmin, (req, res) => {
 
 // Zions
 app.get('/api/zions', (_req, res) => {
-  const rows = db.prepare('SELECT * FROM zions ORDER BY name ASC').all() as Record<string, unknown>[];
-  const zions: ZionGroup[] = rows.map((r) => ({
-    id: String(r.id),
-    name: String(r.name),
-    description: r.description ? String(r.description) : '',
-    codePrefix: r.codePrefix ? String(r.codePrefix) : deriveZionPrefix(String(r.name)),
-    createdAt: String(r.createdAt),
-  }));
-  res.json(zions);
+  if (!cache.zions) {
+    const rows = db.prepare('SELECT * FROM zions ORDER BY name ASC').all() as Record<string, unknown>[];
+    cache.zions = rows.map((r) => ({
+      id: String(r.id),
+      name: String(r.name),
+      description: r.description ? String(r.description) : '',
+      codePrefix: r.codePrefix ? String(r.codePrefix) : deriveZionPrefix(String(r.name)),
+      createdAt: String(r.createdAt),
+    }));
+  }
+  res.json(cache.zions);
 });
 
 app.post('/api/zions', requireAdmin, (req, res) => {
@@ -418,11 +547,21 @@ app.get('/api/participants/next-id', (req, res) => {
 
 app.get('/api/participants', (req, res) => {
   const onlyActive = req.query.activeOnly === 'true';
-  const sql = onlyActive
-    ? "SELECT * FROM participants WHERE active = 1 AND approvalStatus = 'approved' ORDER BY fullName COLLATE NOCASE ASC"
-    : 'SELECT * FROM participants ORDER BY fullName COLLATE NOCASE ASC';
-  const rows = db.prepare(sql).all() as Record<string, unknown>[];
-  res.json(rows.map(rowToParticipant));
+  if (onlyActive) {
+    if (!cache.participantsActive) {
+      const rows = db
+        .prepare("SELECT * FROM participants WHERE active = 1 AND approvalStatus = 'approved' ORDER BY fullName COLLATE NOCASE ASC")
+        .all() as Record<string, unknown>[];
+      cache.participantsActive = rows.map(rowToParticipant);
+    }
+    res.json(cache.participantsActive);
+    return;
+  }
+  if (!cache.participantsAll) {
+    const rows = db.prepare('SELECT * FROM participants ORDER BY fullName COLLATE NOCASE ASC').all() as Record<string, unknown>[];
+    cache.participantsAll = rows.map(rowToParticipant);
+  }
+  res.json(cache.participantsAll);
 });
 
 app.post('/api/participants', requireAdmin, (req, res) => {
@@ -674,54 +813,58 @@ app.delete('/api/participants/:id', requireAdmin, (req, res) => {
 
 // Exams
 app.get('/api/exams', (_req, res) => {
-  const examRows = db.prepare('SELECT * FROM exams ORDER BY startDateTime DESC').all() as Record<string, unknown>[];
-  const questionStats = db
-    .prepare('SELECT examId, COUNT(*) as qCount, COALESCE(SUM(points), 0) as totalPts FROM questions GROUP BY examId')
-    .all() as { examId: string; qCount: number; totalPts: number }[];
-  const subStats = db
-    .prepare('SELECT examId, COUNT(DISTINCT participantId) as subCount FROM submissions GROUP BY examId')
-    .all() as { examId: string; subCount: number }[];
+  if (!cache.examsList) {
+    const examRows = db.prepare('SELECT * FROM exams ORDER BY startDateTime DESC').all() as Record<string, unknown>[];
+    const questionStats = db
+      .prepare('SELECT examId, COUNT(*) as qCount, COALESCE(SUM(points), 0) as totalPts FROM questions GROUP BY examId')
+      .all() as { examId: string; qCount: number; totalPts: number }[];
+    const subStats = db
+      .prepare('SELECT examId, COUNT(DISTINCT participantId) as subCount FROM submissions GROUP BY examId')
+      .all() as { examId: string; subCount: number }[];
 
-  const qMap = new Map(questionStats.map((s) => [s.examId, s]));
-  const sMap = new Map(subStats.map((s) => [s.examId, s]));
+    const qMap = new Map(questionStats.map((s) => [s.examId, s]));
+    const sMap = new Map(subStats.map((s) => [s.examId, s]));
 
-  const exams: Exam[] = examRows.map((r) => {
-    const exam = rowToExam(r);
-    const qs = qMap.get(exam.id);
-    const ss = sMap.get(exam.id);
-    return {
-      ...exam,
-      questionCount: qs?.qCount ?? 0,
-      totalPoints: qs?.totalPts ?? 0,
-      submissionCount: ss?.subCount ?? 0,
-    };
-  });
+    cache.examsList = examRows.map((r) => {
+      const exam = rowToExam(r);
+      const qs = qMap.get(exam.id);
+      const ss = sMap.get(exam.id);
+      return {
+        ...exam,
+        questionCount: qs?.qCount ?? 0,
+        totalPoints: qs?.totalPts ?? 0,
+        submissionCount: ss?.subCount ?? 0,
+      };
+    });
+  }
 
-  res.json(exams);
+  res.json(cache.examsList);
 });
 
 app.get('/api/exams/:id', (req, res) => {
-  const row = db.prepare('SELECT * FROM exams WHERE id = ?').get(req.params.id) as Record<string, unknown> | undefined;
-  if (!row) {
+  const examId = req.params.id;
+  const exam = getCachedExamMeta(examId);
+  if (!exam) {
     res.status(404).json({ error: 'Exam not found' });
     return;
   }
 
   const hideCorrect = req.query.forStudent === 'true' || !isRequestAdmin(req);
-  const qRows = db
-    .prepare('SELECT * FROM questions WHERE examId = ? ORDER BY orderIndex ASC')
-    .all(req.params.id) as Record<string, unknown>[];
-
-  const questions = qRows.map((qr) => rowToQuestion(qr, hideCorrect));
+  const questions = getCachedExamQuestions(examId, hideCorrect);
   const totalPoints = questions.reduce((sum, q) => sum + q.points, 0);
-  const subCount = (
-    db.prepare('SELECT COUNT(DISTINCT participantId) as c FROM submissions WHERE examId = ?').get(req.params.id) as {
-      c: number;
-    }
-  ).c;
+
+  let subCount = cache.examSubCountById.get(examId);
+  if (subCount === undefined) {
+    subCount = (
+      db.prepare('SELECT COUNT(DISTINCT participantId) as c FROM submissions WHERE examId = ?').get(examId) as {
+        c: number;
+      }
+    ).c;
+    cache.examSubCountById.set(examId, subCount);
+  }
 
   res.json({
-    ...rowToExam(row),
+    ...exam,
     questions,
     questionCount: questions.length,
     totalPoints,
@@ -975,10 +1118,7 @@ app.delete('/api/exams/:id', requireAdmin, (req, res) => {
 
 // Shared helper to grade exam answers without duplicating logic between real & practice submit
 function gradeExamQuestions(exam: Exam, answers: Record<string, string[]>) {
-  const qRows = db
-    .prepare('SELECT * FROM questions WHERE examId = ? ORDER BY orderIndex ASC')
-    .all(exam.id) as Record<string, unknown>[];
-  const questions = qRows.map((r) => rowToQuestion(r, false));
+  const questions = getCachedExamQuestions(exam.id, false);
 
   let score = 0;
   let maxScore = 0;
@@ -1027,82 +1167,176 @@ function gradeExamQuestions(exam: Exam, answers: Record<string, string[]>) {
   };
 }
 
-// Submit Exam
+// Submit Exam (atomic transaction + clientSubmissionId idempotency + cached grading)
 app.post('/api/exams/:id/submit', (req, res) => {
-  const examRow = db.prepare('SELECT * FROM exams WHERE id = ?').get(req.params.id) as
-    | Record<string, unknown>
-    | undefined;
-  if (!examRow) {
-    res.status(404).json({ error: 'Exam not found' });
-    return;
-  }
-  const exam = rowToExam(examRow);
+  try {
+    const exam = getCachedExamMeta(req.params.id);
+    if (!exam) {
+      res.status(404).json({ error: 'Exam not found' });
+      return;
+    }
 
-  if (exam.status !== 'published') {
-    res.status(403).json({ error: 'This exam is not currently published' });
-    return;
-  }
+    if (exam.status !== 'published') {
+      res.status(403).json({ error: 'This exam is not currently published' });
+      return;
+    }
 
-  const participantId = String(req.body?.participantId ?? '').trim();
-  if (!participantId) {
-    res.status(400).json({ error: 'Please select your Full Name from the approved list' });
-    return;
-  }
+    const participantId = String(req.body?.participantId ?? '').trim();
+    if (!participantId) {
+      res.status(400).json({ error: 'Please select your Full Name from the approved list' });
+      return;
+    }
 
-  const participantRow = db.prepare('SELECT * FROM participants WHERE id = ?').get(participantId) as
-    | Record<string, unknown>
-    | undefined;
-  if (!participantRow) {
-    res.status(403).json({ error: 'Selected participant is not registered by Admin' });
-    return;
-  }
-  const participant = rowToParticipant(participantRow);
-  if (!participant.active) {
-    res.status(403).json({ error: 'Participant account is inactive. Contact Admin.' });
-    return;
-  }
+    const participantRow = db.prepare('SELECT * FROM participants WHERE id = ?').get(participantId) as
+      | Record<string, unknown>
+      | undefined;
+    if (!participantRow) {
+      res.status(403).json({ error: 'Selected participant is not registered by Admin' });
+      return;
+    }
+    const participant = rowToParticipant(participantRow);
+    if (!participant.active) {
+      res.status(403).json({ error: 'Participant account is inactive. Contact Admin.' });
+      return;
+    }
 
-  // Enforce window unless adminOverride is explicitly passed from Admin preview or a valid Instant Live Link token is provided
-  const tzOffset = getSafeTzOffset(req.body?.tzOffsetMinutes);
-  const isAdminPreview = Boolean(req.body?.adminOverride) && isRequestAdmin(req);
-  const liveToken = String(req.body?.liveToken ?? '').trim();
+    const tzOffset = getSafeTzOffset(req.body?.tzOffsetMinutes);
+    const isAdminPreview = Boolean(req.body?.adminOverride) && isRequestAdmin(req);
+    const liveToken = String(req.body?.liveToken ?? '').trim();
+    const rawClientSubId = typeof req.body?.clientSubmissionId === 'string' ? req.body.clientSubmissionId.trim() : '';
+    const clientSubmissionId = rawClientSubId && rawClientSubId.length <= 128 ? rawClientSubId : null;
+    const resultDateObj = exam.resultDateTime ? parseAppDateTime(exam.resultDateTime, tzOffset) : null;
+    const resultsLocked = Boolean(
+      !isAdminPreview && resultDateObj && !Number.isNaN(resultDateObj.getTime()) && Date.now() < resultDateObj.getTime()
+    );
 
-  if (!isAdminPreview) {
-    const nowMs = Date.now();
-    if (liveToken) {
-      const linkRow = db
-        .prepare('SELECT * FROM exam_live_links WHERE examId = ? AND token = ?')
-        .get(exam.id, liveToken) as Record<string, unknown> | undefined;
-      if (!linkRow || !Number(linkRow.active)) {
-        res.status(403).json({ error: 'This live exam link is invalid or has been closed.' });
-        return;
-      }
-      const expMs = new Date(String(linkRow.expiresAt ?? '')).getTime();
-      // 1-minute network grace period on instant live link expiry
-      if (Number.isNaN(expMs) || nowMs > expMs + 60 * 1000) {
-        res.status(403).json({ error: 'This instant live exam link time limit has expired.' });
-        return;
-      }
-    } else {
-      const start = parseAppDateTime(exam.startDateTime, tzOffset);
-      const end = parseAppDateTime(exam.endDateTime, tzOffset);
-      if (!Number.isNaN(start.getTime()) && nowMs < start.getTime()) {
-        res.status(403).json({ error: 'This exam has not started yet.' });
-        return;
-      }
-      // 2-minute network submission grace period after scheduled end time
-      if (!Number.isNaN(end.getTime()) && nowMs > end.getTime() + 2 * 60 * 1000) {
-        res.status(403).json({ error: 'This exam window has already ended.' });
+    // Idempotency check: if client retried after a network timeout and this exact submission already saved, return it!
+    if (clientSubmissionId) {
+      const prior = db
+        .prepare('SELECT * FROM submissions WHERE clientSubmissionId = ?')
+        .get(clientSubmissionId) as Record<string, unknown> | undefined;
+      if (prior) {
+        const savedAnswers = JSON.parse(String(prior.answersJson || '{}')) as Record<string, string[]>;
+        const gradedPrior = resultsLocked ? null : gradeExamQuestions(exam, savedAnswers);
+        res.status(200).json({
+          id: String(prior.id),
+          examId: exam.id,
+          examTitle: exam.title,
+          examDate: exam.startDateTime.slice(0, 10),
+          participantId: String(prior.participantId),
+          participantName: String(prior.participantName),
+          zion: String(prior.zion),
+          answers: resultsLocked ? {} : savedAnswers,
+          score: resultsLocked ? 0 : Number(prior.score),
+          maxScore: Number(prior.maxScore),
+          percentage: resultsLocked ? 0 : Number(prior.percentage),
+          passed: resultsLocked ? false : Boolean(prior.passed),
+          correctCount: resultsLocked ? 0 : Number(prior.correctCount),
+          totalQuestions: Number(prior.totalQuestions),
+          startedAt: String(prior.startedAt),
+          submittedAt: String(prior.submittedAt),
+          durationSeconds: Number(prior.durationSeconds),
+          details: resultsLocked ? [] : gradedPrior?.details || [],
+          resultsLocked,
+          resultDateTime: exam.resultDateTime || '',
+        } satisfies SubmissionWithDetails);
         return;
       }
     }
-  }
 
-  if ((!exam.allowRetake || Boolean(liveToken)) && !isAdminPreview) {
-    const existingSub = db
-      .prepare('SELECT id FROM submissions WHERE examId = ? AND participantId = ?')
-      .get(exam.id, participant.id);
-    if (existingSub) {
+    if (!isAdminPreview) {
+      const nowMs = Date.now();
+      if (liveToken) {
+        const linkRow = db
+          .prepare('SELECT * FROM exam_live_links WHERE examId = ? AND token = ?')
+          .get(exam.id, liveToken) as Record<string, unknown> | undefined;
+        if (!linkRow || !Number(linkRow.active)) {
+          res.status(403).json({ error: 'This live exam link is invalid or has been closed.' });
+          return;
+        }
+        const expMs = new Date(String(linkRow.expiresAt ?? '')).getTime();
+        // 2-minute network grace period on instant live link expiry
+        if (Number.isNaN(expMs) || nowMs > expMs + 2 * 60 * 1000) {
+          res.status(403).json({ error: 'This instant live exam link time limit has expired.' });
+          return;
+        }
+      } else {
+        const start = parseAppDateTime(exam.startDateTime, tzOffset);
+        const end = parseAppDateTime(exam.endDateTime, tzOffset);
+        if (!Number.isNaN(start.getTime()) && nowMs < start.getTime()) {
+          res.status(403).json({ error: 'This exam has not started yet.' });
+          return;
+        }
+        // 3-minute network submission grace period after scheduled end time
+        if (!Number.isNaN(end.getTime()) && nowMs > end.getTime() + 3 * 60 * 1000) {
+          res.status(403).json({ error: 'This exam window has already ended.' });
+          return;
+        }
+      }
+    }
+
+    const answers = (req.body?.answers ?? {}) as Record<string, string[]>;
+    const graded = gradeExamQuestions(exam, answers);
+    const submittedAt = new Date().toISOString();
+    const startedAt = String(req.body?.startedAt || submittedAt);
+    const durationSeconds = Math.max(0, Math.round(Number(req.body?.durationSeconds ?? 0) || 0));
+    const submissionId = crypto.randomUUID();
+    const answersJson = JSON.stringify(answers);
+
+    const txResult = withWriteTransaction(() => {
+      if (clientSubmissionId) {
+        const dupClient = db
+          .prepare('SELECT id, startedAt, submittedAt, durationSeconds FROM submissions WHERE clientSubmissionId = ?')
+          .get(clientSubmissionId) as Record<string, unknown> | undefined;
+        if (dupClient) {
+          return {
+            duplicateClient: true as const,
+            existingId: String(dupClient.id),
+            startedAt: String(dupClient.startedAt),
+            submittedAt: String(dupClient.submittedAt),
+            durationSeconds: Number(dupClient.durationSeconds),
+          };
+        }
+      }
+
+      if ((!exam.allowRetake || Boolean(liveToken)) && !isAdminPreview) {
+        const existingSub = db
+          .prepare('SELECT id FROM submissions WHERE examId = ? AND participantId = ?')
+          .get(exam.id, participant.id);
+        if (existingSub) {
+          return { duplicateAttempt: true as const };
+        }
+      }
+
+      db.prepare(
+        `INSERT INTO submissions (
+          id, examId, participantId, participantName, zion, answersJson,
+          score, maxScore, percentage, passed, correctCount, totalQuestions,
+          startedAt, submittedAt, durationSeconds, clientSubmissionId
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        submissionId,
+        exam.id,
+        participant.id,
+        participant.fullName,
+        participant.zion,
+        answersJson,
+        graded.score,
+        graded.maxScore,
+        graded.percentage,
+        graded.passed ? 1 : 0,
+        graded.correctCount,
+        graded.totalQuestions,
+        startedAt,
+        submittedAt,
+        durationSeconds,
+        clientSubmissionId
+      );
+
+      return { inserted: true as const };
+    });
+
+    if ('duplicateAttempt' in txResult) {
       res.status(409).json({
         error: liveToken
           ? `${participant.fullName} has already submitted this exam. This live link is only for members who missed the exam.`
@@ -1110,70 +1344,49 @@ app.post('/api/exams/:id/submit', (req, res) => {
       });
       return;
     }
+
+    const isDupClient = 'duplicateClient' in txResult && Boolean(txResult.duplicateClient);
+    const finalId = isDupClient ? txResult.existingId! : submissionId;
+    const finalStartedAt = isDupClient ? txResult.startedAt! : startedAt;
+    const finalSubmittedAt = isDupClient ? txResult.submittedAt! : submittedAt;
+    const finalDuration = isDupClient ? txResult.durationSeconds! : durationSeconds;
+
+    const result: SubmissionWithDetails = {
+      id: finalId,
+      examId: exam.id,
+      examTitle: exam.title,
+      examDate: exam.startDateTime.slice(0, 10),
+      participantId: participant.id,
+      participantName: participant.fullName,
+      zion: participant.zion,
+      answers: resultsLocked ? {} : answers,
+      score: resultsLocked ? 0 : graded.score,
+      maxScore: graded.maxScore,
+      percentage: resultsLocked ? 0 : graded.percentage,
+      passed: resultsLocked ? false : graded.passed,
+      correctCount: resultsLocked ? 0 : graded.correctCount,
+      totalQuestions: graded.totalQuestions,
+      startedAt: finalStartedAt,
+      submittedAt: finalSubmittedAt,
+      durationSeconds: finalDuration,
+      details: resultsLocked ? [] : graded.details,
+      resultsLocked,
+      resultDateTime: exam.resultDateTime || '',
+    };
+
+    if ('inserted' in txResult) {
+      broadcastLiveUpdate('submissions');
+    }
+    res.status('inserted' in txResult ? 201 : 200).json(result);
+  } catch (err) {
+    if (isSqliteBusyError(err)) {
+      res.setHeader('Retry-After', '1');
+      res.status(503).json({ error: 'Server is busy saving submissions. Retrying automatically...' });
+      return;
+    }
+    console.error('[Submit Error]', err);
+    res.status(500).json({ error: 'Unable to save submission right now. Please try again.' });
   }
-
-  const answers = (req.body?.answers ?? {}) as Record<string, string[]>;
-  const graded = gradeExamQuestions(exam, answers);
-  const submittedAt = new Date().toISOString();
-  const startedAt = String(req.body?.startedAt || submittedAt);
-  const durationSeconds = Math.max(0, Math.round(Number(req.body?.durationSeconds ?? 0) || 0));
-
-  const submissionId = crypto.randomUUID();
-
-  db.prepare(
-    `INSERT INTO submissions (
-      id, examId, participantId, participantName, zion, answersJson,
-      score, maxScore, percentage, passed, correctCount, totalQuestions,
-      startedAt, submittedAt, durationSeconds
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    submissionId,
-    exam.id,
-    participant.id,
-    participant.fullName,
-    participant.zion,
-    JSON.stringify(answers),
-    graded.score,
-    graded.maxScore,
-    graded.percentage,
-    graded.passed ? 1 : 0,
-    graded.correctCount,
-    graded.totalQuestions,
-    startedAt,
-    submittedAt,
-    durationSeconds
-  );
-
-  const resultDateObj = exam.resultDateTime ? parseAppDateTime(exam.resultDateTime, tzOffset) : null;
-  const resultsLocked = Boolean(
-    !isAdminPreview && resultDateObj && !Number.isNaN(resultDateObj.getTime()) && Date.now() < resultDateObj.getTime()
-  );
-
-  const result: SubmissionWithDetails = {
-    id: submissionId,
-    examId: exam.id,
-    examTitle: exam.title,
-    examDate: exam.startDateTime.slice(0, 10),
-    participantId: participant.id,
-    participantName: participant.fullName,
-    zion: participant.zion,
-    answers: resultsLocked ? {} : answers,
-    score: resultsLocked ? 0 : graded.score,
-    maxScore: graded.maxScore,
-    percentage: resultsLocked ? 0 : graded.percentage,
-    passed: resultsLocked ? false : graded.passed,
-    correctCount: resultsLocked ? 0 : graded.correctCount,
-    totalQuestions: graded.totalQuestions,
-    startedAt,
-    submittedAt,
-    durationSeconds,
-    details: resultsLocked ? [] : graded.details,
-    resultsLocked,
-    resultDateTime: exam.resultDateTime || '',
-  };
-
-  broadcastLiveUpdate('submissions');
-  res.status(201).json(result);
 });
 
 // Practice Test Submit (ONLY allowed after exam end time; NEVER saved to submissions/scores)
@@ -1792,11 +2005,23 @@ function rowToNotice(r: Record<string, unknown>): ExamNotice {
 
 app.get('/api/notices', (req, res) => {
   const activeOnly = req.query.activeOnly === 'true';
-  const sql = activeOnly
-    ? 'SELECT * FROM notices WHERE active = 1 ORDER BY priority DESC, createdAt DESC'
-    : 'SELECT * FROM notices ORDER BY active DESC, priority DESC, createdAt DESC';
-  const rows = db.prepare(sql).all() as Record<string, unknown>[];
-  res.json(rows.map(rowToNotice));
+  if (activeOnly) {
+    if (!cache.noticesActive) {
+      const rows = db
+        .prepare('SELECT * FROM notices WHERE active = 1 ORDER BY priority DESC, createdAt DESC')
+        .all() as Record<string, unknown>[];
+      cache.noticesActive = rows.map(rowToNotice);
+    }
+    res.json(cache.noticesActive);
+    return;
+  }
+  if (!cache.noticesAll) {
+    const rows = db
+      .prepare('SELECT * FROM notices ORDER BY active DESC, priority DESC, createdAt DESC')
+      .all() as Record<string, unknown>[];
+    cache.noticesAll = rows.map(rowToNotice);
+  }
+  res.json(cache.noticesAll);
 });
 
 app.get('/api/notices/:id', (req, res) => {
@@ -1909,16 +2134,20 @@ app.delete('/api/notices/:id', requireAdmin, (req, res) => {
 // --- Emoji Reactions (Unlimited for exam/notice, One-vote-per-person for participant/score) ---
 
 app.get('/api/reactions', (req, res) => {
-  const rows = db
-    .prepare('SELECT targetType, targetId, hearts, thumbsUp FROM reactions')
-    .all() as Array<{ targetType: string; targetId: string; hearts: number; thumbsUp: number }>;
-  const map: ReactionMap = {};
-  for (const r of rows) {
-    map[`${r.targetType}:${r.targetId}`] = {
-      hearts: Number(r.hearts ?? 0),
-      thumbsUp: Number(r.thumbsUp ?? 0),
-    };
+  if (!cache.reactionCounts) {
+    const rows = db
+      .prepare('SELECT targetType, targetId, hearts, thumbsUp FROM reactions')
+      .all() as Array<{ targetType: string; targetId: string; hearts: number; thumbsUp: number }>;
+    const map: ReactionMap = {};
+    for (const r of rows) {
+      map[`${r.targetType}:${r.targetId}`] = {
+        hearts: Number(r.hearts ?? 0),
+        thumbsUp: Number(r.thumbsUp ?? 0),
+      };
+    }
+    cache.reactionCounts = map;
   }
+  const map = cache.reactionCounts;
 
   if (req.query.withVotes === '1') {
     const voterKey = String(req.query.voterKey ?? '').trim() || req.ip || 'anon';
@@ -2346,12 +2575,30 @@ if (fs.existsSync(distDir)) {
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
 
+  let cachedIndexHtml = '';
+  let cachedIndexMtimeMs = 0;
+  const getIndexHtml = () => {
+    try {
+      const stat = fs.statSync(indexHtmlPath);
+      if (!cachedIndexHtml || stat.mtimeMs !== cachedIndexMtimeMs) {
+        cachedIndexHtml = fs.readFileSync(indexHtmlPath, 'utf8');
+        cachedIndexMtimeMs = stat.mtimeMs;
+      }
+    } catch {
+      if (!cachedIndexHtml) cachedIndexHtml = fs.readFileSync(indexHtmlPath, 'utf8');
+    }
+    return cachedIndexHtml;
+  };
+
   app.use(
     express.static(distDir, {
       index: false,
+      maxAge: '7d',
       setHeaders: (res, filePath) => {
-        if (filePath.endsWith('sw.js') || filePath.endsWith('manifest.webmanifest')) {
+        if (filePath.endsWith('sw.js') || filePath.endsWith('manifest.webmanifest') || filePath.endsWith('index.html')) {
           res.setHeader('Cache-Control', 'no-store, must-revalidate');
+        } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
         }
       },
     })
@@ -2359,8 +2606,8 @@ if (fs.existsSync(distDir)) {
   app.get('/{*splat}', async (req, res, next) => {
     if (req.path.startsWith('/api') || req.path.startsWith('/uploads')) return next();
 
-    let html = fs.readFileSync(indexHtmlPath, 'utf8');
-    const settings = getSettings();
+    let html = getIndexHtml();
+    const settings = getCachedSettings();
     const orgName = settings.organizationName || 'Exam';
     let ogTitle = `${orgName} — Official Exam Portal`;
     let ogDesc = 'Official Exam Portal: Online Quizzes, Upcoming Exam Notices, Practice Tests & Date-by-Date Score Portal.';
@@ -2505,6 +2752,57 @@ if (fs.existsSync(distDir)) {
   });
 }
 
-app.listen(PORT, () => {
+// Global error handler so unexpected errors never drop connections or crash the server
+app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  if (res.headersSent) return;
+  if (isSqliteBusyError(err)) {
+    res.setHeader('Retry-After', '1');
+    res.status(503).json({ error: 'Server is busy. Please try again in a moment.' });
+    return;
+  }
+  console.error('[Unhandled Express Error]', err);
+  res.status(500).json({ error: 'Internal server error' });
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('[uncaughtException]', err);
+});
+process.on('unhandledRejection', (reason) => {
+  console.error('[unhandledRejection]', reason);
+});
+
+const server = app.listen(PORT, () => {
   console.log(`ZionExam Pro API running on http://localhost:${PORT}`);
 });
+
+// Tune HTTP keep-alive timeouts for reverse proxies (Nginx / Cloudflare) & high concurrency
+server.keepAliveTimeout = 65000;
+server.headersTimeout = 66000;
+server.requestTimeout = 30000;
+
+function gracefulShutdown(signal: string) {
+  console.log(`Received ${signal}. Closing server and checkpointing database...`);
+  for (const timer of pendingBroadcastTimers.values()) {
+    clearTimeout(timer);
+  }
+  pendingBroadcastTimers.clear();
+  for (const client of liveClients) {
+    try {
+      client.end();
+    } catch {
+      // ignore
+    }
+  }
+  liveClients.clear();
+  server.close(() => {
+    checkpointWal();
+    process.exit(0);
+  });
+  setTimeout(() => {
+    checkpointWal();
+    process.exit(0);
+  }, 5000).unref();
+}
+
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));

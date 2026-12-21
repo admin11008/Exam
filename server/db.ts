@@ -14,6 +14,12 @@ export const db = new DatabaseSync(DB_PATH);
 
 db.exec(`
   PRAGMA journal_mode = WAL;
+  PRAGMA synchronous = NORMAL;
+  PRAGMA busy_timeout = 10000;
+  PRAGMA cache_size = -64000;
+  PRAGMA temp_store = MEMORY;
+  PRAGMA mmap_size = 268435456;
+  PRAGMA wal_autocheckpoint = 1000;
   PRAGMA foreign_keys = ON;
 
   CREATE TABLE IF NOT EXISTS settings (
@@ -133,7 +139,12 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_questions_exam ON questions(examId, orderIndex);
   CREATE INDEX IF NOT EXISTS idx_submissions_exam ON submissions(examId);
   CREATE INDEX IF NOT EXISTS idx_submissions_participant ON submissions(participantId);
+  CREATE INDEX IF NOT EXISTS idx_submissions_exam_participant ON submissions(examId, participantId);
+  CREATE INDEX IF NOT EXISTS idx_submissions_submitted ON submissions(submittedAt DESC);
+  CREATE INDEX IF NOT EXISTS idx_participants_active_status ON participants(active, approvalStatus);
+  CREATE INDEX IF NOT EXISTS idx_reaction_votes_voter ON reaction_votes(voterKey);
   CREATE INDEX IF NOT EXISTS idx_exam_live_links_exam ON exam_live_links(examId);
+  CREATE INDEX IF NOT EXISTS idx_exam_live_links_exam_token ON exam_live_links(examId, token);
 `);
 
 function ensureColumn(table: string, column: string, definition: string) {
@@ -147,6 +158,42 @@ ensureColumn('zions', 'codePrefix', "TEXT DEFAULT ''");
 ensureColumn('participants', 'approvalStatus', "TEXT NOT NULL DEFAULT 'approved'");
 ensureColumn('participants', 'appliedViaLink', 'INTEGER NOT NULL DEFAULT 0');
 ensureColumn('exams', 'resultDateTime', "TEXT DEFAULT ''");
+ensureColumn('submissions', 'clientSubmissionId', 'TEXT');
+
+db.exec(`
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_submissions_client_id
+  ON submissions(clientSubmissionId)
+  WHERE clientSubmissionId IS NOT NULL;
+`);
+
+export function isSqliteBusyError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return /SQLITE_BUSY|database is locked|SQLITE_LOCKED/i.test(msg);
+}
+
+export function withWriteTransaction<T>(fn: () => T): T {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = fn();
+    db.exec('COMMIT');
+    return result;
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      // ignore rollback error
+    }
+    throw err;
+  }
+}
+
+export function checkpointWal() {
+  try {
+    db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+  } catch {
+    // ignore checkpoint error during shutdown
+  }
+}
 
 export function deriveZionPrefix(zionName: string): string {
   const clean = zionName.trim();
