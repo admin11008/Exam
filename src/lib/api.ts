@@ -347,6 +347,11 @@ export const api = {
       `/api/participants/${id}/transfer`,
       { method: 'POST', body: JSON.stringify({ targetManagementId }) }
     ),
+  transferParticipantsBulk: (participantIds: string[], targetManagementId: string) =>
+    request<{ ok: boolean; movedMembers: number; movedSubmissions: number; targetManagement: Management }>(
+      '/api/participants/transfer-bulk',
+      { method: 'POST', body: JSON.stringify({ participantIds, targetManagementId }) }
+    ),
   createParticipant: (payload: Omit<Participant, 'id' | 'createdAt'>) =>
     request<Participant>('/api/participants', { method: 'POST', body: JSON.stringify(payload) }),
   applyAsMember: (payload: { fullName: string; zion: string; phone?: string }) =>

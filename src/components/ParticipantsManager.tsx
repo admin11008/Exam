@@ -84,6 +84,20 @@ export function ParticipantsManager({
   const [selectedLinkUserId, setSelectedLinkUserId] = useState('');
   const [linkBusy, setLinkBusy] = useState(false);
 
+  // Multi-select bulk transfer (Super Admin only)
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkTargetMgmtId, setBulkTargetMgmtId] = useState('');
+  const [bulkTransferBusy, setBulkTransferBusy] = useState(false);
+
+  useEffect(() => {
+    if (managements.length > 0 && !bulkTargetMgmtId) {
+      const other = activeManagementId
+        ? managements.find((m) => m.id !== activeManagementId)
+        : managements[0];
+      setBulkTargetMgmtId(other?.id || managements[0].id);
+    }
+  }, [managements, activeManagementId, bulkTargetMgmtId]);
+
   // Bulk import modal
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkText, setBulkText] = useState('');
@@ -362,6 +376,43 @@ export function ParticipantsManager({
     );
   });
 
+  const allVisibleSelected =
+    filteredParticipants.length > 0 &&
+    filteredParticipants.every((p) => selectedIds.includes(p.id));
+
+  function toggleSelectAllVisible() {
+    if (allVisibleSelected) {
+      const visibleSet = new Set(filteredParticipants.map((p) => p.id));
+      setSelectedIds((prev) => prev.filter((id) => !visibleSet.has(id)));
+    } else {
+      const merged = new Set([...selectedIds, ...filteredParticipants.map((p) => p.id)]);
+      setSelectedIds(Array.from(merged));
+    }
+  }
+
+  function toggleSelectOne(id: string) {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  }
+
+  async function handleBulkTransfer() {
+    if (selectedIds.length === 0 || !bulkTargetMgmtId) return;
+    setError('');
+    setSuccessMsg('');
+    setBulkTransferBusy(true);
+    try {
+      const res = await api.transferParticipantsBulk(selectedIds, bulkTargetMgmtId);
+      setSuccessMsg(
+        `Transferred ${res.movedMembers} member(s) & ${res.movedSubmissions} exam submission(s) to ${res.targetManagement.name} with zero data loss!`
+      );
+      setSelectedIds([]);
+      await onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Bulk transfer failed');
+    } finally {
+      setBulkTransferBusy(false);
+    }
+  }
+
   const activeMgmt = activeManagementId ? managements.find((m) => m.id === activeManagementId) || null : null;
 
   return (
@@ -538,10 +589,59 @@ export function ParticipantsManager({
             </div>
           </div>
 
+          {isSuperAdmin && managements.length > 1 && selectedIds.length > 0 && (
+            <div className="border-b border-indigo-200 bg-indigo-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="inline-flex items-center gap-2 text-xs font-bold text-indigo-950">
+                <ArrowLeftRight className="h-4 w-4 text-indigo-600" />
+                <span>{selectedIds.length} member(s) selected</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={bulkTargetMgmtId}
+                  onChange={(e) => setBulkTargetMgmtId(e.target.value)}
+                  className="rounded-lg border border-indigo-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-800 focus:border-indigo-500 focus:outline-none"
+                >
+                  {managements.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={bulkTransferBusy || !bulkTargetMgmtId}
+                  onClick={() => void handleBulkTransfer()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-60 cursor-pointer"
+                >
+                  <ArrowLeftRight className="h-3.5 w-3.5" />
+                  {bulkTransferBusy ? 'Transferring...' : 'Transfer Selected'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedIds([])}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="overflow-x-auto">
             <table className="min-w-full text-left border-collapse text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500 whitespace-nowrap">
+                  {isSuperAdmin && managements.length > 1 && (
+                    <th className="py-3 px-3 w-9">
+                      <input
+                        type="checkbox"
+                        checked={allVisibleSelected}
+                        onChange={toggleSelectAllVisible}
+                        aria-label="Select all visible members"
+                        className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                      />
+                    </th>
+                  )}
                   <th className="py-3 px-4">#</th>
                   <th className="py-3 px-4">Full Name (Dropdown Value)</th>
                   <th className="py-3 px-4">Zion</th>
@@ -561,7 +661,27 @@ export function ParticipantsManager({
                   filteredParticipants.map((p, idx) => {
                     const isEditing = editingId === p.id;
                     return (
-                      <tr key={p.id} className={`hover:bg-slate-50/80 ${!p.active ? 'opacity-60 bg-slate-50/40' : ''}`}>
+                      <tr
+                        key={p.id}
+                        className={`hover:bg-slate-50/80 ${
+                          selectedIds.includes(p.id)
+                            ? 'bg-indigo-50/60'
+                            : !p.active
+                              ? 'opacity-60 bg-slate-50/40'
+                              : ''
+                        }`}
+                      >
+                        {isSuperAdmin && managements.length > 1 && (
+                          <td className="py-3 px-3">
+                            <input
+                              type="checkbox"
+                              checked={selectedIds.includes(p.id)}
+                              onChange={() => toggleSelectOne(p.id)}
+                              aria-label={`Select ${p.fullName}`}
+                              className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                            />
+                          </td>
+                        )}
                         <td className="py-3 px-4 text-xs text-slate-400 font-mono-num">{idx + 1}</td>
                         <td className="py-3 px-4">
                           {isEditing ? (

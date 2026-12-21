@@ -1913,6 +1913,62 @@ app.post('/api/participants/:id/transfer', requireAdmin, (req, res) => {
   });
 });
 
+// Super Admin: bulk transfer multiple selected members + ALL their submissions/scores to another management
+app.post('/api/participants/transfer-bulk', requireAdmin, (req, res) => {
+  const rawIds = Array.isArray(req.body?.participantIds) ? req.body.participantIds : [];
+  const participantIds = Array.from(
+    new Set(rawIds.map((id: unknown) => String(id ?? '').trim()).filter(Boolean))
+  ) as string[];
+  const targetManagementId = String(req.body?.targetManagementId ?? '').trim();
+
+  if (participantIds.length === 0) {
+    res.status(400).json({ error: 'Select at least one member to transfer' });
+    return;
+  }
+  if (!targetManagementId) {
+    res.status(400).json({ error: 'Target management is required' });
+    return;
+  }
+  const targetMgmt = getManagementById(targetManagementId);
+  if (!targetMgmt) {
+    res.status(404).json({ error: 'Target management not found' });
+    return;
+  }
+
+  let movedMembers = 0;
+  let movedSubmissions = 0;
+  const now = new Date().toISOString();
+
+  withWriteTransaction(() => {
+    const updatePart = db.prepare('UPDATE participants SET managementId = ? WHERE id = ?');
+    const updateSubs = db.prepare('UPDATE submissions SET managementId = ? WHERE participantId = ?');
+    const getUser = db.prepare('SELECT userId FROM participants WHERE id = ?');
+    const updateUser = db.prepare('UPDATE users SET managementId = ?, updatedAt = ? WHERE id = ?');
+
+    for (const pid of participantIds) {
+      const pRow = getUser.get(pid) as { userId?: string } | undefined;
+      if (!pRow) continue;
+      const pRes = updatePart.run(targetManagementId, pid);
+      if (Number(pRes.changes) > 0) movedMembers += 1;
+      const sRes = updateSubs.run(targetManagementId, pid);
+      movedSubmissions += Number(sRes.changes);
+      if (pRow.userId) {
+        updateUser.run(targetManagementId, now, String(pRow.userId));
+      }
+    }
+  });
+
+  broadcastLiveUpdate('participants');
+  broadcastLiveUpdate('submissions');
+  broadcastLiveUpdate('managements');
+  res.json({
+    ok: true,
+    movedMembers,
+    movedSubmissions,
+    targetManagement: targetMgmt,
+  });
+});
+
 app.post('/api/participants/bulk', requireStaff, (req, res) => {
   const staff = getRequestStaff(req)!;
   const entries = Array.isArray(req.body?.entries) ? req.body.entries : [];
