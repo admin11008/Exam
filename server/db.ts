@@ -141,7 +141,6 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_submissions_participant ON submissions(participantId);
   CREATE INDEX IF NOT EXISTS idx_submissions_exam_participant ON submissions(examId, participantId);
   CREATE INDEX IF NOT EXISTS idx_submissions_submitted ON submissions(submittedAt DESC);
-  CREATE INDEX IF NOT EXISTS idx_participants_active_status ON participants(active, approvalStatus);
   CREATE INDEX IF NOT EXISTS idx_reaction_votes_voter ON reaction_votes(voterKey);
   CREATE INDEX IF NOT EXISTS idx_exam_live_links_exam ON exam_live_links(examId);
   CREATE INDEX IF NOT EXISTS idx_exam_live_links_exam_token ON exam_live_links(examId, token);
@@ -161,6 +160,9 @@ ensureColumn('exams', 'resultDateTime', "TEXT DEFAULT ''");
 ensureColumn('submissions', 'clientSubmissionId', 'TEXT');
 
 db.exec(`
+  CREATE INDEX IF NOT EXISTS idx_participants_active_status
+  ON participants(active, approvalStatus);
+
   CREATE UNIQUE INDEX IF NOT EXISTS idx_submissions_client_id
   ON submissions(clientSubmissionId)
   WHERE clientSubmissionId IS NOT NULL;
