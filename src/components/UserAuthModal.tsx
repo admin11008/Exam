@@ -33,7 +33,7 @@ interface UserAuthModalProps {
   googleClientId?: string | null;
   organizationName?: string;
   onClose: () => void;
-  onUserChanged: (user: UserAccount | null) => void;
+  onUserChanged: (user: UserAccount | null, meta?: { isAdmin?: boolean }) => void;
   forceMandatory?: boolean;
   fullPage?: boolean;
   onOpenAdminLogin?: () => void;
@@ -124,21 +124,24 @@ export function UserAuthModal({
         }
         const idToken = await cred.user.getIdToken();
         const out = await api.userFirebaseAuth(idToken, fullName.trim());
-        onUserChanged(out.user);
+        onUserChanged(out.user, { isAdmin: out.isAdmin });
       } else {
         const cred = await signInWithEmailAndPassword(firebaseAuth, cleanEmail, password);
         const idToken = await cred.user.getIdToken();
         const out = await api.userFirebaseAuth(idToken);
-        onUserChanged(out.user);
+        onUserChanged(out.user, { isAdmin: out.isAdmin });
       }
       setPassword('');
     } catch (err) {
-      // Fallback to server-side email/password auth if user existed in local DB before Firebase
+      // Fallback to server-side email/password auth if user existed in local DB (or Admin Gmail) before Firebase
       const code = (err as { code?: string })?.code || '';
-      if (mode === 'login' && (code === 'auth/user-not-found' || code === 'auth/invalid-credential')) {
+      if (
+        mode === 'login' &&
+        (code === 'auth/user-not-found' || code === 'auth/invalid-credential' || code === 'auth/wrong-password')
+      ) {
         try {
           const out = await api.userLogin({ email: email.trim().toLowerCase(), password });
-          onUserChanged(out.user);
+          onUserChanged(out.user, { isAdmin: out.isAdmin });
           setPassword('');
           return;
         } catch {
@@ -159,7 +162,7 @@ export function UserAuthModal({
       const cred = await signInWithPopup(firebaseAuth, googleProvider);
       const idToken = await cred.user.getIdToken();
       const out = await api.userFirebaseAuth(idToken, cred.user.displayName || undefined);
-      onUserChanged(out.user);
+      onUserChanged(out.user, { isAdmin: out.isAdmin });
     } catch (err) {
       setError(friendlyFirebaseError(err));
     } finally {
@@ -531,7 +534,7 @@ export function UserAuthModal({
                   className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-indigo-700 cursor-pointer"
                 >
                   <Lock className="h-3.5 w-3.5" />
-                  Admin / Host Login
+                  Host Login
                 </button>
               </div>
             )}

@@ -223,19 +223,35 @@ export const api = {
     return res;
   },
   userLogin: async (payload: { email: string; password: string }) => {
-    const res = await request<{ ok: boolean; token: string; user: UserAccount }>('/api/auth/login', {
+    const res = await request<{
+      ok: boolean;
+      token: string;
+      adminToken?: string;
+      isAdmin?: boolean;
+      role?: 'admin' | 'host';
+      user: UserAccount;
+    }>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
     setUserToken(res.token);
+    if (res.adminToken) setAdminToken(res.adminToken);
     return res;
   },
   userFirebaseAuth: async (idToken: string, fullName?: string) => {
-    const res = await request<{ ok: boolean; token: string; user: UserAccount }>('/api/auth/firebase', {
+    const res = await request<{
+      ok: boolean;
+      token: string;
+      adminToken?: string;
+      isAdmin?: boolean;
+      role?: 'admin' | 'host';
+      user: UserAccount;
+    }>('/api/auth/firebase', {
       method: 'POST',
       body: JSON.stringify({ idToken, ...(fullName ? { fullName } : {}) }),
     });
     setUserToken(res.token);
+    if (res.adminToken) setAdminToken(res.adminToken);
     return res;
   },
   userGoogleLogin: async (credential: string) => {

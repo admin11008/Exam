@@ -16,6 +16,7 @@ import {
   getNextMemberCode,
   getSettings,
   hashPassword,
+  isAdminEmail,
   isSqliteBusyError,
   updateSettings,
   verifyAdminCredentials,
@@ -980,6 +981,32 @@ app.post('/api/auth/login', (req, res) => {
     res.status(400).json({ error: 'Email and Password are required' });
     return;
   }
+
+  // If signing in with the configured Admin Gmail + password, automatically issue Super Admin token
+  if (isAdminEmail(email) && verifyAdminCredentials(email, password)) {
+    const adminUsername = getCachedSettings().adminUsername;
+    const adminToken = createStaffToken({ username: adminUsername, role: 'admin' });
+    let userRow = db.prepare('SELECT id FROM users WHERE email = ? COLLATE NOCASE').get(email) as { id: string } | undefined;
+    if (!userRow) {
+      const id = crypto.randomUUID();
+      const now = new Date().toISOString();
+      db.prepare(
+        "INSERT INTO users (id, email, passwordHash, googleSub, fullName, zion, branch, phone, managementId, participantId, status, createdAt, updatedAt) VALUES (?, ?, '', '', 'Super Admin', 'Admin', 'HQ', '', '', '', 'joined', ?, ?)"
+      ).run(id, email, now, now);
+      userRow = { id };
+    }
+    const token = createUserToken(userRow.id);
+    res.json({
+      ok: true,
+      token,
+      adminToken,
+      isAdmin: true,
+      role: 'admin',
+      user: getUserWithDetails(userRow.id)!,
+    });
+    return;
+  }
+
   const row = db.prepare('SELECT * FROM users WHERE email = ? COLLATE NOCASE').get(email) as
     | Record<string, unknown>
     | undefined;
@@ -993,7 +1020,7 @@ app.post('/api/auth/login', (req, res) => {
   }
   const id = String(row.id);
   const token = createUserToken(id);
-  res.json({ ok: true, token, user: getUserWithDetails(id)! });
+  res.json({ ok: true, token, isAdmin: false, user: getUserWithDetails(id)! });
 });
 
 const FIREBASE_WEB_API_KEY = process.env.FIREBASE_WEB_API_KEY || 'AIzaSyA1RP7QKzANuGMKQy8Cnjlu8IhXOJO0QCk';
@@ -1061,7 +1088,16 @@ app.post('/api/auth/firebase', async (req, res) => {
     }
 
     const token = createUserToken(userId);
-    res.json({ ok: true, token, user: getUserWithDetails(userId)! });
+    const adminMatch = isAdminEmail(email);
+    const adminToken = adminMatch
+      ? createStaffToken({ username: getCachedSettings().adminUsername, role: 'admin' })
+      : undefined;
+    res.json({
+      ok: true,
+      token,
+      ...(adminToken ? { adminToken, isAdmin: true, role: 'admin' } : { isAdmin: false }),
+      user: getUserWithDetails(userId)!,
+    });
   } catch (err) {
     console.error('[AUTH] Firebase verify error:', err);
     res.status(500).json({ error: 'Could not verify Firebase sign-in right now. Please try again.' });
@@ -1122,7 +1158,16 @@ app.post('/api/auth/google', async (req, res) => {
     }
 
     const token = createUserToken(userId);
-    res.json({ ok: true, token, user: getUserWithDetails(userId)! });
+    const adminMatch = isAdminEmail(email);
+    const adminToken = adminMatch
+      ? createStaffToken({ username: getCachedSettings().adminUsername, role: 'admin' })
+      : undefined;
+    res.json({
+      ok: true,
+      token,
+      ...(adminToken ? { adminToken, isAdmin: true, role: 'admin' } : { isAdmin: false }),
+      user: getUserWithDetails(userId)!,
+    });
   } catch (err) {
     console.error('[AUTH] Google verify error:', err);
     res.status(500).json({ error: 'Could not verify Google sign-in right now. Please try again.' });

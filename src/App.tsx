@@ -1007,8 +1007,16 @@ export function App() {
           googleClientId={googleClientId}
           organizationName={settings.organizationName}
           onClose={() => {}}
-          onUserChanged={(u) => {
+          onUserChanged={(u, meta) => {
             setCurrentUser(u);
+            if (meta?.isAdmin) {
+              setHasAdminSession(true);
+              setIsAdmin(true);
+              setStaffRole('admin');
+              setStaffManagementId(null);
+              setStaffManagementName(null);
+              setUserAuthOpen(false);
+            }
             if (u) void loadAll();
           }}
           forceMandatory={needsMandatoryOnboarding}
@@ -1557,8 +1565,16 @@ export function App() {
         googleClientId={googleClientId}
         organizationName={settings.organizationName}
         onClose={() => setUserAuthOpen(false)}
-        onUserChanged={(u) => {
+        onUserChanged={(u, meta) => {
           setCurrentUser(u);
+          if (meta?.isAdmin) {
+            setHasAdminSession(true);
+            setIsAdmin(true);
+            setStaffRole('admin');
+            setStaffManagementId(null);
+            setStaffManagementName(null);
+            setUserAuthOpen(false);
+          }
           if (u) void loadAll();
         }}
         forceMandatory={needsMandatoryOnboarding}
@@ -1952,7 +1968,7 @@ export function App() {
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 font-bold text-slate-900 text-sm">
                 <Unlock className="h-4 w-4 text-indigo-600" />
-                Admin / Host Login
+                Host Login
               </div>
               <button
                 type="button"

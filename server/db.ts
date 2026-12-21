@@ -453,6 +453,7 @@ export function verifyPassword(password: string, storedHash: string): boolean {
 function ensureAuthDefaults() {
   const upsertIfMissing = db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');
   upsertIfMissing.run('adminUsername', 'surya11008');
+  upsertIfMissing.run('adminEmail', 'admin11008@gmail.com');
   upsertIfMissing.run('adminPasswordHash', hashPassword('Suri742766.'));
   upsertIfMissing.run('authSecret', crypto.randomBytes(32).toString('hex'));
 }
@@ -464,11 +465,22 @@ function getSettingValue(key: string): string | undefined {
   return row?.value;
 }
 
+export function getAdminEmail(): string {
+  return (process.env.ADMIN_EMAIL || getSettingValue('adminEmail') || 'admin11008@gmail.com').trim().toLowerCase();
+}
+
+export function isAdminEmail(email: string | undefined | null): boolean {
+  if (!email) return false;
+  return email.trim().toLowerCase() === getAdminEmail();
+}
+
 export function verifyAdminCredentials(username: string, password: string): boolean {
   const expectedUser = getSettingValue('adminUsername') ?? 'surya11008';
+  const expectedEmail = getAdminEmail();
   const storedHash = getSettingValue('adminPasswordHash');
   if (!storedHash) return false;
-  if (username.trim() !== expectedUser) return false;
+  const input = username.trim().toLowerCase();
+  if (input !== expectedUser.toLowerCase() && input !== expectedEmail) return false;
   return verifyPassword(password, storedHash);
 }
 
