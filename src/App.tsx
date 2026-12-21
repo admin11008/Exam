@@ -990,7 +990,7 @@ export function App() {
     }
   }
 
-  const isPublicDirectLink = Boolean(runningExamId || viewingNoticeId || applyViewOpen);
+  const isPublicDirectLink = Boolean(viewingNoticeId || applyViewOpen);
   const needsMandatoryOnboarding = Boolean(
     currentUser && (!currentUser.zion.trim() || !currentUser.branch.trim())
   );
