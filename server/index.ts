@@ -1921,6 +1921,34 @@ app.post('/api/admin/old-status/:participantId/copy-to-user', requireAdmin, (req
   }
 });
 
+// Admin: permanently delete an unlinked Old Status entry (its name, transfer logs & its own old submissions).
+// Any exam results already copied to joined user accounts remain 100% intact.
+app.delete('/api/admin/old-status/:participantId', requireAdmin, (req, res) => {
+  const oldParticipantId = String(req.params.participantId);
+  const existing = db.prepare('SELECT id, fullName, userId FROM participants WHERE id = ?').get(oldParticipantId) as
+    | { id: string; fullName: string; userId?: string }
+    | undefined;
+  if (!existing) {
+    res.json({ deleted: true });
+    return;
+  }
+  if (existing.userId && String(existing.userId).trim()) {
+    res.status(400).json({ error: 'Cannot delete a joined member from Old Status.' });
+    return;
+  }
+  withWriteTransaction(() => {
+    db.prepare('DELETE FROM old_status_transfers WHERE oldParticipantId = ? OR targetParticipantId = ?').run(
+      oldParticipantId,
+      oldParticipantId
+    );
+    db.prepare('DELETE FROM participants WHERE id = ?').run(oldParticipantId);
+  });
+  broadcastLiveUpdate('participants');
+  broadcastLiveUpdate('submissions');
+  broadcastLiveUpdate('managements');
+  res.json({ deleted: true, name: existing.fullName });
+});
+
 // Admin: directly link/merge an old unlinked participant row into any logged-in user account (ZERO data loss)
 app.post('/api/admin/participants/:id/link-user', requireAdmin, (req, res) => {
   const oldPartId = String(req.params.id);

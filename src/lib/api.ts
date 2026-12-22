@@ -323,6 +323,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ userId }),
     }),
+  deleteOldStatus: (participantId: string) =>
+    request<{ deleted: boolean; name?: string }>(`/api/admin/old-status/${participantId}`, {
+      method: 'DELETE',
+    }),
   linkParticipantToUser: (participantId: string, userId: string) =>
     request<{
       ok: boolean;

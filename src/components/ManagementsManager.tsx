@@ -103,6 +103,23 @@ export function ManagementsManager({
     }
   }
 
+  async function handleDeleteOldStatus(entry: OldStatusEntry) {
+    const msg =
+      entry.submissionCount > 0
+        ? `Permanently delete "${entry.fullName}" and its ${entry.submissionCount} exam record(s) from Old Status?\n\nAny marks already copied to joined users will stay safe.`
+        : `Permanently delete "${entry.fullName}" from Old Status?`;
+    if (!window.confirm(msg)) return;
+    setError('');
+    setSuccess('');
+    try {
+      await api.deleteOldStatus(entry.id);
+      setSuccess(`Deleted "${entry.fullName}" from Old Status.`);
+      await Promise.all([loadOldStatusData(), onRefresh()]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete Old Status record');
+    }
+  }
+
   const filteredOldStatus = oldStatusList.filter((e) => {
     const q = oldSearch.trim().toLowerCase();
     if (!q) return true;
@@ -765,14 +782,25 @@ export function ManagementsManager({
                         )}
                       </td>
                       <td className="py-2.5 px-3 text-right">
-                        <button
-                          type="button"
-                          onClick={() => void openCopyOldModal(entry)}
-                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700 cursor-pointer"
-                        >
-                          <ArrowLeftRight className="h-3 w-3" />
-                          Transfer
-                        </button>
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void openCopyOldModal(entry)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                          >
+                            <ArrowLeftRight className="h-3 w-3" />
+                            Transfer
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteOldStatus(entry)}
+                            className="inline-flex items-center justify-center rounded-lg border border-rose-200 bg-rose-50 p-1.5 text-rose-600 hover:bg-rose-100 cursor-pointer"
+                            title={`Delete "${entry.fullName}" from Old Status`}
+                            aria-label={`Delete ${entry.fullName}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
