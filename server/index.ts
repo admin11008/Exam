@@ -31,6 +31,10 @@ import {
 import { renderNoticeOgImage } from './noticeOgImage.js';
 import {
   clearPushLogs,
+  createScheduledPush,
+  deleteScheduledPush,
+  dispatchCustomPush,
+  dispatchItemsPush,
   ensureVapidConfigured,
   getPushAdminStatus,
   getPushAutoSend,
@@ -40,6 +44,8 @@ import {
   savePushSubscription,
   sendPushToAll,
   setPushAutoSend,
+  startPushScheduler,
+  stopPushScheduler,
 } from './webPush.js';
 import type {
   Exam,
@@ -4102,6 +4108,41 @@ app.post('/api/push/admin/send', requireAdmin, async (req, res) => {
   try {
     ensureVapidConfigured();
     const mode = req.body?.mode === 'items' ? 'items' : 'custom';
+    const scheduledAtRaw = String(req.body?.scheduledAt ?? '').trim();
+
+    if (scheduledAtRaw) {
+      const targetTime = new Date(scheduledAtRaw);
+      if (Number.isNaN(targetTime.getTime())) {
+        res.status(400).json({ error: 'Invalid schedule date and time.' });
+        return;
+      }
+      if (targetTime.getTime() <= Date.now() - 5000) {
+        res.status(400).json({ error: 'Please choose a future date and time.' });
+        return;
+      }
+
+      const scheduledPush = createScheduledPush({
+        mode,
+        title: String(req.body?.title ?? '').trim(),
+        message: String(req.body?.message ?? '').trim(),
+        priority: req.body?.priority === 'important' ? 'important' : 'normal',
+        saveAsNotice: Boolean(req.body?.saveAsNotice),
+        zion: String(req.body?.zion ?? 'ALL').trim() || 'ALL',
+        items: Array.isArray(req.body?.items) ? req.body.items : [],
+        scheduledAt: targetTime.toISOString(),
+      });
+
+      res.status(201).json({
+        ok: true,
+        scheduled: true,
+        scheduledPush,
+        sentCount: 0,
+        failedCount: 0,
+        removedCount: 0,
+        totalDevices: 0,
+      });
+      return;
+    }
 
     if (mode === 'items') {
       const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
@@ -4110,66 +4151,7 @@ app.post('/api/push/admin/send', requireAdmin, async (req, res) => {
         return;
       }
 
-      const resolved: Array<{ type: 'notice' | 'exam'; id: string; title: string; body: string; url: string }> = [];
-      for (const raw of rawItems) {
-        const type = raw?.type === 'exam' ? 'exam' : 'notice';
-        const id = String(raw?.id ?? '').trim();
-        if (!id) continue;
-        if (type === 'notice') {
-          const row = db.prepare('SELECT id, title, message, priority FROM notices WHERE id = ?').get(id) as
-            | { id: string; title: string; message: string; priority: string }
-            | undefined;
-          if (row) {
-            resolved.push({
-              type: 'notice',
-              id: row.id,
-              title: row.priority === 'important' ? `Important: ${row.title}` : row.title,
-              body: row.message || 'Tap to read the full notice.',
-              url: `/?notice=${encodeURIComponent(row.id)}`,
-            });
-          }
-        } else {
-          const row = db.prepare('SELECT id, title, subtitle, note, startDateTime FROM exams WHERE id = ?').get(id) as
-            | { id: string; title: string; subtitle: string; note: string; startDateTime: string }
-            | undefined;
-          if (row) {
-            resolved.push({
-              type: 'exam',
-              id: row.id,
-              title: `Exam: ${row.title}`,
-              body: row.subtitle || row.note || `Starts ${String(row.startDateTime || '').replace('T', ' ')}`,
-              url: `/?exam=${encodeURIComponent(row.id)}`,
-            });
-          }
-        }
-      }
-
-      if (resolved.length === 0) {
-        res.status(404).json({ error: 'Selected items were not found.' });
-        return;
-      }
-
-      const title =
-        resolved.length === 1
-          ? resolved[0].title
-          : `${resolved.length} New Updates on Exam Portal`;
-      const body =
-        resolved.length === 1
-          ? resolved[0].body
-          : resolved.map((it) => it.title.replace(/^(Important|Exam):\s*/i, '')).join(' • ');
-      const url = resolved.length === 1 ? resolved[0].url : '/';
-      const sourceType = resolved.length === 1 ? resolved[0].type : 'batch';
-
-      const log = await sendPushToAll({
-        title,
-        body,
-        url,
-        tag: resolved.length === 1 ? `${resolved[0].type}-${resolved[0].id}` : `batch-${Date.now()}`,
-        sourceType,
-        itemIds: resolved.map((r) => r.id),
-        triggeredBy: 'manual',
-      });
-
+      const log = await dispatchItemsPush(rawItems, 'manual');
       res.json({
         ok: true,
         sentCount: log.sentCount,
@@ -4181,7 +4163,6 @@ app.post('/api/push/admin/send', requireAdmin, async (req, res) => {
       return;
     }
 
-    // Custom notice / direct push
     const title = String(req.body?.title ?? '').trim();
     const message = String(req.body?.message ?? '').trim();
     const saveAsNotice = Boolean(req.body?.saveAsNotice);
@@ -4193,50 +4174,11 @@ app.post('/api/push/admin/send', requireAdmin, async (req, res) => {
       return;
     }
 
-    let savedNotice: ExamNotice | undefined;
-    let url = '/';
-    let itemIds: string[] = [];
-
-    if (saveAsNotice) {
-      const now = new Date().toISOString();
-      savedNotice = {
-        id: crypto.randomUUID(),
-        title,
-        message,
-        examDateTime: '',
-        zion,
-        priority,
-        active: true,
-        createdAt: now,
-        updatedAt: now,
-      };
-      db.prepare(
-        'INSERT INTO notices (id, title, message, examDateTime, zion, priority, active, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-      ).run(
-        savedNotice.id,
-        savedNotice.title,
-        savedNotice.message,
-        '',
-        savedNotice.zion,
-        savedNotice.priority,
-        1,
-        savedNotice.createdAt,
-        savedNotice.updatedAt
-      );
-      broadcastLiveUpdate('notices');
-      url = `/?notice=${encodeURIComponent(savedNotice.id)}`;
-      itemIds = [savedNotice.id];
-    }
-
-    const log = await sendPushToAll({
-      title: priority === 'important' ? `Important: ${title}` : title,
-      body: message || 'Tap to open Exam Portal.',
-      url,
-      tag: savedNotice ? `notice-${savedNotice.id}` : `custom-${Date.now()}`,
-      sourceType: savedNotice ? 'notice' : 'custom',
-      itemIds,
-      triggeredBy: 'manual',
-    });
+    const { log, savedNotice } = await dispatchCustomPush(
+      { title, message, priority, saveAsNotice, zion },
+      'manual',
+      () => broadcastLiveUpdate('notices')
+    );
 
     res.json({
       ok: true,
@@ -4251,6 +4193,11 @@ app.post('/api/push/admin/send', requireAdmin, async (req, res) => {
     console.error('[WebPush] Send error:', err);
     res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to send push notification' });
   }
+});
+
+app.delete('/api/push/admin/scheduled/:id', requireAdmin, (req, res) => {
+  const deleted = deleteScheduledPush(String(req.params.id));
+  res.json({ ok: true, deleted });
 });
 
 app.delete('/api/push/admin/subscriptions/:id', requireAdmin, (req, res) => {
@@ -4905,6 +4852,7 @@ process.on('unhandledRejection', (reason) => {
 
 const server = app.listen(PORT, () => {
   console.log(`ZionExam Pro API running on http://localhost:${PORT}`);
+  startPushScheduler(() => broadcastLiveUpdate('notices'));
 });
 
 // Tune HTTP keep-alive timeouts for reverse proxies (Nginx / Cloudflare) & high concurrency
@@ -4914,6 +4862,7 @@ server.requestTimeout = 30000;
 
 function gracefulShutdown(signal: string) {
   console.log(`Received ${signal}. Closing server and checkpointing database...`);
+  stopPushScheduler();
   for (const timer of pendingBroadcastTimers.values()) {
     clearTimeout(timer);
   }

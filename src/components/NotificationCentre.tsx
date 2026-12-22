@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Bell,
   BellOff,
+  CalendarClock,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -71,15 +72,19 @@ export function NotificationCentre({ notices, exams, onRefreshData }: Notificati
   const [customMessage, setCustomMessage] = useState('');
   const [customPriority, setCustomPriority] = useState<'normal' | 'important'>('normal');
   const [saveAsNotice, setSaveAsNotice] = useState(true);
+  const [customScheduleEnabled, setCustomScheduleEnabled] = useState(false);
+  const [customScheduleAt, setCustomScheduleAt] = useState('');
   const [sendingCustom, setSendingCustom] = useState(false);
 
   // Unified items list & selection
   const [filter, setFilter] = useState<ItemFilter>('all');
   const [search, setSearch] = useState('');
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
+  const [itemsScheduleAt, setItemsScheduleAt] = useState('');
   const [sendingSelected, setSendingSelected] = useState(false);
 
-  // Subscribed devices drawer
+  // Scheduled queue & devices
+  const [deletingScheduledId, setDeletingScheduledId] = useState<string | null>(null);
   const [showDevices, setShowDevices] = useState(false);
   const [removingSubId, setRemovingSubId] = useState<string | null>(null);
   const [clearingLogs, setClearingLogs] = useState(false);
@@ -205,6 +210,21 @@ export function NotificationCentre({ notices, exams, onRefreshData }: Notificati
       showToast('err', 'Please enter a notification title.');
       return;
     }
+
+    let scheduledIso: string | undefined;
+    if (customScheduleEnabled) {
+      if (!customScheduleAt) {
+        showToast('err', 'Please select a date and time to schedule.');
+        return;
+      }
+      const dt = new Date(customScheduleAt);
+      if (Number.isNaN(dt.getTime()) || dt.getTime() <= Date.now()) {
+        showToast('err', 'Please select a future date and time.');
+        return;
+      }
+      scheduledIso = dt.toISOString();
+    }
+
     setSendingCustom(true);
     try {
       const res = await api.sendPushNotification({
@@ -213,18 +233,25 @@ export function NotificationCentre({ notices, exams, onRefreshData }: Notificati
         message: customMessage.trim(),
         priority: customPriority,
         saveAsNotice,
+        ...(scheduledIso ? { scheduledAt: scheduledIso } : {}),
       });
       setCustomTitle('');
       setCustomMessage('');
       setCustomPriority('normal');
-      showToast(
-        'ok',
-        res.totalDevices === 0
-          ? 'Saved, but no phones are subscribed yet.'
-          : `Sent to ${res.sentCount}/${res.totalDevices} devices${res.removedCount ? ` (${res.removedCount} expired removed)` : ''}.`
-      );
+      if (res.scheduled) {
+        setCustomScheduleEnabled(false);
+        setCustomScheduleAt('');
+        showToast('ok', `Scheduled for ${formatDateTime(scheduledIso || '')}!`);
+      } else {
+        showToast(
+          'ok',
+          res.totalDevices === 0
+            ? 'Saved, but no phones are subscribed yet.'
+            : `Sent to ${res.sentCount}/${res.totalDevices} devices${res.removedCount ? ` (${res.removedCount} expired removed)` : ''}.`
+        );
+      }
       await loadStatus(true);
-      if (saveAsNotice) {
+      if (saveAsNotice && !res.scheduled) {
         await onRefreshData();
       }
     } catch (err) {
@@ -247,21 +274,57 @@ export function NotificationCentre({ notices, exams, onRefreshData }: Notificati
       .filter((x): x is { type: 'notice' | 'exam'; id: string } => Boolean(x));
 
     if (items.length === 0) return;
+
+    let scheduledIso: string | undefined;
+    if (itemsScheduleAt) {
+      const dt = new Date(itemsScheduleAt);
+      if (Number.isNaN(dt.getTime()) || dt.getTime() <= Date.now()) {
+        showToast('err', 'Please select a future date and time to schedule.');
+        return;
+      }
+      scheduledIso = dt.toISOString();
+    }
+
     setSendingSelected(true);
     try {
-      const res = await api.sendPushNotification({ mode: 'items', items });
+      const res = await api.sendPushNotification({
+        mode: 'items',
+        items,
+        ...(scheduledIso ? { scheduledAt: scheduledIso } : {}),
+      });
       setSelectedKeys(new Set());
-      showToast(
-        'ok',
-        res.totalDevices === 0
-          ? 'No phones are subscribed yet.'
-          : `Pushed ${items.length} item${items.length > 1 ? 's' : ''} to ${res.sentCount}/${res.totalDevices} devices.`
-      );
+      if (res.scheduled) {
+        setItemsScheduleAt('');
+        showToast(
+          'ok',
+          `Scheduled ${items.length} item${items.length > 1 ? 's' : ''} for ${formatDateTime(scheduledIso || '')}!`
+        );
+      } else {
+        showToast(
+          'ok',
+          res.totalDevices === 0
+            ? 'No phones are subscribed yet.'
+            : `Pushed ${items.length} item${items.length > 1 ? 's' : ''} to ${res.sentCount}/${res.totalDevices} devices.`
+        );
+      }
       await loadStatus(true);
     } catch (err) {
       showToast('err', err instanceof Error ? err.message : 'Failed to push selected items');
     } finally {
       setSendingSelected(false);
+    }
+  };
+
+  const handleDeleteScheduled = async (id: string) => {
+    setDeletingScheduledId(id);
+    try {
+      await api.deleteScheduledPush(id);
+      showToast('ok', 'Scheduled notification removed.');
+      await loadStatus(true);
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Failed to cancel scheduled push');
+    } finally {
+      setDeletingScheduledId(null);
     }
   };
 
@@ -544,26 +607,134 @@ export function NotificationCentre({ notices, exams, onRefreshData }: Notificati
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={saveAsNotice}
-              onChange={(e) => setSaveAsNotice(e.target.checked)}
-              className="rounded border-slate-300 text-indigo-600"
-            />
-            Also save in Website Notices
-          </label>
+          <div className="flex flex-wrap items-center gap-4">
+            <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={saveAsNotice}
+                onChange={(e) => setSaveAsNotice(e.target.checked)}
+                className="rounded border-slate-300 text-indigo-600"
+              />
+              Also save in Website Notices
+            </label>
+
+            <label className="inline-flex items-center gap-2 text-xs font-semibold text-purple-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={customScheduleEnabled}
+                onChange={(e) => setCustomScheduleEnabled(e.target.checked)}
+                className="rounded border-purple-300 text-purple-600"
+              />
+              <CalendarClock className="h-3.5 w-3.5" />
+              Schedule Time (Send Later)
+            </label>
+          </div>
 
           <button
             type="submit"
             disabled={sendingCustom || !customTitle.trim()}
-            className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50 cursor-pointer transition"
+            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold text-white disabled:opacity-50 cursor-pointer transition ${
+              customScheduleEnabled ? 'bg-purple-600 hover:bg-purple-700' : 'bg-indigo-600 hover:bg-indigo-700'
+            }`}
           >
-            {sendingCustom ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-            {sendingCustom ? 'Sending...' : 'Push to All Devices'}
+            {sendingCustom ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : customScheduleEnabled ? (
+              <CalendarClock className="h-3.5 w-3.5" />
+            ) : (
+              <Send className="h-3.5 w-3.5" />
+            )}
+            {sendingCustom
+              ? customScheduleEnabled
+                ? 'Scheduling...'
+                : 'Sending...'
+              : customScheduleEnabled
+              ? 'Schedule Push'
+              : 'Push to All Devices'}
           </button>
         </div>
+
+        {customScheduleEnabled && (
+          <div className="rounded-xl border border-purple-200 bg-purple-50/70 p-3 flex flex-wrap items-center gap-3">
+            <label className="text-xs font-semibold text-purple-900">
+              Send at (Local Date & Time):
+            </label>
+            <input
+              type="datetime-local"
+              value={customScheduleAt}
+              onChange={(e) => setCustomScheduleAt(e.target.value)}
+              className="rounded-lg border border-purple-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-purple-500 focus:outline-none"
+            />
+            <span className="text-[11px] text-purple-700">
+              Automatic push fires within ~20s of the chosen time (even when phones are locked).
+            </span>
+          </div>
+        )}
       </form>
+
+      {/* Scheduled Notifications Queue */}
+      {status && status.scheduled && status.scheduled.length > 0 && (
+        <div className="rounded-2xl border border-purple-200 bg-white p-5 shadow-xs space-y-3">
+          <div className="flex items-center justify-between gap-2 border-b border-purple-100 pb-3">
+            <div className="flex items-center gap-2">
+              <CalendarClock className="h-4 w-4 text-purple-600" />
+              <h3 className="text-sm font-bold text-slate-900">Scheduled Notifications</h3>
+              {status.pendingScheduledCount > 0 && (
+                <span className="rounded-full bg-purple-100 px-2 py-0.5 text-[10px] font-bold text-purple-700 font-mono-num">
+                  {status.pendingScheduledCount} pending
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="divide-y divide-slate-100 max-h-64 overflow-y-auto">
+            {status.scheduled.map((item) => (
+              <div key={item.id} className="py-2.5 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-xs font-bold text-slate-800 truncate">{item.title}</span>
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                        item.status === 'pending'
+                          ? 'bg-purple-100 text-purple-700'
+                          : item.status === 'sent'
+                          ? 'bg-emerald-100 text-emerald-700'
+                          : 'bg-red-100 text-red-700'
+                      }`}
+                    >
+                      {item.status}
+                    </span>
+                    <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 capitalize">
+                      {item.mode === 'items' ? `${item.items.length} item${item.items.length > 1 ? 's' : ''}` : 'Custom'}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-0.5 flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1 text-purple-700 font-medium">
+                      <Clock className="h-3 w-3" />
+                      {formatDateTime(item.scheduledAt)}
+                    </span>
+                    {item.message && <span className="truncate max-w-xs">{item.message}</span>}
+                    {item.error && <span className="text-red-600">{item.error}</span>}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={deletingScheduledId === item.id}
+                  onClick={() => void handleDeleteScheduled(item.id)}
+                  className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600 cursor-pointer shrink-0"
+                  title={item.status === 'pending' ? 'Cancel scheduled push' : 'Remove entry'}
+                >
+                  {deletingScheduledId === item.id ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Trash2 className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Unified Notices & Exams List */}
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
@@ -574,15 +745,46 @@ export function NotificationCentre({ notices, exams, onRefreshData }: Notificati
               Select one or more items and push to all registered phones/devices.
             </p>
           </div>
-          <button
-            type="button"
-            disabled={selectedKeys.size === 0 || sendingSelected}
-            onClick={() => void handleSendSelected()}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-40 cursor-pointer transition"
-          >
-            {sendingSelected ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-            Push Notification{selectedKeys.size > 0 ? ` (${selectedKeys.size})` : ''}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5">
+              <CalendarClock className="h-3.5 w-3.5 text-purple-600 shrink-0" />
+              <input
+                type="datetime-local"
+                value={itemsScheduleAt}
+                onChange={(e) => setItemsScheduleAt(e.target.value)}
+                title="Optional: pick a future date & time to schedule"
+                className="bg-transparent text-[11px] font-medium text-slate-700 focus:outline-none"
+              />
+              {itemsScheduleAt && (
+                <button
+                  type="button"
+                  onClick={() => setItemsScheduleAt('')}
+                  className="text-[10px] font-bold text-slate-400 hover:text-slate-700 cursor-pointer"
+                  title="Clear schedule time (send immediately)"
+                >
+                  ×
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              disabled={selectedKeys.size === 0 || sendingSelected}
+              onClick={() => void handleSendSelected()}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold text-white disabled:opacity-40 cursor-pointer transition ${
+                itemsScheduleAt ? 'bg-purple-600 hover:bg-purple-700' : 'bg-emerald-600 hover:bg-emerald-700'
+              }`}
+            >
+              {sendingSelected ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : itemsScheduleAt ? (
+                <CalendarClock className="h-3.5 w-3.5" />
+              ) : (
+                <Send className="h-3.5 w-3.5" />
+              )}
+              {itemsScheduleAt ? 'Schedule Push' : 'Push Notification'}
+              {selectedKeys.size > 0 ? ` (${selectedKeys.size})` : ''}
+            </button>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -722,6 +924,8 @@ export function NotificationCentre({ notices, exams, onRefreshData }: Notificati
                       className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold uppercase ${
                         log.triggeredBy === 'auto'
                           ? 'bg-emerald-100 text-emerald-700'
+                          : log.triggeredBy === 'scheduled'
+                          ? 'bg-purple-100 text-purple-700'
                           : 'bg-slate-100 text-slate-700'
                       }`}
                     >

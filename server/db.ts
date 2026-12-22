@@ -326,6 +326,25 @@ db.exec(`
 
   CREATE INDEX IF NOT EXISTS idx_push_subscriptions_active ON push_subscriptions(active, updatedAt DESC);
   CREATE INDEX IF NOT EXISTS idx_push_logs_created ON push_logs(createdAt DESC);
+
+  CREATE TABLE IF NOT EXISTS push_scheduled (
+    id TEXT PRIMARY KEY,
+    mode TEXT NOT NULL DEFAULT 'custom',
+    title TEXT NOT NULL DEFAULT '',
+    message TEXT NOT NULL DEFAULT '',
+    priority TEXT NOT NULL DEFAULT 'normal',
+    saveAsNotice INTEGER NOT NULL DEFAULT 0,
+    zion TEXT NOT NULL DEFAULT 'ALL',
+    itemsJson TEXT NOT NULL DEFAULT '[]',
+    scheduledAt TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    error TEXT DEFAULT '',
+    sentLogId TEXT DEFAULT '',
+    createdAt TEXT NOT NULL,
+    updatedAt TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_push_scheduled_due ON push_scheduled(status, scheduledAt ASC);
 `);
 
 function ensureColumn(table: string, column: string, definition: string) {

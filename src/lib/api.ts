@@ -548,16 +548,22 @@ export const api = {
           priority?: 'normal' | 'important';
           saveAsNotice?: boolean;
           zion?: string;
+          scheduledAt?: string;
         }
       | {
           mode: 'items';
           items: Array<{ type: 'notice' | 'exam'; id: string }>;
+          scheduledAt?: string;
         }
   ) =>
     request<PushSendResult>('/api/push/admin/send', {
       method: 'POST',
       body: JSON.stringify(payload),
       timeoutMs: 60000,
+    }),
+  deleteScheduledPush: (id: string) =>
+    request<{ ok: boolean; deleted: boolean }>(`/api/push/admin/scheduled/${id}`, {
+      method: 'DELETE',
     }),
   deletePushSubscription: (id: string) =>
     request<{ ok: boolean; removed: boolean }>(`/api/push/admin/subscriptions/${id}`, {

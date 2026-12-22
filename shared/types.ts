@@ -298,7 +298,30 @@ export interface UserVoteState {
 export type UserVoteMap = Record<string, UserVoteState>;
 
 export type PushSourceType = 'notice' | 'exam' | 'custom' | 'batch';
-export type PushTriggerType = 'manual' | 'auto';
+export type PushTriggerType = 'manual' | 'auto' | 'scheduled';
+export type ScheduledPushStatus = 'pending' | 'sent' | 'failed' | 'cancelled';
+
+export interface ScheduledPushItemRef {
+  type: 'notice' | 'exam';
+  id: string;
+}
+
+export interface ScheduledPushEntry {
+  id: string;
+  mode: 'custom' | 'items';
+  title: string;
+  message: string;
+  priority: 'normal' | 'important';
+  saveAsNotice: boolean;
+  zion: string;
+  items: ScheduledPushItemRef[];
+  scheduledAt: string;
+  status: ScheduledPushStatus;
+  error?: string;
+  sentLogId?: string;
+  createdAt: string;
+  updatedAt: string;
+}
 
 export interface PushSubscriptionSummary {
   id: string;
@@ -331,16 +354,20 @@ export interface PushAdminStatus {
   autoSend: boolean;
   deviceCount: number;
   totalSentCount: number;
+  pendingScheduledCount: number;
   subscriptions: PushSubscriptionSummary[];
+  scheduled: ScheduledPushEntry[];
   logs: PushLogEntry[];
 }
 
 export interface PushSendResult {
   ok: boolean;
+  scheduled?: boolean;
+  scheduledPush?: ScheduledPushEntry;
   sentCount: number;
   failedCount: number;
   removedCount: number;
   totalDevices: number;
   savedNotice?: ExamNotice;
-  log: PushLogEntry;
+  log?: PushLogEntry;
 }
