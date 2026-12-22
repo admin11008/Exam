@@ -3430,9 +3430,10 @@ app.get('/api/exams/:id/participant-status/:participantId', (req, res) => {
 
 // List Submissions
 app.get('/api/submissions', (req, res) => {
+  const isStaff = isRequestStaff(req);
   const rows = db
     .prepare(
-      `SELECT s.*, e.title as examTitle, e.startDateTime as examStartDateTime
+      `SELECT s.*, e.title as examTitle, e.startDateTime as examStartDateTime, e.resultDateTime as examResultDateTime
        FROM submissions s
        JOIN exams e ON s.examId = e.id
        ORDER BY s.submittedAt DESC`
@@ -3451,25 +3452,33 @@ app.get('/api/submissions', (req, res) => {
   const search = req.query.search ? String(req.query.search).toLowerCase() : undefined;
 
   const filtered: Submission[] = rows
-    .map((r) => ({
-      id: String(r.id),
-      examId: String(r.examId),
-      examTitle: String(r.examTitle),
-      examDate: String(r.examStartDateTime).slice(0, 10),
-      participantId: String(r.participantId),
-      participantName: String(r.participantName),
-      zion: String(r.zion),
-      answers: JSON.parse(String(r.answersJson)) as Record<string, string[]>,
-      score: Number(r.score),
-      maxScore: Number(r.maxScore),
-      percentage: Number(r.percentage),
-      passed: Boolean(r.passed),
-      correctCount: Number(r.correctCount),
-      totalQuestions: Number(r.totalQuestions),
-      startedAt: String(r.startedAt),
-      submittedAt: String(r.submittedAt),
-      durationSeconds: Number(r.durationSeconds),
-    }))
+    .map((r) => {
+      const resultDateTime = r.examResultDateTime ? String(r.examResultDateTime) : '';
+      const resDt = resultDateTime ? parseAppDateTime(resultDateTime) : null;
+      const resultsReleased = !resDt || Number.isNaN(resDt.getTime()) || Date.now() >= resDt.getTime();
+      const lockedForViewer = !isStaff && !resultsReleased;
+      return {
+        id: String(r.id),
+        examId: String(r.examId),
+        examTitle: String(r.examTitle),
+        examDate: String(r.examStartDateTime).slice(0, 10),
+        participantId: String(r.participantId),
+        participantName: String(r.participantName),
+        zion: String(r.zion),
+        answers: lockedForViewer ? {} : (JSON.parse(String(r.answersJson)) as Record<string, string[]>),
+        score: lockedForViewer ? 0 : Number(r.score),
+        maxScore: Number(r.maxScore),
+        percentage: lockedForViewer ? 0 : Number(r.percentage),
+        passed: lockedForViewer ? false : Boolean(r.passed),
+        correctCount: lockedForViewer ? 0 : Number(r.correctCount),
+        totalQuestions: Number(r.totalQuestions),
+        startedAt: String(r.startedAt),
+        submittedAt: String(r.submittedAt),
+        durationSeconds: Number(r.durationSeconds),
+        resultsLocked: lockedForViewer,
+        resultDateTime,
+      };
+    })
     .filter((s) => {
       if (examId && s.examId !== examId) return false;
       if (participantId && s.participantId !== participantId) return false;
@@ -3489,7 +3498,7 @@ app.get('/api/submissions', (req, res) => {
 app.get('/api/submissions/:id', (req, res) => {
   const row = db
     .prepare(
-      `SELECT s.*, e.title as examTitle, e.startDateTime as examStartDateTime
+      `SELECT s.*, e.title as examTitle, e.startDateTime as examStartDateTime, e.resultDateTime as examResultDateTime
        FROM submissions s
        JOIN exams e ON s.examId = e.id
        WHERE s.id = ?`
@@ -3498,6 +3507,18 @@ app.get('/api/submissions/:id', (req, res) => {
 
   if (!row) {
     res.status(404).json({ error: 'Submission not found' });
+    return;
+  }
+
+  const resultDateTime = row.examResultDateTime ? String(row.examResultDateTime) : '';
+  const resDt = resultDateTime ? parseAppDateTime(resultDateTime) : null;
+  const resultsReleased = !resDt || Number.isNaN(resDt.getTime()) || Date.now() >= resDt.getTime();
+  if (!isRequestStaff(req) && !resultsReleased) {
+    res.status(403).json({
+      error: 'Results and answer review are locked until the scheduled result time.',
+      resultsLocked: true,
+      resultDateTime,
+    });
     return;
   }
 

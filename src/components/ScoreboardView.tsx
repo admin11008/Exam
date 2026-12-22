@@ -223,6 +223,8 @@ export function ScoreboardView({
     try {
       const detail = await api.getSubmissionDetails(submissionId);
       setInspectingSubmission(detail);
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : 'Unable to open submission details yet.');
     } finally {
       setInspectLoading(false);
     }
@@ -814,13 +816,22 @@ export function ScoreboardView({
                                 <div className="text-xs font-semibold text-slate-900 truncate">{col.title}</div>
                               </div>
                               {cell ? (
-                                <button
-                                  type="button"
-                                  onClick={() => openCellDetail(cell.submissionId)}
-                                  className="shrink-0 rounded-lg bg-indigo-50 px-2.5 py-1 text-xs font-bold text-indigo-700 hover:bg-indigo-100 font-mono-num cursor-pointer"
-                                >
-                                  {cell.score}/{cell.maxScore} ({cell.percentage}%)
-                                </button>
+                                cell.resultsLocked ? (
+                                  <div
+                                    className="shrink-0 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-[10px] font-semibold text-amber-800 whitespace-nowrap"
+                                    title={`Results scheduled for ${formatDateTime(col.resultDateTime || '')}`}
+                                  >
+                                    Submitted · Pending
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => openCellDetail(cell.submissionId)}
+                                    className="shrink-0 rounded-lg bg-indigo-50 px-2.5 py-1 text-xs font-bold text-indigo-700 hover:bg-indigo-100 font-mono-num cursor-pointer"
+                                  >
+                                    {cell.score}/{cell.maxScore} ({cell.percentage}%)
+                                  </button>
+                                )
                               ) : (
                                 <span className="text-xs text-slate-400 italic">Absent</span>
                               )}
@@ -931,6 +942,18 @@ export function ScoreboardView({
                         >
                           <span className="truncate">{formatCompactDate(col.examDate)}</span>
                           <span>—</span>
+                        </div>
+                      );
+                    }
+                    if (cell.resultsLocked) {
+                      return (
+                        <div
+                          key={col.examId}
+                          className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] flex items-center justify-between text-amber-800"
+                          title={`Results scheduled for ${formatDateTime(col.resultDateTime || '')}`}
+                        >
+                          <span className="font-sans font-medium truncate mr-1">{formatCompactDate(col.examDate)}</span>
+                          <span className="font-semibold text-[10px] shrink-0">Pending</span>
                         </div>
                       );
                     }
