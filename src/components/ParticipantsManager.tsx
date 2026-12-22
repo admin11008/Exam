@@ -125,13 +125,20 @@ export function ParticipantsManager({
     };
   }, [activeTargetZion, participants]);
 
+  // Only show joined/linked user accounts in the Participants tab.
+  // Unlinked Old Status records stay safely untouched in the DB & Managements → Old Status for copying marks.
+  const linkedParticipants = useMemo(
+    () => participants.filter((p) => Boolean(p.userId && p.userId.trim())),
+    [participants]
+  );
+
   const zionOptions = useMemo(() => {
     const names = new Set<string>();
-    participants.forEach((p) => {
+    linkedParticipants.forEach((p) => {
       if (p.zion && p.zion.trim()) names.add(p.zion.trim());
     });
     return Array.from(names).sort((a, b) => a.localeCompare(b));
-  }, [participants]);
+  }, [linkedParticipants]);
 
   useEffect(() => {
     if (zionFilter !== 'ALL' && !zionOptions.includes(zionFilter)) {
@@ -145,8 +152,8 @@ export function ParticipantsManager({
   );
 
   const registeredParticipants = useMemo(
-    () => participants.filter((p) => p.approvalStatus !== 'pending'),
-    [participants]
+    () => linkedParticipants.filter((p) => p.approvalStatus !== 'pending'),
+    [linkedParticipants]
   );
 
   const filteredParticipants = useMemo(() => {
@@ -661,8 +668,8 @@ export function ParticipantsManager({
               <tbody className="divide-y divide-slate-100">
                 {filteredParticipants.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="py-12 text-center text-slate-500 text-sm">
-                      No participants match your filter. Add participants on the left to populate the exam Full Name dropdown.
+                    <td colSpan={isSuperAdmin && managements.length > 1 ? 7 : 6} className="py-12 text-center text-slate-500 text-sm">
+                      No joined members match your filter. Old Status records &amp; marks are safely kept in <strong>Managements → Old Status</strong> to copy when new members join.
                     </td>
                   </tr>
                 ) : (
