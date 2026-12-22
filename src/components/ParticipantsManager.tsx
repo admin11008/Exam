@@ -700,7 +700,24 @@ export function ParticipantsManager({
                               className="w-full rounded border border-indigo-400 px-2 py-1 text-sm"
                             />
                           ) : (
-                            <span className="font-semibold text-slate-900">{p.fullName}</span>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-semibold text-slate-900">{p.fullName}</span>
+                              {(p.submissionCount ?? 0) > 0 ? (
+                                <span
+                                  className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-bold text-indigo-700 ring-1 ring-indigo-200 font-mono-num whitespace-nowrap"
+                                  title={`${p.submissionCount} exam(s) submitted`}
+                                >
+                                  {p.totalScore ?? 0}/{p.maxScore ?? 0}
+                                  <span className="text-[10px] font-medium text-indigo-500">
+                                    ({p.submissionCount})
+                                  </span>
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-400 font-mono-num whitespace-nowrap">
+                                  0 marks
+                                </span>
+                              )}
+                            </div>
                           )}
                         </td>
                         <td className="py-3 px-4">

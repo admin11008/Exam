@@ -462,6 +462,8 @@ function invalidateCacheForScope(scope: LiveScope) {
   if (scope === 'all' || scope === 'submissions') {
     cache.examsList = null;
     cache.examSubCountById.clear();
+    cache.participantsAll = null;
+    cache.participantsActive = null;
   }
   if (scope === 'all' || scope === 'notices') {
     cache.noticesAll = null;
@@ -2087,19 +2089,48 @@ app.get('/api/participants', (req, res) => {
         ? requestedMgmt
         : '';
 
+  const buildScoreMap = () => {
+    const statRows = db
+      .prepare(
+        'SELECT participantId, COUNT(*) as submissionCount, COALESCE(SUM(score), 0) as totalScore, COALESCE(SUM(maxScore), 0) as maxScore FROM submissions GROUP BY participantId'
+      )
+      .all() as { participantId: string; submissionCount: number; totalScore: number; maxScore: number }[];
+    return new Map(statRows.map((s) => [s.participantId, s]));
+  };
+
   let list: Participant[];
   if (onlyActive) {
     if (!cache.participantsActive) {
+      const scoreMap = buildScoreMap();
       const rows = db
         .prepare("SELECT * FROM participants WHERE active = 1 AND approvalStatus = 'approved' ORDER BY fullName COLLATE NOCASE ASC")
         .all() as Record<string, unknown>[];
-      cache.participantsActive = rows.map(rowToParticipant);
+      cache.participantsActive = rows.map((r) => {
+        const p = rowToParticipant(r);
+        const st = scoreMap.get(p.id);
+        return {
+          ...p,
+          submissionCount: st?.submissionCount ?? 0,
+          totalScore: st?.totalScore ?? 0,
+          maxScore: st?.maxScore ?? 0,
+        };
+      });
     }
     list = cache.participantsActive;
   } else {
     if (!cache.participantsAll) {
+      const scoreMap = buildScoreMap();
       const rows = db.prepare('SELECT * FROM participants ORDER BY fullName COLLATE NOCASE ASC').all() as Record<string, unknown>[];
-      cache.participantsAll = rows.map(rowToParticipant);
+      cache.participantsAll = rows.map((r) => {
+        const p = rowToParticipant(r);
+        const st = scoreMap.get(p.id);
+        return {
+          ...p,
+          submissionCount: st?.submissionCount ?? 0,
+          totalScore: st?.totalScore ?? 0,
+          maxScore: st?.maxScore ?? 0,
+        };
+      });
     }
     list = cache.participantsAll;
   }

@@ -143,6 +143,9 @@ export interface Participant {
   approvalStatus?: ApprovalStatus;
   appliedViaLink?: boolean;
   createdAt: string;
+  totalScore?: number;
+  maxScore?: number;
+  submissionCount?: number;
 }
 
 export interface ZionGroup {
