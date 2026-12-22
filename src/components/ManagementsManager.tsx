@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   ArrowLeftRight,
   ArrowRight,
+  ArrowUpDown,
   Building2,
   Check,
   Clock,
@@ -43,6 +44,18 @@ export function ManagementsManager({
   const [oldStatusList, setOldStatusList] = useState<OldStatusEntry[]>([]);
   const [oldStatusLoading, setOldStatusLoading] = useState(false);
   const [oldSearch, setOldSearch] = useState('');
+  const [oldSortBy, setOldSortBy] = useState<
+    | 'name_asc'
+    | 'name_desc'
+    | 'score_desc'
+    | 'score_asc'
+    | 'exams_desc'
+    | 'exams_asc'
+    | 'zion_asc'
+    | 'id_asc'
+    | 'status_sent'
+    | 'status_stored'
+  >('name_asc');
   const [copyingOldEntry, setCopyingOldEntry] = useState<OldStatusEntry | null>(null);
   const [joinedUsers, setJoinedUsers] = useState<UserAccount[]>([]);
   const [targetUserSearch, setTargetUserSearch] = useState('');
@@ -120,15 +133,44 @@ export function ManagementsManager({
     }
   }
 
-  const filteredOldStatus = oldStatusList.filter((e) => {
-    const q = oldSearch.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      e.fullName.toLowerCase().includes(q) ||
-      e.zion.toLowerCase().includes(q) ||
-      (e.memberCode || '').toLowerCase().includes(q)
-    );
-  });
+  const filteredOldStatus = oldStatusList
+    .filter((e) => {
+      const q = oldSearch.trim().toLowerCase();
+      if (!q) return true;
+      return (
+        e.fullName.toLowerCase().includes(q) ||
+        e.zion.toLowerCase().includes(q) ||
+        (e.memberCode || '').toLowerCase().includes(q)
+      );
+    })
+    .sort((a, b) => {
+      const aSent = a.copiedToUsers && a.copiedToUsers.length > 0 ? 1 : 0;
+      const bSent = b.copiedToUsers && b.copiedToUsers.length > 0 ? 1 : 0;
+      switch (oldSortBy) {
+        case 'name_asc':
+          return a.fullName.localeCompare(b.fullName, undefined, { sensitivity: 'base' });
+        case 'name_desc':
+          return b.fullName.localeCompare(a.fullName, undefined, { sensitivity: 'base' });
+        case 'score_desc':
+          return b.totalScore - a.totalScore || a.fullName.localeCompare(b.fullName);
+        case 'score_asc':
+          return a.totalScore - b.totalScore || a.fullName.localeCompare(b.fullName);
+        case 'exams_desc':
+          return b.submissionCount - a.submissionCount || b.totalScore - a.totalScore;
+        case 'exams_asc':
+          return a.submissionCount - b.submissionCount || a.totalScore - b.totalScore;
+        case 'zion_asc':
+          return a.zion.localeCompare(b.zion) || a.fullName.localeCompare(b.fullName);
+        case 'id_asc':
+          return (a.memberCode || '').localeCompare(b.memberCode || '', undefined, { numeric: true });
+        case 'status_sent':
+          return bSent - aSent || a.fullName.localeCompare(b.fullName);
+        case 'status_stored':
+          return aSent - bSent || a.fullName.localeCompare(b.fullName);
+        default:
+          return 0;
+      }
+    });
 
   const filteredTargetUsers = joinedUsers.filter((u) => {
     const q = targetUserSearch.trim().toLowerCase();
@@ -708,7 +750,7 @@ export function ManagementsManager({
                 <strong>Transfer</strong> to copy its exam results to a joined user — Old Status stays safely intact.
               </p>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <div className="relative">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
                 <input
@@ -719,6 +761,23 @@ export function ManagementsManager({
                   className="rounded-xl border border-slate-300 bg-white pl-8 pr-3 py-1.5 text-xs focus:border-emerald-500 focus:outline-none"
                 />
               </div>
+              <select
+                value={oldSortBy}
+                onChange={(e) => setOldSortBy(e.target.value as typeof oldSortBy)}
+                aria-label="Sort Old Status"
+                className="rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-emerald-500 focus:outline-none cursor-pointer"
+              >
+                <option value="name_asc">Sort: Name (A–Z)</option>
+                <option value="name_desc">Sort: Name (Z–A)</option>
+                <option value="score_desc">Sort: Score (High–Low)</option>
+                <option value="score_asc">Sort: Score (Low–High)</option>
+                <option value="exams_desc">Sort: Exams (Most–Least)</option>
+                <option value="exams_asc">Sort: Exams (Least–Most)</option>
+                <option value="zion_asc">Sort: Zion</option>
+                <option value="id_asc">Sort: ID</option>
+                <option value="status_sent">Sort: Sent First</option>
+                <option value="status_stored">Sort: Stored First</option>
+              </select>
               <button
                 type="button"
                 onClick={() => void loadOldStatusData()}
@@ -740,14 +799,68 @@ export function ManagementsManager({
             <div className="overflow-x-auto rounded-xl border border-slate-200">
               <table className="min-w-full text-left text-xs border-collapse">
                 <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 font-bold uppercase tracking-wider text-slate-500">
+                  <tr className="border-b border-slate-200 bg-slate-50 font-bold uppercase tracking-wider text-slate-500 whitespace-nowrap">
                     <th className="py-2.5 px-3">#</th>
-                    <th className="py-2.5 px-3">Old Name</th>
-                    <th className="py-2.5 px-3">Zion</th>
-                    <th className="py-2.5 px-3">ID</th>
-                    <th className="py-2.5 px-3">Exams</th>
-                    <th className="py-2.5 px-3">Total Score</th>
-                    <th className="py-2.5 px-3">Status</th>
+                    <th className="py-2.5 px-3">
+                      <button
+                        type="button"
+                        onClick={() => setOldSortBy(oldSortBy === 'name_asc' ? 'name_desc' : 'name_asc')}
+                        className="inline-flex items-center gap-1 hover:text-emerald-700 cursor-pointer uppercase"
+                      >
+                        Old Name
+                        <ArrowUpDown className="h-3 w-3" />
+                      </button>
+                    </th>
+                    <th className="py-2.5 px-3">
+                      <button
+                        type="button"
+                        onClick={() => setOldSortBy('zion_asc')}
+                        className="inline-flex items-center gap-1 hover:text-emerald-700 cursor-pointer uppercase"
+                      >
+                        Zion
+                        <ArrowUpDown className="h-3 w-3" />
+                      </button>
+                    </th>
+                    <th className="py-2.5 px-3">
+                      <button
+                        type="button"
+                        onClick={() => setOldSortBy('id_asc')}
+                        className="inline-flex items-center gap-1 hover:text-emerald-700 cursor-pointer uppercase"
+                      >
+                        ID
+                        <ArrowUpDown className="h-3 w-3" />
+                      </button>
+                    </th>
+                    <th className="py-2.5 px-3">
+                      <button
+                        type="button"
+                        onClick={() => setOldSortBy(oldSortBy === 'exams_desc' ? 'exams_asc' : 'exams_desc')}
+                        className="inline-flex items-center gap-1 hover:text-emerald-700 cursor-pointer uppercase"
+                      >
+                        Exams
+                        <ArrowUpDown className="h-3 w-3" />
+                      </button>
+                    </th>
+                    <th className="py-2.5 px-3">
+                      <button
+                        type="button"
+                        onClick={() => setOldSortBy(oldSortBy === 'score_desc' ? 'score_asc' : 'score_desc')}
+                        className="inline-flex items-center gap-1 hover:text-emerald-700 cursor-pointer uppercase"
+                      >
+                        Total Score
+                        <ArrowUpDown className="h-3 w-3" />
+                      </button>
+                    </th>
+                    <th className="py-2.5 px-3">
+                      <button
+                        type="button"
+                        onClick={() => setOldSortBy(oldSortBy === 'status_sent' ? 'status_stored' : 'status_sent')}
+                        className="inline-flex items-center gap-1 hover:text-emerald-700 cursor-pointer uppercase"
+                      >
+                        Status
+                        <ArrowUpDown className="h-3 w-3" />
+                      </button>
+                    </th>
                     <th className="py-2.5 px-3 text-right">Action</th>
                   </tr>
                 </thead>
