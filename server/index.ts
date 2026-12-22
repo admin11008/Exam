@@ -3271,6 +3271,7 @@ function buildScoreMatrix(query: {
   const includeInactive = query.includeInactive === 'true';
 
   const participants = participantsRaw.map(rowToParticipant).filter((p) => {
+    if (!p.userId || !p.userId.trim()) return false; // Exclude Old Status (unlinked) participants from Scoreboard
     if (!includeInactive && !p.active) return false;
     if (mgmtFilter && (p.managementId || DEFAULT_MANAGEMENT_ID) !== mgmtFilter) return false;
     if (zionFilter && p.zion !== zionFilter) return false;
