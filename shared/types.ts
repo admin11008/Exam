@@ -137,6 +137,8 @@ export interface Participant {
   branch?: string;
   memberCode?: string;
   phone?: string;
+  email?: string;
+  hasGoogle?: boolean;
   managementId?: string;
   userId?: string;
   active: boolean;

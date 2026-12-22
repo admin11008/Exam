@@ -169,7 +169,10 @@ export function ParticipantsManager({
         q &&
         !p.fullName.toLowerCase().includes(q) &&
         !p.zion.toLowerCase().includes(q) &&
-        !(p.memberCode ?? '').toLowerCase().includes(q)
+        !(p.memberCode ?? '').toLowerCase().includes(q) &&
+        !(p.email ?? '').toLowerCase().includes(q) &&
+        !(p.phone ?? '').toLowerCase().includes(q) &&
+        !(p.branch ?? '').toLowerCase().includes(q)
       ) {
         return false;
       }
@@ -611,7 +614,7 @@ export function ParticipantsManager({
                   type="text"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search name, Zion, ID..."
+                  placeholder="Search name, email, phone, Zion, branch, ID..."
                   className="rounded-lg border border-slate-300 bg-white pl-8 pr-3 py-1.5 text-xs focus:border-indigo-500 focus:outline-none w-44 sm:w-52"
                 />
               </div>
@@ -731,6 +734,8 @@ export function ParticipantsManager({
                       <ArrowUpDown className="h-3 w-3" />
                     </button>
                   </th>
+                  <th className="py-3 px-4">Branch</th>
+                  <th className="py-3 px-4">Contact (Email / Phone)</th>
                   <th className="py-3 px-4">
                     <button
                       type="button"
@@ -758,7 +763,7 @@ export function ParticipantsManager({
               <tbody className="divide-y divide-slate-100">
                 {filteredParticipants.length === 0 ? (
                   <tr>
-                    <td colSpan={isSuperAdmin && managements.length > 1 ? 8 : 7} className="py-12 text-center text-slate-500 text-sm">
+                    <td colSpan={isSuperAdmin && managements.length > 1 ? 10 : 9} className="py-12 text-center text-slate-500 text-sm">
                       No joined members match your filter. Old Status records &amp; marks are safely kept in <strong>Managements → Old Status</strong> to copy when new members join.
                     </td>
                   </tr>
@@ -827,6 +832,34 @@ export function ParticipantsManager({
                             />
                           ) : (
                             <ZionBadge zion={p.zion} />
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-xs text-slate-700 whitespace-nowrap">
+                          {p.branch?.trim() ? (
+                            <span>{p.branch}</span>
+                          ) : (
+                            <span className="text-slate-300">—</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-xs text-slate-600">
+                          {p.email || p.phone ? (
+                            <div className="space-y-0.5 leading-tight">
+                              {p.email && (
+                                <div className="flex items-center gap-1.5 text-slate-700 font-medium">
+                                  <span className="truncate max-w-[200px]" title={p.email}>{p.email}</span>
+                                  {p.hasGoogle && (
+                                    <span className="shrink-0 rounded bg-sky-50 border border-sky-200 px-1.5 py-0.2 text-[9px] font-bold text-sky-700">
+                                      Google
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                              {p.phone && (
+                                <div className="font-mono-num text-[11px] text-slate-500">{p.phone}</div>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-slate-300">—</span>
                           )}
                         </td>
                         <td className="py-3 px-4 text-xs text-slate-600">

@@ -2186,6 +2186,27 @@ app.get('/api/participants', (req, res) => {
   if (effectiveMgmt) {
     list = list.filter((p) => (p.managementId || DEFAULT_MANAGEMENT_ID) === effectiveMgmt);
   }
+
+  // Enrich with linked user signup/login details (email, phone, branch, Google) for staff view only
+  if (staff && !onlyActive) {
+    const userRows = db
+      .prepare('SELECT id, email, phone, branch, fullName, googleSub FROM users')
+      .all() as { id: string; email: string; phone: string; branch: string; fullName: string; googleSub: string }[];
+    const userMap = new Map(userRows.map((u) => [u.id, u]));
+    list = list.map((p) => {
+      const u = p.userId ? userMap.get(p.userId) : undefined;
+      if (!u) return p;
+      return {
+        ...p,
+        fullName: p.fullName?.trim() ? p.fullName : u.fullName || p.fullName,
+        email: u.email || undefined,
+        phone: p.phone?.trim() ? p.phone : u.phone || undefined,
+        branch: p.branch?.trim() ? p.branch : u.branch || undefined,
+        hasGoogle: Boolean(u.googleSub),
+      };
+    });
+  }
+
   res.json(list);
 });
 
