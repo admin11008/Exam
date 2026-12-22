@@ -314,6 +314,21 @@ ensureColumn('exams', 'resultDateTime', "TEXT DEFAULT ''");
 ensureColumn('submissions', 'clientSubmissionId', 'TEXT');
 ensureColumn('submissions', 'managementId', "TEXT NOT NULL DEFAULT 'mgmt-default'");
 
+// Clean up orphaned joined user accounts & stale transfer records whose linked participant was already deleted
+try {
+  db.exec(`
+    DELETE FROM users
+    WHERE status = 'joined'
+      AND participantId != ''
+      AND participantId NOT IN (SELECT id FROM participants);
+    DELETE FROM old_status_transfers
+    WHERE targetParticipantId NOT IN (SELECT id FROM participants)
+       OR targetUserId NOT IN (SELECT id FROM users);
+  `);
+} catch {
+  // ignore cleanup errors on empty initial DB
+}
+
 export const DEFAULT_MANAGEMENT_ID = 'mgmt-default';
 
 export function generateJoinCode(prefix = 'MGMT'): string {

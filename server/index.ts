@@ -1302,8 +1302,15 @@ app.post('/api/admin/waiting-users/:userId/assign', requireAdmin, (req, res) => 
 });
 
 app.delete('/api/admin/waiting-users/:userId', requireAdmin, (req, res) => {
-  db.prepare('DELETE FROM users WHERE id = ?').run(req.params.userId);
+  const userId = req.params.userId;
+  withWriteTransaction(() => {
+    db.prepare('DELETE FROM old_status_transfers WHERE targetUserId = ?').run(userId);
+    db.prepare('DELETE FROM participants WHERE userId = ?').run(userId);
+    db.prepare('DELETE FROM users WHERE id = ?').run(userId);
+  });
+  broadcastLiveUpdate('participants');
   broadcastLiveUpdate('managements');
+  broadcastLiveUpdate('submissions');
   res.json({ deleted: true });
 });
 
@@ -2106,9 +2113,22 @@ app.post('/api/participants/:id/reject', requireStaff, (req, res) => {
     res.status(403).json({ error: 'You can only manage members in your own management.' });
     return;
   }
-  db.prepare('DELETE FROM participants WHERE id = ?').run(req.params.id);
+  withWriteTransaction(() => {
+    const linkedUserId = existing.userId ? String(existing.userId) : '';
+    db.prepare('DELETE FROM old_status_transfers WHERE oldParticipantId = ? OR targetParticipantId = ?').run(
+      req.params.id,
+      req.params.id
+    );
+    if (linkedUserId) {
+      db.prepare('DELETE FROM old_status_transfers WHERE targetUserId = ?').run(linkedUserId);
+      db.prepare('DELETE FROM users WHERE id = ?').run(linkedUserId);
+    }
+    db.prepare('DELETE FROM users WHERE participantId = ?').run(req.params.id);
+    db.prepare('DELETE FROM participants WHERE id = ?').run(req.params.id);
+  });
   broadcastLiveUpdate('participants');
   broadcastLiveUpdate('managements');
+  broadcastLiveUpdate('submissions');
   res.json({ deleted: true });
 });
 
@@ -2334,9 +2354,22 @@ app.delete('/api/participants/:id', requireStaff, (req, res) => {
     res.status(403).json({ error: 'You can only delete members in your own management.' });
     return;
   }
-  db.prepare('DELETE FROM participants WHERE id = ?').run(req.params.id);
+  withWriteTransaction(() => {
+    const linkedUserId = existing.userId ? String(existing.userId) : '';
+    db.prepare('DELETE FROM old_status_transfers WHERE oldParticipantId = ? OR targetParticipantId = ?').run(
+      req.params.id,
+      req.params.id
+    );
+    if (linkedUserId) {
+      db.prepare('DELETE FROM old_status_transfers WHERE targetUserId = ?').run(linkedUserId);
+      db.prepare('DELETE FROM users WHERE id = ?').run(linkedUserId);
+    }
+    db.prepare('DELETE FROM users WHERE participantId = ?').run(req.params.id);
+    db.prepare('DELETE FROM participants WHERE id = ?').run(req.params.id);
+  });
   broadcastLiveUpdate('participants');
   broadcastLiveUpdate('managements');
+  broadcastLiveUpdate('submissions');
   res.json({ deleted: true });
 });
 
@@ -3431,11 +3464,16 @@ function buildScoreMatrix(query: {
   const highestTotalScore = rows.reduce((m, r) => Math.max(m, r.totalScore), 0);
   const totalSubmissions = rows.reduce((s, r) => s + r.examsAttended, 0);
 
+  const linkedParticipantsCount = participantsRaw.filter((p) => {
+    const uid = p.userId ? String(p.userId).trim() : '';
+    return uid.length > 0;
+  }).length;
+
   return {
     columns,
     rows,
     summary: {
-      totalParticipants: participantsRaw.length,
+      totalParticipants: linkedParticipantsCount,
       activeParticipants: rows.length,
       totalExams: columns.length,
       totalSubmissions,
