@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Building2,
   Check,
   CheckCheck,
@@ -124,6 +125,7 @@ export function App() {
   const myVotesRef = useRef<UserVoteMap>(myVotes);
   const [welcomePopupOpen, setWelcomePopupOpen] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const reactionBatchRef = useRef<
     Map<
       string,
@@ -137,9 +139,9 @@ export function App() {
     >
   >(new Map());
   const [liveRevision, setLiveRevision] = useState(0);
-  const [liveConnected, setLiveConnected] = useState(false);
   const syncTimerRef = useRef<number | null>(null);
   const syncingRef = useRef(false);
+  const lastSyncAtRef = useRef(0);
   const seenExamStatesRef = useRef<Map<string, ExamWindowState>>(new Map());
   const globalAudioCtxRef = useRef<AudioContext | null>(null);
   const [examStartedAlert, setExamStartedAlert] = useState<{ id: string; title: string } | null>(null);
@@ -162,7 +164,6 @@ export function App() {
   const [scoreboardExamFilter, setScoreboardExamFilter] = useState<string | undefined>(undefined);
 
   const initialBuildIdRef = useRef<string | null>(null);
-  const hasConnectedOnceRef = useRef(false);
   const pendingAppReloadRef = useRef(false);
   const runningExamIdRef = useRef<string | null>(null);
   runningExamIdRef.current = runningExamId;
@@ -460,12 +461,25 @@ export function App() {
       setViewingNoticeId(noticeParam);
     }
 
+    const loadAllSafe = async () => {
+      try {
+        await loadAll();
+        setLoadError('');
+      } catch (err) {
+        setLoadError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to reach the exam server right now. Please try again.'
+        );
+      }
+    };
+
     (async () => {
       try {
         const token = getAdminToken();
         const [session] = await Promise.all([
           token ? api.checkAdminSession().catch(() => null) : Promise.resolve({ authenticated: false, username: null }),
-          loadAll(),
+          loadAllSafe(),
         ]);
 
         if (session) {
@@ -517,7 +531,7 @@ export function App() {
     })();
   }, [loadAll]);
 
-  // Real-time Server-Sent Events subscription + focus/visibility & build auto-update sync
+  // Lightweight visibility-aware sync (avoids persistent SSE connections that saturate LiteSpeed/Hostinger workers)
   useEffect(() => {
     let closed = false;
 
@@ -530,82 +544,26 @@ export function App() {
         .catch(() => undefined);
     };
 
-    const triggerLiveSync = (scope = 'all') => {
-      if (closed) return;
-      if (scope === 'submissions') {
-        // Lightweight: only notify Scoreboard to refresh if open; never refetch all 6 endpoints!
-        if (syncTimerRef.current !== null) {
-          window.clearTimeout(syncTimerRef.current);
-        }
-        const jitter = 600 + Math.floor(Math.random() * 1400);
-        syncTimerRef.current = window.setTimeout(() => {
-          syncTimerRef.current = null;
-          if (!closed) setLiveRevision((r) => r + 1);
-        }, jitter);
-        return;
-      }
+    const triggerLiveSync = (force = false) => {
+      if (closed || syncingRef.current) return;
+      const now = Date.now();
+      if (!force && now - lastSyncAtRef.current < 10000) return;
 
       if (syncTimerRef.current !== null) {
         window.clearTimeout(syncTimerRef.current);
       }
-      // Random jitter spreads client refreshes smoothly instead of hitting the server all at once
       const jitter = 350 + Math.floor(Math.random() * 1200);
       syncTimerRef.current = window.setTimeout(() => {
         syncTimerRef.current = null;
         if (closed || syncingRef.current) return;
         syncingRef.current = true;
+        lastSyncAtRef.current = Date.now();
 
-        const work: Promise<unknown> = (() => {
-          if (scope === 'settings') {
-            return api.getSettings().then((s) => {
-              if (!closed) setSettings(s);
-            });
-          }
-          if (scope === 'zions') {
-            return api.getZions().then((zs) => {
-              if (!closed) setZions(zs);
-            });
-          }
-          if (scope === 'participants') {
-            return api.getParticipants(false).then((parts) => {
-              if (!closed) setParticipants(parts);
-            });
-          }
-          if (scope === 'exams') {
-            return api.getExams().then((ex) => {
-              if (!closed) setExams(ex);
-            });
-          }
-          if (scope === 'notices') {
-            return api.getNotices(false).then((nts) => {
-              if (!closed) setNotices(nts);
-            });
-          }
-          if (scope === 'reactions') {
-            return api.getReactionsWithVotes().then((rxData) => {
-              if (!closed && rxData) {
-                setReactions((prev) => {
-                  const merged: ReactionMap = { ...rxData.counts };
-                  for (const entry of reactionBatchRef.current.values()) {
-                    const key = `${entry.targetType}:${entry.targetId}`;
-                    const base = merged[key] || prev[key] || { hearts: 0, thumbsUp: 0 };
-                    merged[key] = {
-                      hearts: base.hearts + (entry.kind === 'heart' ? entry.count : 0),
-                      thumbsUp: base.thumbsUp + (entry.kind === 'thumbsUp' ? entry.count : 0),
-                    };
-                  }
-                  return merged;
-                });
-              }
-            });
-          }
-          checkBuildVersion();
-          return loadAll();
-        })();
-
-        void work
+        checkBuildVersion();
+        void loadAll()
           .then(() => {
-            if (!closed && scope !== 'reactions' && scope !== 'notices') {
+            if (!closed) {
+              setLoadError('');
               setLiveRevision((r) => r + 1);
             }
           })
@@ -618,82 +576,31 @@ export function App() {
       }, jitter);
     };
 
-    checkBuildVersion();
-
-    let es: EventSource | null = null;
-    if (typeof EventSource !== 'undefined') {
-      es = new EventSource('/api/live-events');
-      es.addEventListener('connected', (ev) => {
-        if (closed) return;
-        setLiveConnected(true);
-        try {
-          const payload = JSON.parse((ev as MessageEvent).data || '{}') as { buildId?: string };
-          applyServerBuildId(payload.buildId);
-        } catch {
-          // ignore malformed event payload
-        }
-        if (hasConnectedOnceRef.current) {
-          triggerLiveSync('all');
-        } else {
-          hasConnectedOnceRef.current = true;
-        }
-      });
-      es.addEventListener('update', (ev) => {
-        let scope = 'all';
-        try {
-          const payload = JSON.parse((ev as MessageEvent).data || '{}') as { scope?: string };
-          if (payload.scope) scope = payload.scope;
-        } catch {
-          // fallback to all
-        }
-        triggerLiveSync(scope);
-      });
-      es.onopen = () => {
-        if (!closed) setLiveConnected(true);
-      };
-      es.onerror = () => {
-        if (!closed) setLiveConnected(false);
-      };
-    }
-
     const onVisibleOrFocus = () => {
       if (document.visibilityState === 'visible') {
-        triggerLiveSync();
+        triggerLiveSync(false);
       }
     };
+
+    const pollId = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      triggerLiveSync(true);
+    }, 30000);
 
     window.addEventListener('focus', onVisibleOrFocus);
     document.addEventListener('visibilitychange', onVisibleOrFocus);
 
     return () => {
       closed = true;
+      window.clearInterval(pollId);
       if (syncTimerRef.current !== null) {
         window.clearTimeout(syncTimerRef.current);
         syncTimerRef.current = null;
-      }
-      if (es) {
-        es.close();
       }
       window.removeEventListener('focus', onVisibleOrFocus);
       document.removeEventListener('visibilitychange', onVisibleOrFocus);
     };
   }, [loadAll, applyServerBuildId]);
-
-  // Fallback polling only if SSE stream is disconnected
-  useEffect(() => {
-    if (liveConnected) return;
-    const id = window.setInterval(() => {
-      if (document.visibilityState !== 'visible') return;
-      void api
-        .getHealth()
-        .then((h) => applyServerBuildId(h.buildId))
-        .catch(() => undefined);
-      void loadAll()
-        .then(() => setLiveRevision((r) => r + 1))
-        .catch(() => undefined);
-    }, 20000);
-    return () => window.clearInterval(id);
-  }, [liveConnected, loadAll, applyServerBuildId]);
 
   // Unlock global Web Audio on first gesture & announce "Exam Started" at exact scheduled startDateTime even if exam isn't opened yet
   useEffect(() => {
@@ -1390,6 +1297,34 @@ export function App() {
         )}
         {loading ? (
           <div className="py-24 text-center text-sm text-slate-500">Loading {settings.organizationName}...</div>
+        ) : loadError && exams.length === 0 ? (
+          <div className="max-w-md mx-auto my-16 rounded-2xl border border-amber-200 bg-white p-6 text-center space-y-4 shadow-sm">
+            <AlertTriangle className="h-9 w-9 text-amber-500 mx-auto" />
+            <div className="space-y-1">
+              <p className="text-sm font-bold text-slate-900">Server is taking too long to respond</p>
+              <p className="text-xs text-slate-500">{loadError}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setLoading(true);
+                setLoadError('');
+                void loadAll()
+                  .then(() => setLoadError(''))
+                  .catch((err) =>
+                    setLoadError(
+                      err instanceof Error
+                        ? err.message
+                        : 'Unable to reach the exam server right now. Please try again.'
+                    )
+                  )
+                  .finally(() => setLoading(false));
+              }}
+              className="inline-flex items-center justify-center rounded-xl bg-indigo-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-indigo-700 cursor-pointer"
+            >
+              Retry
+            </button>
+          </div>
         ) : applyViewOpen ? (
           <MemberApplyView
             organizationName={settings.organizationName}

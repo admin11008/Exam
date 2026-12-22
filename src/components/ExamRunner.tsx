@@ -1308,17 +1308,12 @@ export function ExamRunner({
               </div>
             </div>
           ) : !isAdmin && preselectedParticipantId ? (
-            isBlockedByDuplicate ? (
+            alreadySubmitted ? (
               <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 flex items-start gap-2">
                 <ShieldAlert className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
                 <div>
-                  <strong>{selectedParticipant?.fullName}</strong> has already submitted this exam
-                  {alreadySubmitted && (
-                    <>
-                      {' '}
-                      (Score: <strong>{alreadySubmitted.score} / {alreadySubmitted.maxScore}</strong>)
-                    </>
-                  )}
+                  <strong>{selectedParticipant?.fullName}</strong> has already submitted this exam{' '}
+                  (Score: <strong>{alreadySubmitted.score} / {alreadySubmitted.maxScore}</strong>)
                   {hasValidLiveLink
                     ? '. This instant live link is only for members who have not written this exam yet.'
                     : '. Multiple attempts are disabled for this exam.'}
