@@ -1012,8 +1012,8 @@ export function App() {
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
       {/* Top Navbar */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-sm">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-6">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-4">
+          <div className="flex items-center gap-3 lg:gap-6 min-w-0">
             <button
               type="button"
               onClick={() => {
@@ -1175,10 +1175,11 @@ export function App() {
               <button
                 type="button"
                 onClick={handleOpenNewExam}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-2.5 sm:px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-indigo-700 cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1 sm:gap-1.5 rounded-xl bg-indigo-600 px-2.5 sm:px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-indigo-700 cursor-pointer whitespace-nowrap"
               >
                 <Plus className="h-4 w-4" />
-                New Exam
+                <span className="sm:hidden">New</span>
+                <span className="hidden sm:inline">New Exam</span>
               </button>
             )}
 
@@ -1514,17 +1515,17 @@ export function App() {
         className="fixed bottom-0 inset-x-0 z-40 lg:hidden border-t border-slate-200 bg-white/95 backdrop-blur-md shadow-[0_-4px_16px_rgba(15,23,42,0.06)] pb-[env(safe-area-inset-bottom)]"
       >
         <div
-          className={`max-w-2xl mx-auto px-2 h-16 grid ${
-            isAdmin ? 'grid-cols-5' : 'grid-cols-3'
+          className={`max-w-3xl mx-auto px-1 sm:px-4 h-16 grid ${
+            isSuperAdmin ? 'grid-cols-6' : isAdmin ? 'grid-cols-4' : 'grid-cols-3'
           } items-center`}
         >
           <button
             type="button"
             onClick={() => navigateToTab('notices')}
-            className="flex flex-col items-center justify-center gap-0.5 py-1 cursor-pointer group"
+            className="flex flex-col items-center justify-center gap-0.5 py-1 px-0.5 min-w-0 cursor-pointer group"
           >
             <div
-              className={`relative px-3.5 py-1 rounded-full transition ${
+              className={`relative px-2 sm:px-3.5 py-1 rounded-full transition ${
                 (tab === 'notices' || Boolean(viewingNoticeId)) && !runningExamId && !applyViewOpen
                   ? 'bg-amber-100 text-amber-800'
                   : 'text-slate-500 group-hover:text-slate-800'
@@ -1538,7 +1539,7 @@ export function App() {
               )}
             </div>
             <span
-              className={`text-[11px] font-semibold leading-none ${
+              className={`text-[10px] sm:text-[11px] font-semibold leading-none truncate max-w-full ${
                 (tab === 'notices' || Boolean(viewingNoticeId)) && !runningExamId && !applyViewOpen
                   ? 'text-amber-800'
                   : 'text-slate-500'
@@ -1551,10 +1552,10 @@ export function App() {
           <button
             type="button"
             onClick={() => navigateToTab('exams')}
-            className="flex flex-col items-center justify-center gap-0.5 py-1 cursor-pointer group"
+            className="flex flex-col items-center justify-center gap-0.5 py-1 px-0.5 min-w-0 cursor-pointer group"
           >
             <div
-              className={`px-3.5 py-1 rounded-full transition ${
+              className={`px-2 sm:px-3.5 py-1 rounded-full transition ${
                 tab === 'exams' && !runningExamId && !applyViewOpen && !viewingNoticeId
                   ? 'bg-indigo-100 text-indigo-700'
                   : 'text-slate-500 group-hover:text-slate-800'
@@ -1563,7 +1564,7 @@ export function App() {
               <FileText className="h-4 w-4" />
             </div>
             <span
-              className={`text-[11px] font-semibold leading-none ${
+              className={`text-[10px] sm:text-[11px] font-semibold leading-none truncate max-w-full ${
                 tab === 'exams' && !runningExamId && !applyViewOpen && !viewingNoticeId
                   ? 'text-indigo-700'
                   : 'text-slate-500'
@@ -1576,10 +1577,10 @@ export function App() {
           <button
             type="button"
             onClick={() => navigateToTab('scoreboard')}
-            className="flex flex-col items-center justify-center gap-0.5 py-1 cursor-pointer group"
+            className="flex flex-col items-center justify-center gap-0.5 py-1 px-0.5 min-w-0 cursor-pointer group"
           >
             <div
-              className={`px-3.5 py-1 rounded-full transition ${
+              className={`px-2 sm:px-3.5 py-1 rounded-full transition ${
                 tab === 'scoreboard' && !runningExamId && !applyViewOpen && !viewingNoticeId
                   ? 'bg-emerald-100 text-emerald-700'
                   : 'text-slate-500 group-hover:text-slate-800'
@@ -1588,7 +1589,7 @@ export function App() {
               <FileSpreadsheet className="h-4 w-4" />
             </div>
             <span
-              className={`text-[11px] font-semibold leading-none ${
+              className={`text-[10px] sm:text-[11px] font-semibold leading-none truncate max-w-full ${
                 tab === 'scoreboard' && !runningExamId && !applyViewOpen && !viewingNoticeId
                   ? 'text-emerald-700'
                   : 'text-slate-500'
@@ -1603,10 +1604,10 @@ export function App() {
               <button
                 type="button"
                 onClick={() => navigateToTab('participants')}
-                className="flex flex-col items-center justify-center gap-0.5 py-1 cursor-pointer group"
+                className="flex flex-col items-center justify-center gap-0.5 py-1 px-0.5 min-w-0 cursor-pointer group"
               >
                 <div
-                  className={`relative px-3.5 py-1 rounded-full transition ${
+                  className={`relative px-2 sm:px-3.5 py-1 rounded-full transition ${
                     tab === 'participants' && !runningExamId && !applyViewOpen && !viewingNoticeId
                       ? 'bg-indigo-100 text-indigo-700'
                       : 'text-slate-500 group-hover:text-slate-800'
@@ -1620,40 +1621,76 @@ export function App() {
                   )}
                 </div>
                 <span
-                  className={`text-[11px] font-semibold leading-none ${
+                  className={`text-[10px] sm:text-[11px] font-semibold leading-none truncate max-w-full ${
                     tab === 'participants' && !runningExamId && !applyViewOpen && !viewingNoticeId
                       ? 'text-indigo-700'
                       : 'text-slate-500'
                   }`}
                 >
-                  Members
+                  <span className="sm:hidden">Members</span>
+                  <span className="hidden sm:inline">{isHost ? 'My Members' : 'Participants'}</span>
                 </span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => navigateToTab('settings')}
-                className="flex flex-col items-center justify-center gap-0.5 py-1 cursor-pointer group"
-              >
-                <div
-                  className={`px-3.5 py-1 rounded-full transition ${
-                    tab === 'settings' && !runningExamId && !applyViewOpen && !viewingNoticeId
-                      ? 'bg-indigo-100 text-indigo-700'
-                      : 'text-slate-500 group-hover:text-slate-800'
-                  }`}
-                >
-                  <Settings className="h-4 w-4" />
-                </div>
-                <span
-                  className={`text-[11px] font-semibold leading-none ${
-                    tab === 'settings' && !runningExamId && !applyViewOpen && !viewingNoticeId
-                      ? 'text-indigo-700'
-                      : 'text-slate-500'
-                  }`}
-                >
-                  Settings
-                </span>
-              </button>
+              {isSuperAdmin && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => navigateToTab('managements')}
+                    className="flex flex-col items-center justify-center gap-0.5 py-1 px-0.5 min-w-0 cursor-pointer group"
+                  >
+                    <div
+                      className={`relative px-2 sm:px-3.5 py-1 rounded-full transition ${
+                        tab === 'managements' && !runningExamId && !applyViewOpen && !viewingNoticeId
+                          ? 'bg-indigo-100 text-indigo-700'
+                          : 'text-slate-500 group-hover:text-slate-800'
+                      }`}
+                    >
+                      <Building2 className="h-4 w-4" />
+                      {waitingUsers.length + claimRequests.length > 0 && (
+                        <span className="absolute -top-1 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-amber-500 text-white text-[10px] font-bold flex items-center justify-center leading-none font-mono-num">
+                          {waitingUsers.length + claimRequests.length}
+                        </span>
+                      )}
+                    </div>
+                    <span
+                      className={`text-[10px] sm:text-[11px] font-semibold leading-none truncate max-w-full ${
+                        tab === 'managements' && !runningExamId && !applyViewOpen && !viewingNoticeId
+                          ? 'text-indigo-700'
+                          : 'text-slate-500'
+                      }`}
+                    >
+                      <span className="sm:hidden">Mgmt</span>
+                      <span className="hidden sm:inline">Managements</span>
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => navigateToTab('settings')}
+                    className="flex flex-col items-center justify-center gap-0.5 py-1 px-0.5 min-w-0 cursor-pointer group"
+                  >
+                    <div
+                      className={`px-2 sm:px-3.5 py-1 rounded-full transition ${
+                        tab === 'settings' && !runningExamId && !applyViewOpen && !viewingNoticeId
+                          ? 'bg-indigo-100 text-indigo-700'
+                          : 'text-slate-500 group-hover:text-slate-800'
+                      }`}
+                    >
+                      <Settings className="h-4 w-4" />
+                    </div>
+                    <span
+                      className={`text-[10px] sm:text-[11px] font-semibold leading-none truncate max-w-full ${
+                        tab === 'settings' && !runningExamId && !applyViewOpen && !viewingNoticeId
+                          ? 'text-indigo-700'
+                          : 'text-slate-500'
+                      }`}
+                    >
+                      Settings
+                    </span>
+                  </button>
+                </>
+              )}
             </>
           )}
         </div>
