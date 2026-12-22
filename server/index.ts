@@ -895,31 +895,29 @@ function attachUserToManagement(userId: string, managementId: string): { user: U
       );
       participantRow = db.prepare('SELECT * FROM participants WHERE id = ?').get(participantId) as Record<string, unknown>;
     } else {
-      // Avoid name collision by matching existing participant or appending short suffix
-      const byName = db.prepare('SELECT * FROM participants WHERE fullName = ? COLLATE NOCASE').get(fullName) as
-        | Record<string, unknown>
-        | undefined;
-      if (byName && !byName.userId) {
-        participantId = String(byName.id);
-        db.prepare(
-          "UPDATE participants SET managementId = ?, zion = ?, branch = ?, phone = ?, userId = ?, active = 1, approvalStatus = 'approved' WHERE id = ?"
-        ).run(managementId, zion, branch, phone, userId, participantId);
-        db.prepare('UPDATE submissions SET managementId = ?, zion = ? WHERE participantId = ?').run(
-          managementId,
-          zion,
-          participantId
-        );
-        participantRow = db.prepare('SELECT * FROM participants WHERE id = ?').get(participantId) as Record<string, unknown>;
-      } else {
-        const finalName = byName ? `${fullName} (${String(userRow.email).split('@')[0]})` : fullName;
-        participantId = crypto.randomUUID();
-        const memberCode = getNextMemberCode(zion).memberCode;
-        const createdAt = new Date().toISOString();
-        db.prepare(
-          'INSERT INTO participants (id, fullName, zion, branch, memberCode, phone, managementId, userId, active, approvalStatus, appliedViaLink, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 1, ?)'
-        ).run(participantId, finalName, zion, branch, memberCode, phone, managementId, userId, 'approved', createdAt);
-        participantRow = db.prepare('SELECT * FROM participants WHERE id = ?').get(participantId) as Record<string, unknown>;
+      // Never auto-link a new joiner to an existing Old Status (unlinked) participant by name!
+      // Always create a brand-new participant row so Old Status records only move when Admin explicitly copies/merges them.
+      let finalName = fullName;
+      const emailPrefix = String(userRow.email || '').split('@')[0] || userId.slice(0, 6);
+      const nameTaken = db
+        .prepare('SELECT id FROM participants WHERE fullName = ? COLLATE NOCASE')
+        .get(finalName);
+      if (nameTaken) {
+        finalName = `${fullName} (${emailPrefix})`;
+        const suffixedTaken = db
+          .prepare('SELECT id FROM participants WHERE fullName = ? COLLATE NOCASE')
+          .get(finalName);
+        if (suffixedTaken) {
+          finalName = `${fullName} (${emailPrefix}-${userId.slice(0, 4)})`;
+        }
       }
+      participantId = crypto.randomUUID();
+      const memberCode = getNextMemberCode(zion).memberCode;
+      const createdAt = new Date().toISOString();
+      db.prepare(
+        'INSERT INTO participants (id, fullName, zion, branch, memberCode, phone, managementId, userId, active, approvalStatus, appliedViaLink, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 1, ?)'
+      ).run(participantId, finalName, zion, branch, memberCode, phone, managementId, userId, 'approved', createdAt);
+      participantRow = db.prepare('SELECT * FROM participants WHERE id = ?').get(participantId) as Record<string, unknown>;
     }
 
     const now = new Date().toISOString();
@@ -933,6 +931,83 @@ function attachUserToManagement(userId: string, managementId: string): { user: U
     return { user: updatedUser, participant: rowToParticipant(participantRow) };
   });
 }
+
+// One-time cleanup: return any Old Status participants that were auto-linked to new joiners without Admin copying
+(function revertAutoLinkedOldStatusOnce() {
+  const FLAG_KEY = 'reverted_auto_linked_old_status_v1';
+  try {
+    const done = db.prepare('SELECT value FROM settings WHERE key = ?').get(FLAG_KEY) as
+      | { value?: string }
+      | undefined;
+    if (done?.value === '1') return;
+
+    const autoLinked = db
+      .prepare(
+        `SELECT p.id AS oldPartId, p.fullName AS oldFullName, p.zion AS oldZion, p.branch AS oldBranch,
+                p.phone AS oldPhone, p.managementId AS oldMgmtId, p.createdAt AS partCreatedAt,
+                u.id AS userId, u.email AS userEmail, u.fullName AS userFullName, u.zion AS userZion,
+                u.branch AS userBranch, u.phone AS userPhone, u.managementId AS userMgmtId, u.createdAt AS userCreatedAt
+         FROM participants p
+         JOIN users u ON u.id = p.userId
+         WHERE p.userId IS NOT NULL AND p.userId != ''
+           AND p.createdAt < '2026-12-20T00:00:00.000Z'
+           AND u.createdAt >= '2026-12-20T00:00:00.000Z'`
+      )
+      .all() as Record<string, unknown>[];
+
+    let revertedCount = 0;
+    const now = new Date().toISOString();
+    withWriteTransaction(() => {
+      for (const row of autoLinked) {
+        const oldPartId = String(row.oldPartId);
+        const userId = String(row.userId);
+        const userEmail = String(row.userEmail || '');
+        const emailPrefix = userEmail.split('@')[0] || userId.slice(0, 6);
+        const baseName = String(row.userFullName || row.oldFullName).trim();
+        let freshName = `${baseName} (${emailPrefix})`;
+        const taken = db
+          .prepare('SELECT id FROM participants WHERE fullName = ? COLLATE NOCASE')
+          .get(freshName);
+        if (taken) {
+          freshName = `${baseName} (${emailPrefix}-${userId.slice(0, 4)})`;
+        }
+        const zion = String(row.userZion || row.oldZion || 'Other').trim() || 'Other';
+        const branch = String(row.userBranch || '').trim();
+        const phone = String(row.userPhone || '').trim();
+        const mgmtId = String(row.userMgmtId || row.oldMgmtId || DEFAULT_MANAGEMENT_ID);
+        const newPartId = crypto.randomUUID();
+        const memberCode = getNextMemberCode(zion).memberCode;
+
+        // 1. Return old participant record back to Old Status (unlinked, keeping all its old exam scores untouched)
+        db.prepare("UPDATE participants SET userId = '' WHERE id = ?").run(oldPartId);
+
+        // 2. Give the joined user a fresh new participant row (0 old scores until Admin explicitly copies)
+        db.prepare(
+          'INSERT INTO participants (id, fullName, zion, branch, memberCode, phone, managementId, userId, active, approvalStatus, appliedViaLink, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 1, ?)'
+        ).run(newPartId, freshName, zion, branch, memberCode, phone, mgmtId, userId, 'approved', now);
+
+        // 3. Point user to the fresh participant row
+        db.prepare("UPDATE users SET participantId = ?, managementId = ?, updatedAt = ? WHERE id = ?").run(
+          newPartId,
+          mgmtId,
+          now,
+          userId
+        );
+        revertedCount += 1;
+      }
+
+      db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(FLAG_KEY, '1');
+    });
+
+    if (revertedCount > 0) {
+      invalidateCacheForScope('participants');
+      invalidateCacheForScope('submissions');
+      console.log(`[Migration] Reverted ${revertedCount} auto-linked Old Status participant(s) back to Old Status.`);
+    }
+  } catch (err) {
+    console.error('[Migration] revertAutoLinkedOldStatusOnce error:', err);
+  }
+})();
 
 app.get('/api/auth/config', (_req, res) => {
   const s = getCachedSettings();
