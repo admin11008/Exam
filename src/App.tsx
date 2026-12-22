@@ -75,7 +75,7 @@ function readInitialTab(): ActiveTab {
   } catch {
     // ignore storage errors
   }
-  return 'exams';
+  return 'notices';
 }
 
 export function App() {
