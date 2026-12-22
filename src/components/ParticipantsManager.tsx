@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
+  ArrowUpDown,
   Building2,
   Check,
   CheckCheck,
@@ -51,6 +52,9 @@ export function ParticipantsManager({
   const [search, setSearch] = useState('');
   const [zionFilter, setZionFilter] = useState('ALL');
   const [showInactive, setShowInactive] = useState(true);
+  const [sortBy, setSortBy] = useState<
+    'joined_desc' | 'joined_asc' | 'name_asc' | 'name_desc' | 'marks_desc' | 'marks_asc' | 'id_asc' | 'zion_asc'
+  >('joined_desc');
 
   // Add/Edit participant state
   const [fullName, setFullName] = useState('');
@@ -158,7 +162,7 @@ export function ParticipantsManager({
 
   const filteredParticipants = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return registeredParticipants.filter((p) => {
+    const list = registeredParticipants.filter((p) => {
       if (!showInactive && !p.active) return false;
       if (zionFilter !== 'ALL' && p.zion !== zionFilter) return false;
       if (
@@ -171,7 +175,40 @@ export function ParticipantsManager({
       }
       return true;
     });
-  }, [registeredParticipants, search, zionFilter, showInactive]);
+    const sorted = [...list];
+    sorted.sort((a, b) => {
+      switch (sortBy) {
+        case 'joined_desc':
+          return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+        case 'joined_asc':
+          return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+        case 'name_asc':
+          return a.fullName.localeCompare(b.fullName, undefined, { sensitivity: 'base' });
+        case 'name_desc':
+          return b.fullName.localeCompare(a.fullName, undefined, { sensitivity: 'base' });
+        case 'marks_desc':
+          return (b.totalScore ?? 0) - (a.totalScore ?? 0) || a.fullName.localeCompare(b.fullName);
+        case 'marks_asc':
+          return (a.totalScore ?? 0) - (b.totalScore ?? 0) || a.fullName.localeCompare(b.fullName);
+        case 'id_asc':
+          return (a.memberCode || '').localeCompare(b.memberCode || '', undefined, { numeric: true });
+        case 'zion_asc':
+          return a.zion.localeCompare(b.zion) || a.fullName.localeCompare(b.fullName);
+        default:
+          return 0;
+      }
+    });
+    return sorted;
+  }, [registeredParticipants, search, zionFilter, showInactive, sortBy]);
+
+  function formatJoinedParts(iso: string): { date: string; time: string } {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return { date: '—', time: '' };
+    return {
+      date: d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
+      time: d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true }),
+    };
+  }
 
   const applyLinkUrl = `${window.location.origin}/?apply=1`;
 
@@ -592,6 +629,22 @@ export function ParticipantsManager({
                 ))}
               </select>
 
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+                aria-label="Sort participants"
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-indigo-500 focus:outline-none cursor-pointer"
+              >
+                <option value="joined_desc">Sort: Newest Joined</option>
+                <option value="joined_asc">Sort: Oldest Joined</option>
+                <option value="name_asc">Sort: Name (A–Z)</option>
+                <option value="name_desc">Sort: Name (Z–A)</option>
+                <option value="marks_desc">Sort: Marks (High–Low)</option>
+                <option value="marks_asc">Sort: Marks (Low–High)</option>
+                <option value="id_asc">Sort: Member ID</option>
+                <option value="zion_asc">Sort: Zion</option>
+              </select>
+
               <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer select-none">
                 <input
                   type="checkbox"
@@ -658,9 +711,46 @@ export function ParticipantsManager({
                     </th>
                   )}
                   <th className="py-3 px-4">#</th>
-                  <th className="py-3 px-4">Full Name (Dropdown Value)</th>
-                  <th className="py-3 px-4">Zion</th>
-                  <th className="py-3 px-4">Member ID</th>
+                  <th className="py-3 px-4">
+                    <button
+                      type="button"
+                      onClick={() => setSortBy(sortBy === 'name_asc' ? 'name_desc' : 'name_asc')}
+                      className="inline-flex items-center gap-1 hover:text-indigo-600 cursor-pointer uppercase"
+                    >
+                      Full Name (Dropdown Value)
+                      <ArrowUpDown className="h-3 w-3" />
+                    </button>
+                  </th>
+                  <th className="py-3 px-4">
+                    <button
+                      type="button"
+                      onClick={() => setSortBy('zion_asc')}
+                      className="inline-flex items-center gap-1 hover:text-indigo-600 cursor-pointer uppercase"
+                    >
+                      Zion
+                      <ArrowUpDown className="h-3 w-3" />
+                    </button>
+                  </th>
+                  <th className="py-3 px-4">
+                    <button
+                      type="button"
+                      onClick={() => setSortBy('id_asc')}
+                      className="inline-flex items-center gap-1 hover:text-indigo-600 cursor-pointer uppercase"
+                    >
+                      Member ID
+                      <ArrowUpDown className="h-3 w-3" />
+                    </button>
+                  </th>
+                  <th className="py-3 px-4">
+                    <button
+                      type="button"
+                      onClick={() => setSortBy(sortBy === 'joined_desc' ? 'joined_asc' : 'joined_desc')}
+                      className="inline-flex items-center gap-1 hover:text-indigo-600 cursor-pointer uppercase"
+                    >
+                      Joined
+                      <ArrowUpDown className="h-3 w-3" />
+                    </button>
+                  </th>
                   <th className="py-3 px-4">Status</th>
                   <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
@@ -668,7 +758,7 @@ export function ParticipantsManager({
               <tbody className="divide-y divide-slate-100">
                 {filteredParticipants.length === 0 ? (
                   <tr>
-                    <td colSpan={isSuperAdmin && managements.length > 1 ? 7 : 6} className="py-12 text-center text-slate-500 text-sm">
+                    <td colSpan={isSuperAdmin && managements.length > 1 ? 8 : 7} className="py-12 text-center text-slate-500 text-sm">
                       No joined members match your filter. Old Status records &amp; marks are safely kept in <strong>Managements → Old Status</strong> to copy when new members join.
                     </td>
                   </tr>
@@ -753,6 +843,17 @@ export function ParticipantsManager({
                           ) : (
                             <span className="text-slate-300">—</span>
                           )}
+                        </td>
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          {(() => {
+                            const { date, time } = formatJoinedParts(p.createdAt);
+                            return (
+                              <div className="leading-tight">
+                                <div className="text-xs font-semibold text-slate-700 font-mono-num">{date}</div>
+                                {time && <div className="text-[11px] text-slate-400 font-mono-num">{time}</div>}
+                              </div>
+                            );
+                          })()}
                         </td>
                         <td className="py-3 px-4">
                           <button
