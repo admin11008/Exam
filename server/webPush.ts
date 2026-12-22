@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import webpush from 'web-push';
+import { generateVAPIDKeys, sendNotification, setVapidDetails } from 'web-push';
 import { db } from './db.js';
 import type {
   PushAdminStatus,
@@ -40,7 +40,7 @@ export function ensureVapidConfigured(): { publicKey: string; subject: string } 
   let subject = (process.env.VAPID_SUBJECT || getSetting(SETTING_SUBJECT) || 'mailto:admin@exam.sni.org.in').trim();
 
   if (!pub || !priv) {
-    const keys = webpush.generateVAPIDKeys();
+    const keys = generateVAPIDKeys();
     pub = keys.publicKey;
     priv = keys.privateKey;
     setSetting(SETTING_PUBLIC_KEY, pub);
@@ -48,7 +48,7 @@ export function ensureVapidConfigured(): { publicKey: string; subject: string } 
     setSetting(SETTING_SUBJECT, subject);
   }
 
-  webpush.setVapidDetails(subject, pub, priv);
+  setVapidDetails(subject, pub, priv);
   currentPublicKey = pub;
   currentPrivateKey = priv;
   currentSubject = subject;
@@ -292,7 +292,7 @@ export async function sendPushToAll(input: SendPushInput): Promise<PushLogEntry>
     await Promise.all(
       batch.map(async (sub) => {
         try {
-          await webpush.sendNotification(
+          await sendNotification(
             {
               endpoint: sub.endpoint,
               keys: {
