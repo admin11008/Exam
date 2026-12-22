@@ -1,14 +1,25 @@
 import React, { useState } from 'react';
-import { Check, Eye, EyeOff, KeyRound, Save, Settings } from 'lucide-react';
-import type { AppSettings } from '../../shared/types';
+import { Bell, Check, Eye, EyeOff, KeyRound, Save, Settings } from 'lucide-react';
+import type { AppSettings, Exam, ExamNotice } from '../../shared/types';
 import { api } from '../lib/api';
+import { NotificationCentre } from './NotificationCentre';
 
 interface SettingsViewProps {
   settings: AppSettings;
   onUpdated: (s: AppSettings) => void;
+  notices?: ExamNotice[];
+  exams?: Exam[];
+  onRefreshData?: () => void | Promise<void>;
 }
 
-export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
+export function SettingsView({
+  settings,
+  onUpdated,
+  notices = [],
+  exams = [],
+  onRefreshData = () => {},
+}: SettingsViewProps) {
+  const [subTab, setSubTab] = useState<'general' | 'notifications'>('notifications');
   const [organizationName, setOrganizationName] = useState(settings.organizationName);
   const [defaultQuestionPoints, setDefaultQuestionPoints] = useState(settings.defaultQuestionPoints);
   const [adminUsername, setAdminUsername] = useState(settings.adminUsername || 'surya11008');
@@ -50,7 +61,37 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
   }
 
   return (
-    <div className="max-w-2xl mx-auto">
+    <div className="max-w-3xl mx-auto space-y-4">
+      <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-2xs">
+        <button
+          type="button"
+          onClick={() => setSubTab('notifications')}
+          className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold cursor-pointer transition ${
+            subTab === 'notifications'
+              ? 'bg-indigo-600 text-white shadow-2xs'
+              : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+          }`}
+        >
+          <Bell className="h-3.5 w-3.5" />
+          Notification Centre
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubTab('general')}
+          className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold cursor-pointer transition ${
+            subTab === 'general'
+              ? 'bg-indigo-600 text-white shadow-2xs'
+              : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+          }`}
+        >
+          <Settings className="h-3.5 w-3.5" />
+          Platform Settings
+        </button>
+      </div>
+
+      {subTab === 'notifications' ? (
+        <NotificationCentre notices={notices} exams={exams} onRefreshData={onRefreshData} />
+      ) : (
       <form onSubmit={handleSave} className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs space-y-5">
         <div className="flex items-center gap-2.5 border-b border-slate-100 pb-4">
           <div className="rounded-xl bg-indigo-50 p-2 text-indigo-600">
@@ -177,6 +218,7 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
           </button>
         </div>
       </form>
+      )}
     </div>
   );
 }

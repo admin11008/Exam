@@ -51,6 +51,7 @@ import { NoticeDetailView } from './components/NoticeDetailView';
 import { ParticipantsManager } from './components/ParticipantsManager';
 import { ScoreboardView } from './components/ScoreboardView';
 import { SettingsView } from './components/SettingsView';
+import { PushHeaderButton, PushPermissionBanner } from './components/PushPermissionBanner';
 import { UserAuthModal } from './components/UserAuthModal';
 import { WelcomeLiveModal } from './components/WelcomeLiveModal';
 import { ZionBadge } from './components/Badge';
@@ -1141,6 +1142,8 @@ export function App() {
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2">
+            <PushHeaderButton zion={currentUser?.zion} />
+
             {!isStandalone && (
               <button
                 type="button"
@@ -1221,6 +1224,7 @@ export function App() {
 
       {/* Main Content */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 pb-24 lg:pb-8">
+        {!runningExamId && <PushPermissionBanner zion={currentUser?.zion} />}
         {examStartedAlert && runningExamId !== examStartedAlert.id && (
           <div className="mb-4 rounded-2xl border border-emerald-300 bg-emerald-50 px-4 py-3 shadow-sm flex flex-wrap items-center justify-between gap-3 animate-pulse">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -1483,7 +1487,13 @@ export function App() {
             onRefresh={loadAll}
           />
         ) : tab === 'settings' && isSuperAdmin ? (
-          <SettingsView settings={settings} onUpdated={(s) => setSettings(s)} />
+          <SettingsView
+            settings={settings}
+            onUpdated={(s) => setSettings(s)}
+            notices={notices}
+            exams={exams}
+            onRefreshData={loadAll}
+          />
         ) : null}
       </main>
 

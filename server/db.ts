@@ -293,6 +293,39 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_reaction_votes_voter ON reaction_votes(voterKey);
   CREATE INDEX IF NOT EXISTS idx_exam_live_links_exam ON exam_live_links(examId);
   CREATE INDEX IF NOT EXISTS idx_exam_live_links_exam_token ON exam_live_links(examId, token);
+
+  CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id TEXT PRIMARY KEY,
+    endpoint TEXT NOT NULL UNIQUE,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    userAgent TEXT DEFAULT '',
+    deviceLabel TEXT DEFAULT '',
+    userId TEXT DEFAULT '',
+    zion TEXT DEFAULT '',
+    visitorId TEXT DEFAULT '',
+    active INTEGER NOT NULL DEFAULT 1,
+    createdAt TEXT NOT NULL,
+    updatedAt TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS push_logs (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '',
+    url TEXT NOT NULL DEFAULT '/',
+    sourceType TEXT NOT NULL DEFAULT 'custom',
+    itemIdsJson TEXT NOT NULL DEFAULT '[]',
+    sentCount INTEGER NOT NULL DEFAULT 0,
+    failedCount INTEGER NOT NULL DEFAULT 0,
+    removedCount INTEGER NOT NULL DEFAULT 0,
+    totalDevices INTEGER NOT NULL DEFAULT 0,
+    triggeredBy TEXT NOT NULL DEFAULT 'manual',
+    createdAt TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_push_subscriptions_active ON push_subscriptions(active, updatedAt DESC);
+  CREATE INDEX IF NOT EXISTS idx_push_logs_created ON push_logs(createdAt DESC);
 `);
 
 function ensureColumn(table: string, column: string, definition: string) {

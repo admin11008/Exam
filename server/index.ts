@@ -29,6 +29,18 @@ import {
   type StaffTokenPayload,
 } from './db.js';
 import { renderNoticeOgImage } from './noticeOgImage.js';
+import {
+  clearPushLogs,
+  ensureVapidConfigured,
+  getPushAdminStatus,
+  getPushAutoSend,
+  getPushPublicKey,
+  removePushSubscriptionByEndpoint,
+  removePushSubscriptionById,
+  savePushSubscription,
+  sendPushToAll,
+  setPushAutoSend,
+} from './webPush.js';
 import type {
   Exam,
   ExamLiveLink,
@@ -2795,14 +2807,35 @@ app.post('/api/exams', requireAdmin, (req, res) => {
     unknown
   >[];
   const savedQuestions = qRows.map((qr) => rowToQuestion(qr, false));
-  broadcastLiveUpdate('exams');
-  res.status(201).json({
+  const createdExam = {
     ...rowToExam(created),
     questions: savedQuestions,
     questionCount: savedQuestions.length,
     totalPoints: savedQuestions.reduce((s, q) => s + q.points, 0),
     submissionCount: 0,
-  });
+  };
+  broadcastLiveUpdate('exams');
+
+  const shouldAutoPush =
+    createdExam.status === 'published' &&
+    body.sendNotification !== false &&
+    (body.sendNotification === true || getPushAutoSend());
+  if (shouldAutoPush) {
+    void sendPushToAll({
+      title: `New Exam: ${createdExam.title}`,
+      body:
+        createdExam.subtitle ||
+        createdExam.note ||
+        `Starts ${createdExam.startDateTime.replace('T', ' ')} · ${createdExam.questionCount} questions`,
+      url: `/?exam=${encodeURIComponent(createdExam.id)}`,
+      tag: `exam-${createdExam.id}`,
+      sourceType: 'exam',
+      itemIds: [createdExam.id],
+      triggeredBy: 'auto',
+    }).catch((err) => console.error('[WebPush] Auto-send exam failed:', err));
+  }
+
+  res.status(201).json(createdExam);
 });
 
 app.put('/api/exams/:id', requireAdmin, (req, res) => {
@@ -3917,6 +3950,24 @@ app.post('/api/notices', requireAdmin, (req, res) => {
   );
 
   broadcastLiveUpdate('notices');
+
+  const reqSendNotif = req.body?.sendNotification;
+  const shouldAutoPushNotice =
+    notice.active &&
+    reqSendNotif !== false &&
+    (reqSendNotif === true || getPushAutoSend());
+  if (shouldAutoPushNotice) {
+    void sendPushToAll({
+      title: notice.priority === 'important' ? `Important: ${notice.title}` : notice.title,
+      body: notice.message || 'Tap to read the full notice.',
+      url: `/?notice=${encodeURIComponent(notice.id)}`,
+      tag: `notice-${notice.id}`,
+      sourceType: 'notice',
+      itemIds: [notice.id],
+      triggeredBy: 'auto',
+    }).catch((err) => console.error('[WebPush] Auto-send notice failed:', err));
+  }
+
   res.status(201).json(notice);
 });
 
@@ -3966,6 +4017,250 @@ app.delete('/api/notices/:id', requireAdmin, (req, res) => {
   db.prepare('DELETE FROM notices WHERE id = ?').run(req.params.id);
   broadcastLiveUpdate('notices');
   res.json({ deleted: true });
+});
+
+// --- Free Web Push (VAPID) Notifications ---
+
+app.get('/api/push/public-key', (_req, res) => {
+  try {
+    res.json({
+      publicKey: getPushPublicKey(),
+      autoSend: getPushAutoSend(),
+    });
+  } catch (err) {
+    console.error('[WebPush] Failed to load VAPID public key:', err);
+    res.status(500).json({ error: 'Web Push is not configured' });
+  }
+});
+
+app.post('/api/push/subscribe', (req, res) => {
+  try {
+    const subscription = req.body?.subscription ?? req.body;
+    const endpoint = String(subscription?.endpoint ?? '').trim();
+    const p256dh = String(subscription?.keys?.p256dh ?? '').trim();
+    const auth = String(subscription?.keys?.auth ?? '').trim();
+    if (!endpoint || !p256dh || !auth) {
+      res.status(400).json({ error: 'Invalid push subscription object' });
+      return;
+    }
+
+    let userId = String(req.body?.userId ?? '').trim();
+    let zion = String(req.body?.zion ?? '').trim();
+    const userToken = String(req.headers['x-user-token'] ?? '').trim();
+    if (userToken) {
+      const verified = verifyUserToken(userToken);
+      if (verified) {
+        userId = verified.userId;
+        const uRow = db.prepare('SELECT zion FROM users WHERE id = ?').get(verified.userId) as
+          | { zion?: string }
+          | undefined;
+        if (uRow?.zion) zion = uRow.zion;
+      }
+    }
+
+    const saved = savePushSubscription({
+      endpoint,
+      keys: { p256dh, auth },
+      userAgent: String(req.headers['user-agent'] ?? ''),
+      deviceLabel: String(req.body?.deviceLabel ?? '').trim(),
+      userId,
+      zion,
+      visitorId: String(req.body?.visitorId ?? '').trim(),
+    });
+    res.status(saved.isNew ? 201 : 200).json({ ok: true, id: saved.id, isNew: saved.isNew });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to save subscription' });
+  }
+});
+
+app.post('/api/push/unsubscribe', (req, res) => {
+  const endpoint = String(req.body?.endpoint ?? '').trim();
+  if (!endpoint) {
+    res.status(400).json({ error: 'Endpoint is required' });
+    return;
+  }
+  const removed = removePushSubscriptionByEndpoint(endpoint);
+  res.json({ ok: true, removed });
+});
+
+app.get('/api/push/admin/status', requireAdmin, (_req, res) => {
+  try {
+    res.json(getPushAdminStatus());
+  } catch (err) {
+    console.error('[WebPush] Status error:', err);
+    res.status(500).json({ error: 'Failed to load notification status' });
+  }
+});
+
+app.put('/api/push/admin/settings', requireAdmin, (req, res) => {
+  const autoSend = Boolean(req.body?.autoSend);
+  const updated = setPushAutoSend(autoSend);
+  res.json({ ok: true, autoSend: updated });
+});
+
+app.post('/api/push/admin/send', requireAdmin, async (req, res) => {
+  try {
+    ensureVapidConfigured();
+    const mode = req.body?.mode === 'items' ? 'items' : 'custom';
+
+    if (mode === 'items') {
+      const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
+      if (rawItems.length === 0) {
+        res.status(400).json({ error: 'Select at least one notice or exam to push.' });
+        return;
+      }
+
+      const resolved: Array<{ type: 'notice' | 'exam'; id: string; title: string; body: string; url: string }> = [];
+      for (const raw of rawItems) {
+        const type = raw?.type === 'exam' ? 'exam' : 'notice';
+        const id = String(raw?.id ?? '').trim();
+        if (!id) continue;
+        if (type === 'notice') {
+          const row = db.prepare('SELECT id, title, message, priority FROM notices WHERE id = ?').get(id) as
+            | { id: string; title: string; message: string; priority: string }
+            | undefined;
+          if (row) {
+            resolved.push({
+              type: 'notice',
+              id: row.id,
+              title: row.priority === 'important' ? `Important: ${row.title}` : row.title,
+              body: row.message || 'Tap to read the full notice.',
+              url: `/?notice=${encodeURIComponent(row.id)}`,
+            });
+          }
+        } else {
+          const row = db.prepare('SELECT id, title, subtitle, note, startDateTime FROM exams WHERE id = ?').get(id) as
+            | { id: string; title: string; subtitle: string; note: string; startDateTime: string }
+            | undefined;
+          if (row) {
+            resolved.push({
+              type: 'exam',
+              id: row.id,
+              title: `Exam: ${row.title}`,
+              body: row.subtitle || row.note || `Starts ${String(row.startDateTime || '').replace('T', ' ')}`,
+              url: `/?exam=${encodeURIComponent(row.id)}`,
+            });
+          }
+        }
+      }
+
+      if (resolved.length === 0) {
+        res.status(404).json({ error: 'Selected items were not found.' });
+        return;
+      }
+
+      const title =
+        resolved.length === 1
+          ? resolved[0].title
+          : `${resolved.length} New Updates on Exam Portal`;
+      const body =
+        resolved.length === 1
+          ? resolved[0].body
+          : resolved.map((it) => it.title.replace(/^(Important|Exam):\s*/i, '')).join(' • ');
+      const url = resolved.length === 1 ? resolved[0].url : '/';
+      const sourceType = resolved.length === 1 ? resolved[0].type : 'batch';
+
+      const log = await sendPushToAll({
+        title,
+        body,
+        url,
+        tag: resolved.length === 1 ? `${resolved[0].type}-${resolved[0].id}` : `batch-${Date.now()}`,
+        sourceType,
+        itemIds: resolved.map((r) => r.id),
+        triggeredBy: 'manual',
+      });
+
+      res.json({
+        ok: true,
+        sentCount: log.sentCount,
+        failedCount: log.failedCount,
+        removedCount: log.removedCount,
+        totalDevices: log.totalDevices,
+        log,
+      });
+      return;
+    }
+
+    // Custom notice / direct push
+    const title = String(req.body?.title ?? '').trim();
+    const message = String(req.body?.message ?? '').trim();
+    const saveAsNotice = Boolean(req.body?.saveAsNotice);
+    const priority = req.body?.priority === 'important' ? 'important' : 'normal';
+    const zion = String(req.body?.zion ?? 'ALL').trim() || 'ALL';
+
+    if (!title) {
+      res.status(400).json({ error: 'Notification title is required.' });
+      return;
+    }
+
+    let savedNotice: ExamNotice | undefined;
+    let url = '/';
+    let itemIds: string[] = [];
+
+    if (saveAsNotice) {
+      const now = new Date().toISOString();
+      savedNotice = {
+        id: crypto.randomUUID(),
+        title,
+        message,
+        examDateTime: '',
+        zion,
+        priority,
+        active: true,
+        createdAt: now,
+        updatedAt: now,
+      };
+      db.prepare(
+        'INSERT INTO notices (id, title, message, examDateTime, zion, priority, active, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      ).run(
+        savedNotice.id,
+        savedNotice.title,
+        savedNotice.message,
+        '',
+        savedNotice.zion,
+        savedNotice.priority,
+        1,
+        savedNotice.createdAt,
+        savedNotice.updatedAt
+      );
+      broadcastLiveUpdate('notices');
+      url = `/?notice=${encodeURIComponent(savedNotice.id)}`;
+      itemIds = [savedNotice.id];
+    }
+
+    const log = await sendPushToAll({
+      title: priority === 'important' ? `Important: ${title}` : title,
+      body: message || 'Tap to open Exam Portal.',
+      url,
+      tag: savedNotice ? `notice-${savedNotice.id}` : `custom-${Date.now()}`,
+      sourceType: savedNotice ? 'notice' : 'custom',
+      itemIds,
+      triggeredBy: 'manual',
+    });
+
+    res.json({
+      ok: true,
+      sentCount: log.sentCount,
+      failedCount: log.failedCount,
+      removedCount: log.removedCount,
+      totalDevices: log.totalDevices,
+      savedNotice,
+      log,
+    });
+  } catch (err) {
+    console.error('[WebPush] Send error:', err);
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to send push notification' });
+  }
+});
+
+app.delete('/api/push/admin/subscriptions/:id', requireAdmin, (req, res) => {
+  const removed = removePushSubscriptionById(String(req.params.id));
+  res.json({ ok: true, removed });
+});
+
+app.delete('/api/push/admin/logs', requireAdmin, (_req, res) => {
+  clearPushLogs();
+  res.json({ ok: true });
 });
 
 // --- Emoji Reactions (Unlimited for exam/notice, One-vote-per-person for participant/score) ---

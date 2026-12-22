@@ -296,3 +296,51 @@ export interface UserVoteState {
 }
 
 export type UserVoteMap = Record<string, UserVoteState>;
+
+export type PushSourceType = 'notice' | 'exam' | 'custom' | 'batch';
+export type PushTriggerType = 'manual' | 'auto';
+
+export interface PushSubscriptionSummary {
+  id: string;
+  deviceLabel: string;
+  zion?: string;
+  userId?: string;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PushLogEntry {
+  id: string;
+  title: string;
+  body: string;
+  url: string;
+  sourceType: PushSourceType;
+  itemIds: string[];
+  sentCount: number;
+  failedCount: number;
+  removedCount: number;
+  totalDevices: number;
+  triggeredBy: PushTriggerType;
+  createdAt: string;
+}
+
+export interface PushAdminStatus {
+  configured: boolean;
+  publicKey: string;
+  autoSend: boolean;
+  deviceCount: number;
+  totalSentCount: number;
+  subscriptions: PushSubscriptionSummary[];
+  logs: PushLogEntry[];
+}
+
+export interface PushSendResult {
+  ok: boolean;
+  sentCount: number;
+  failedCount: number;
+  removedCount: number;
+  totalDevices: number;
+  savedNotice?: ExamNotice;
+  log: PushLogEntry;
+}

@@ -7,6 +7,8 @@ import type {
   Management,
   OldStatusEntry,
   Participant,
+  PushAdminStatus,
+  PushSendResult,
   ReactionCounts,
   ReactionMap,
   ReactionTargetType,
@@ -513,6 +515,55 @@ export const api = {
   updateNotice: (id: string, payload: Partial<ExamNotice>) =>
     request<ExamNotice>(`/api/notices/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
   deleteNotice: (id: string) => request<{ deleted: boolean }>(`/api/notices/${id}`, { method: 'DELETE' }),
+
+  // Web Push (VAPID) notifications
+  getPushPublicKey: () => request<{ publicKey: string; autoSend: boolean }>('/api/push/public-key'),
+  subscribePush: (payload: {
+    subscription: PushSubscriptionJSON;
+    deviceLabel?: string;
+    zion?: string;
+    visitorId?: string;
+  }) =>
+    request<{ ok: boolean; id: string; isNew: boolean }>('/api/push/subscribe', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  unsubscribePush: (endpoint: string) =>
+    request<{ ok: boolean; removed: boolean }>('/api/push/unsubscribe', {
+      method: 'POST',
+      body: JSON.stringify({ endpoint }),
+    }),
+  getPushAdminStatus: () => request<PushAdminStatus>('/api/push/admin/status'),
+  updatePushSettings: (autoSend: boolean) =>
+    request<{ ok: boolean; autoSend: boolean }>('/api/push/admin/settings', {
+      method: 'PUT',
+      body: JSON.stringify({ autoSend }),
+    }),
+  sendPushNotification: (
+    payload:
+      | {
+          mode: 'custom';
+          title: string;
+          message: string;
+          priority?: 'normal' | 'important';
+          saveAsNotice?: boolean;
+          zion?: string;
+        }
+      | {
+          mode: 'items';
+          items: Array<{ type: 'notice' | 'exam'; id: string }>;
+        }
+  ) =>
+    request<PushSendResult>('/api/push/admin/send', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      timeoutMs: 60000,
+    }),
+  deletePushSubscription: (id: string) =>
+    request<{ ok: boolean; removed: boolean }>(`/api/push/admin/subscriptions/${id}`, {
+      method: 'DELETE',
+    }),
+  clearPushLogs: () => request<{ ok: boolean }>('/api/push/admin/logs', { method: 'DELETE' }),
 
   getReactionsWithVotes: () =>
     request<{ counts: ReactionMap; myVotes: UserVoteMap }>(
