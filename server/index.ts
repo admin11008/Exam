@@ -662,7 +662,7 @@ app.get('/api/managements', (req, res) => {
   const rows = db
     .prepare(
       `SELECT m.*,
-        (SELECT COUNT(*) FROM participants p WHERE p.managementId = m.id) AS memberCount,
+        (SELECT COUNT(*) FROM participants p WHERE p.managementId = m.id AND p.userId IS NOT NULL AND p.userId != '') AS memberCount,
         (SELECT COUNT(*) FROM hosts h WHERE h.managementId = m.id) AS hostCount
        FROM managements m
        ORDER BY m.isDefault DESC, m.createdAt ASC`
@@ -2103,7 +2103,7 @@ app.get('/api/participants', (req, res) => {
     if (!cache.participantsActive) {
       const scoreMap = buildScoreMap();
       const rows = db
-        .prepare("SELECT * FROM participants WHERE active = 1 AND approvalStatus = 'approved' ORDER BY fullName COLLATE NOCASE ASC")
+        .prepare("SELECT * FROM participants WHERE active = 1 AND approvalStatus = 'approved' AND userId IS NOT NULL AND userId != '' ORDER BY fullName COLLATE NOCASE ASC")
         .all() as Record<string, unknown>[];
       cache.participantsActive = rows.map((r) => {
         const p = rowToParticipant(r);
@@ -2120,7 +2120,9 @@ app.get('/api/participants', (req, res) => {
   } else {
     if (!cache.participantsAll) {
       const scoreMap = buildScoreMap();
-      const rows = db.prepare('SELECT * FROM participants ORDER BY fullName COLLATE NOCASE ASC').all() as Record<string, unknown>[];
+      const rows = db
+        .prepare("SELECT * FROM participants WHERE ((userId IS NOT NULL AND userId != '') OR approvalStatus = 'pending') ORDER BY fullName COLLATE NOCASE ASC")
+        .all() as Record<string, unknown>[];
       cache.participantsAll = rows.map((r) => {
         const p = rowToParticipant(r);
         const st = scoreMap.get(p.id);
