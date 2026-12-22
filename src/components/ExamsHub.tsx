@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calendar,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Clock,
@@ -44,6 +45,7 @@ interface ExamsHubProps {
   reactions: ReactionMap;
   onReact: (targetType: ReactionTargetType, targetId: string, kind: 'heart' | 'thumbsUp') => void;
   isAdmin: boolean;
+  completedExamIds?: Set<string>;
   onCreateNew: () => void;
   onEditExam: (exam: Exam) => void;
   onDeleteExam: (exam: Exam) => void;
@@ -98,6 +100,7 @@ export function ExamsHub({
   reactions,
   onReact,
   isAdmin,
+  completedExamIds,
   onCreateNew,
   onEditExam,
   onDeleteExam,
@@ -527,14 +530,21 @@ export function ExamsHub({
                                           </button>
                                         )}
                                         {(st !== 'ended' || isAdmin) && (
-                                          <button
-                                            type="button"
-                                            onClick={() => onTakeExam(exam)}
-                                            className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 cursor-pointer"
-                                          >
-                                            <Play className="h-3 w-3" />
-                                            {st === 'live' ? 'Start' : isAdmin ? 'Preview' : 'Open'}
-                                          </button>
+                                          !isAdmin && completedExamIds?.has(exam.id) ? (
+                                            <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-100 px-2.5 py-1.5 text-xs font-semibold text-emerald-800">
+                                              <CheckCircle2 className="h-3 w-3" />
+                                              Completed
+                                            </span>
+                                          ) : (
+                                            <button
+                                              type="button"
+                                              onClick={() => onTakeExam(exam)}
+                                              className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 cursor-pointer"
+                                            >
+                                              <Play className="h-3 w-3" />
+                                              {st === 'live' ? 'Start' : isAdmin ? 'Preview' : 'Open'}
+                                            </button>
+                                          )
                                         )}
                                         <button
                                           type="button"
@@ -682,14 +692,21 @@ export function ExamsHub({
                                   </button>
                                 )}
                                 {(st !== 'ended' || isAdmin) && (
-                                  <button
-                                    type="button"
-                                    onClick={() => onTakeExam(exam)}
-                                    className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 cursor-pointer"
-                                  >
-                                    <Play className="h-3.5 w-3.5" />
-                                    {st === 'live' ? 'Take Exam' : isAdmin ? 'Preview' : 'Open'}
-                                  </button>
+                                  !isAdmin && completedExamIds?.has(exam.id) ? (
+                                    <span className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-100 px-4 py-2 text-xs font-semibold text-emerald-800">
+                                      <CheckCircle2 className="h-3.5 w-3.5" />
+                                      Completed
+                                    </span>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => onTakeExam(exam)}
+                                      className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 cursor-pointer"
+                                    >
+                                      <Play className="h-3.5 w-3.5" />
+                                      {st === 'live' ? 'Take Exam' : isAdmin ? 'Preview' : 'Open'}
+                                    </button>
+                                  )
                                 )}
                               </div>
                             </div>
@@ -833,14 +850,21 @@ export function ExamsHub({
                                     </button>
                                   )}
                                   {(st !== 'ended' || isAdmin) && (
-                                    <button
-                                      type="button"
-                                      onClick={() => onTakeExam(exam)}
-                                      className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700 cursor-pointer"
-                                    >
-                                      <Play className="h-3.5 w-3.5" />
-                                      {st === 'live' ? 'Take Exam' : isAdmin ? 'Preview' : 'View'}
-                                    </button>
+                                    !isAdmin && completedExamIds?.has(exam.id) ? (
+                                      <span className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-100 px-3.5 py-1.5 text-xs font-semibold text-emerald-800">
+                                        <CheckCircle2 className="h-3.5 w-3.5" />
+                                        Completed
+                                      </span>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => onTakeExam(exam)}
+                                        className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700 cursor-pointer"
+                                      >
+                                        <Play className="h-3.5 w-3.5" />
+                                        {st === 'live' ? 'Take Exam' : isAdmin ? 'Preview' : 'View'}
+                                      </button>
+                                    )
                                   )}
                                 </div>
                               </div>

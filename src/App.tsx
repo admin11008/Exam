@@ -154,6 +154,34 @@ export function App() {
   const [runningExamLiveToken, setRunningExamLiveToken] = useState<string | null>(null);
   const [runnerParticipantId, setRunnerParticipantId] = useState<string | null>(null);
   const [completedSessionExamIds, setCompletedSessionExamIds] = useState<string[]>([]);
+  const [userSubmittedExamIds, setUserSubmittedExamIds] = useState<string[]>([]);
+
+  const completedExamIds = useMemo(() => {
+    const set = new Set<string>(completedSessionExamIds);
+    userSubmittedExamIds.forEach((id) => set.add(id));
+    return set;
+  }, [completedSessionExamIds, userSubmittedExamIds]);
+
+  const refreshUserCompletedExams = useCallback(async (participantId?: string) => {
+    if (!participantId) {
+      setUserSubmittedExamIds([]);
+      return;
+    }
+    try {
+      const subs = await api.getSubmissions({ participantId });
+      setUserSubmittedExamIds(Array.from(new Set(subs.map((s) => s.examId))));
+    } catch {
+      // ignore transient error
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isAdmin || !currentUser?.participantId) {
+      setUserSubmittedExamIds([]);
+      return;
+    }
+    void refreshUserCompletedExams(currentUser.participantId);
+  }, [isAdmin, currentUser?.participantId, exams.length, refreshUserCompletedExams]);
 
   // Admin pending member approval popup
   const [approvalModalOpen, setApprovalModalOpen] = useState(false);
@@ -1439,6 +1467,7 @@ export function App() {
             reactions={reactions}
             onReact={handleReact}
             isAdmin={isAdmin}
+            completedExamIds={completedExamIds}
             onCreateNew={handleOpenNewExam}
             onEditExam={handleEditExam}
             onDeleteExam={handleDeleteExam}
@@ -1836,6 +1865,7 @@ export function App() {
             notices={notices}
             exams={exams}
             reactions={reactions}
+            completedExamIds={completedExamIds}
             onReact={handleReact}
             onOpenNotice={(notice) => setViewingNoticeId(notice.id)}
             onOpenExam={handleTakeExam}

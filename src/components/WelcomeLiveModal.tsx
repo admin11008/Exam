@@ -3,6 +3,7 @@ import {
   ArrowRight,
   Bell,
   Calendar,
+  CheckCircle2,
   Clock,
   FileText,
   Megaphone,
@@ -21,6 +22,7 @@ interface WelcomeLiveModalProps {
   notices: ExamNotice[];
   exams: Exam[];
   reactions: ReactionMap;
+  completedExamIds?: Set<string>;
   onReact: (targetType: ReactionTargetType, targetId: string, kind: 'heart' | 'thumbsUp') => void;
   onOpenNotice: (notice: ExamNotice) => void;
   onOpenExam: (exam: Exam) => void;
@@ -33,6 +35,7 @@ export function WelcomeLiveModal({
   notices,
   exams,
   reactions,
+  completedExamIds,
   onReact,
   onOpenNotice,
   onOpenExam,
@@ -144,19 +147,31 @@ export function WelcomeLiveModal({
               <div className="space-y-2.5">
                 {liveAndUpcomingExams.map((exam, idx) => {
                   const st = getExamWindowState(exam, new Date(nowMs));
+                  const isCompleted = Boolean(completedExamIds?.has(exam.id));
                   const startsIn = st === 'upcoming' ? formatTargetCountdown(exam.startDateTime, nowMs) : null;
-                  const endsIn = st === 'live' ? formatTargetCountdown(exam.endDateTime, nowMs) : null;
+                  const endsIn = st === 'live' && !isCompleted ? formatTargetCountdown(exam.endDateTime, nowMs) : null;
                   return (
                     <div
                       key={exam.id}
                       style={{ animationDelay: `${idx * 65}ms` }}
-                      className={`rounded-2xl border bg-white p-3.5 sm:p-4 shadow-2xs space-y-2.5 animate-slide-card transition hover:shadow-sm ${
-                        st === 'live' ? 'border-emerald-300 ring-1 ring-emerald-200' : 'border-slate-200'
+                      className={`rounded-2xl border p-3.5 sm:p-4 shadow-2xs space-y-2.5 animate-slide-card transition hover:shadow-sm ${
+                        isCompleted
+                          ? 'border-emerald-200/80 bg-emerald-50/40'
+                          : st === 'live'
+                          ? 'border-emerald-300 bg-white ring-1 ring-emerald-200'
+                          : 'border-slate-200 bg-white'
                       }`}
                     >
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <ExamStateBadge state={st} />
+                          {isCompleted ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              Completed
+                            </span>
+                          ) : (
+                            <ExamStateBadge state={st} />
+                          )}
                           {startsIn && (
                             <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-bold text-indigo-700 font-mono-num">
                               <Clock className="h-3 w-3" />
@@ -176,7 +191,9 @@ export function WelcomeLiveModal({
                       </div>
 
                       <div>
-                        <h3 className="text-sm sm:text-base font-extrabold text-slate-900">{exam.title}</h3>
+                        <h3 className={`text-sm sm:text-base font-extrabold ${isCompleted ? 'text-slate-700' : 'text-slate-900'}`}>
+                          {exam.title}
+                        </h3>
                       </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
@@ -194,21 +211,28 @@ export function WelcomeLiveModal({
                           </span>
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onClose();
-                            onOpenExam(exam);
-                          }}
-                          className={`inline-flex items-center gap-1 rounded-xl px-3.5 py-1.5 text-xs font-bold text-white shadow-xs cursor-pointer ${
-                            st === 'live'
-                              ? 'bg-emerald-600 hover:bg-emerald-700'
-                              : 'bg-indigo-600 hover:bg-indigo-700'
-                          }`}
-                        >
-                          <Play className="h-3 w-3" />
-                          {st === 'live' ? 'Take Exam' : 'Open'}
-                        </button>
+                        {isCompleted ? (
+                          <span className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-100 px-3.5 py-1.5 text-xs font-bold text-emerald-800">
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            Completed
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClose();
+                              onOpenExam(exam);
+                            }}
+                            className={`inline-flex items-center gap-1 rounded-xl px-3.5 py-1.5 text-xs font-bold text-white shadow-xs cursor-pointer ${
+                              st === 'live'
+                                ? 'bg-emerald-600 hover:bg-emerald-700'
+                                : 'bg-indigo-600 hover:bg-indigo-700'
+                            }`}
+                          >
+                            <Play className="h-3 w-3" />
+                            {st === 'live' ? 'Take Exam' : 'Open'}
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
