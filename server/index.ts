@@ -2519,11 +2519,34 @@ app.put('/api/participants/:id', requireStaff, (req, res) => {
   }
 
   const dup = db
-    .prepare('SELECT id FROM participants WHERE fullName = ? COLLATE NOCASE AND id != ?')
-    .get(fullName, req.params.id);
+    .prepare('SELECT id, fullName, userId, memberCode FROM participants WHERE fullName = ? COLLATE NOCASE AND id != ?')
+    .get(fullName, req.params.id) as
+    | { id: string; fullName: string; userId?: string; memberCode?: string }
+    | undefined;
   if (dup) {
-    res.status(409).json({ error: `Another participant named "${fullName}" already exists` });
-    return;
+    const dupLinkedUser = dup.userId ? String(dup.userId).trim() : '';
+    const isEditingJoined = Boolean(existing.userId && String(existing.userId).trim());
+    if (isEditingJoined && !dupLinkedUser) {
+      // Rename the hidden unlinked Old Status record so the active joined member can use the clean name
+      // (keeps all Old Status marks & ID intact inside Managements -> Old Status!)
+      let archivedName = `${dup.fullName} (Old Status)`;
+      let suffix = 2;
+      while (
+        db
+          .prepare('SELECT id FROM participants WHERE fullName = ? COLLATE NOCASE AND id != ?')
+          .get(archivedName, dup.id)
+      ) {
+        archivedName = `${dup.fullName} (Old Status ${suffix++})`;
+      }
+      db.prepare('UPDATE participants SET fullName = ? WHERE id = ?').run(archivedName, dup.id);
+    } else {
+      res.status(409).json({
+        error: dupLinkedUser
+          ? `Another joined member named "${fullName}" already exists`
+          : `An Old Status record named "${fullName}" already exists`,
+      });
+      return;
+    }
   }
 
   ensureZionExists(zion);
