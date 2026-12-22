@@ -4,6 +4,7 @@ import compression from 'compression';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs';
+import { RESTORE_OLD_STATUS_DATA } from './restoreOldStatusData.js';
 import {
   DATA_DIR,
   DEFAULT_MANAGEMENT_ID,
@@ -1006,6 +1007,102 @@ function attachUserToManagement(userId: string, managementId: string): { user: U
     }
   } catch (err) {
     console.error('[Migration] revertAutoLinkedOldStatusOnce error:', err);
+  }
+})();
+
+// One-time restore: bring back accidentally deleted Old Status records (DuddukuruHaritha, Kuncham Maruthi)
+(function restoreHarithaMaruthiOnce() {
+  const FLAG_KEY = 'restored_haritha_maruthi_v1';
+  try {
+    const done = db.prepare('SELECT value FROM settings WHERE key = ?').get(FLAG_KEY) as
+      | { value?: string }
+      | undefined;
+    if (done?.value === '1') return;
+
+    let restoredParticipants = 0;
+    let restoredSubmissions = 0;
+    withWriteTransaction(() => {
+      for (const p of RESTORE_OLD_STATUS_DATA.participants) {
+        const existsById = db.prepare('SELECT id FROM participants WHERE id = ?').get(p.id);
+        if (existsById) continue;
+
+        let targetName: string = p.fullName;
+        const nameTaken = db
+          .prepare('SELECT id FROM participants WHERE fullName = ? COLLATE NOCASE')
+          .get(targetName);
+        if (nameTaken) {
+          targetName = `${p.fullName} (Old Status)`;
+        }
+        const suffixedTaken = db
+          .prepare('SELECT id FROM participants WHERE fullName = ? COLLATE NOCASE')
+          .get(targetName);
+        if (suffixedTaken) {
+          targetName = `${p.fullName} (Old-${p.memberCode})`;
+        }
+
+        db.prepare(
+          `INSERT INTO participants (id, fullName, zion, branch, memberCode, phone, managementId, userId, active, approvalStatus, appliedViaLink, createdAt)
+           VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?)`
+        ).run(
+          p.id,
+          targetName,
+          p.zion,
+          '',
+          p.memberCode || '',
+          p.phone || '',
+          DEFAULT_MANAGEMENT_ID,
+          p.active,
+          p.approvalStatus || 'approved',
+          p.appliedViaLink,
+          p.createdAt
+        );
+        restoredParticipants += 1;
+      }
+
+      const insertSub = db.prepare(
+        `INSERT OR IGNORE INTO submissions (
+          id, examId, participantId, participantName, zion, managementId,
+          answersJson, score, maxScore, percentage, passed,
+          correctCount, totalQuestions, startedAt, submittedAt, durationSeconds
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      for (const s of RESTORE_OLD_STATUS_DATA.submissions) {
+        const examExists = db.prepare('SELECT id FROM exams WHERE id = ?').get(s.examId);
+        const partRow = db.prepare('SELECT fullName FROM participants WHERE id = ?').get(s.participantId) as
+          | { fullName?: string }
+          | undefined;
+        if (!examExists || !partRow) continue;
+        insertSub.run(
+          s.id,
+          s.examId,
+          s.participantId,
+          partRow.fullName || s.participantName,
+          s.zion,
+          DEFAULT_MANAGEMENT_ID,
+          s.answersJson,
+          s.score,
+          s.maxScore,
+          s.percentage,
+          s.passed,
+          s.correctCount,
+          s.totalQuestions,
+          s.startedAt,
+          s.submittedAt,
+          s.durationSeconds
+        );
+        restoredSubmissions += 1;
+      }
+
+      db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(FLAG_KEY, '1');
+    });
+
+    invalidateCacheForScope('participants');
+    invalidateCacheForScope('submissions');
+    console.log(
+      `[Migration] Restored ${restoredParticipants} Old Status participant(s) and ${restoredSubmissions} submission(s).`
+    );
+  } catch (err) {
+    console.error('[Migration] restoreHarithaMaruthiOnce error:', err);
   }
 })();
 
