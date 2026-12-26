@@ -448,11 +448,11 @@ export function ExamNoticesSection({
                             <button
                               type="button"
                               onClick={() => onOpenNotice?.(n)}
-                              className="text-left text-sm font-bold text-slate-900 hover:text-indigo-700 cursor-pointer"
+                              className="text-left text-[15px] font-extrabold text-slate-900 hover:text-indigo-700 cursor-pointer"
                             >
                               {n.title}
                             </button>
-                            {n.message && <RichContent html={n.message} className="text-xs text-slate-600 mt-1.5" />}
+                            {n.message && <RichContent html={n.message} className="text-sm font-medium text-slate-900 mt-1.5" />}
                           </div>
 
                           <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5">
