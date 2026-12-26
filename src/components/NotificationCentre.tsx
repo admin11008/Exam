@@ -23,6 +23,7 @@ import {
 import type { Exam, ExamNotice, PushAdminStatus } from '../../shared/types';
 import { api } from '../lib/api';
 import { formatDateTime } from '../lib/format';
+import { RoyalDateTimePicker } from './RoyalDateTimePicker';
 import {
   getActivePushSubscription,
   getNotificationPermission,
@@ -659,11 +660,14 @@ export function NotificationCentre({ notices, exams, onRefreshData }: Notificati
             <label className="text-xs font-semibold text-purple-900">
               Send at (Local Date & Time):
             </label>
-            <input
-              type="datetime-local"
+            <RoyalDateTimePicker
               value={customScheduleAt}
-              onChange={(e) => setCustomScheduleAt(e.target.value)}
-              className="rounded-lg border border-purple-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-purple-500 focus:outline-none"
+              onChange={setCustomScheduleAt}
+              mode="datetime"
+              allowClear
+              compact
+              className="min-w-[220px]"
+              placeholder="Pick Schedule Date & Time"
             />
             <span className="text-[11px] text-purple-700">
               Automatic push fires within ~20s of the chosen time (even when phones are locked).
@@ -746,26 +750,15 @@ export function NotificationCentre({ notices, exams, onRefreshData }: Notificati
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5">
-              <CalendarClock className="h-3.5 w-3.5 text-purple-600 shrink-0" />
-              <input
-                type="datetime-local"
-                value={itemsScheduleAt}
-                onChange={(e) => setItemsScheduleAt(e.target.value)}
-                title="Optional: pick a future date & time to schedule"
-                className="bg-transparent text-[11px] font-medium text-slate-700 focus:outline-none"
-              />
-              {itemsScheduleAt && (
-                <button
-                  type="button"
-                  onClick={() => setItemsScheduleAt('')}
-                  className="text-[10px] font-bold text-slate-400 hover:text-slate-700 cursor-pointer"
-                  title="Clear schedule time (send immediately)"
-                >
-                  ×
-                </button>
-              )}
-            </div>
+            <RoyalDateTimePicker
+              value={itemsScheduleAt}
+              onChange={setItemsScheduleAt}
+              mode="datetime"
+              allowClear
+              compact
+              className="min-w-[215px]"
+              placeholder="Optional: Schedule Date & Time"
+            />
             <button
               type="button"
               disabled={selectedKeys.size === 0 || sendingSelected}

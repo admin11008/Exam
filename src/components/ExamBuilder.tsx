@@ -20,6 +20,7 @@ import { api } from '../lib/api';
 import { toLocalDateTimeInput } from '../lib/format';
 import { stripHtmlToText } from '../lib/richText';
 import { RichTextEditor } from './RichTextEditor';
+import { RoyalDateTimePicker } from './RoyalDateTimePicker';
 
 interface ExamBuilderProps {
   initialExam?: Exam | null;
@@ -421,11 +422,11 @@ export function ExamBuilder({
                 <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1.5">
                   Exam Start Date and Time <span className="text-red-500">*</span>
                 </label>
-                <input
-                  type="datetime-local"
+                <RoyalDateTimePicker
                   value={startDateTime}
-                  onChange={(e) => setStartDateTime(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm font-medium text-slate-800 focus:border-indigo-500 focus:outline-none"
+                  onChange={setStartDateTime}
+                  mode="datetime"
+                  placeholder="Select Start Date & Time"
                 />
               </div>
 
@@ -433,11 +434,11 @@ export function ExamBuilder({
                 <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1.5">
                   End Date and Time <span className="text-red-500">*</span>
                 </label>
-                <input
-                  type="datetime-local"
+                <RoyalDateTimePicker
                   value={endDateTime}
-                  onChange={(e) => setEndDateTime(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm font-medium text-slate-800 focus:border-indigo-500 focus:outline-none"
+                  onChange={setEndDateTime}
+                  mode="datetime"
+                  placeholder="Select End Date & Time"
                 />
               </div>
 
@@ -454,11 +455,12 @@ export function ExamBuilder({
                     {resultDateTime ? 'Clear (Instant)' : 'Use End Time'}
                   </button>
                 </div>
-                <input
-                  type="datetime-local"
+                <RoyalDateTimePicker
                   value={resultDateTime}
-                  onChange={(e) => setResultDateTime(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm font-medium text-slate-800 focus:border-indigo-500 focus:outline-none"
+                  onChange={setResultDateTime}
+                  mode="datetime"
+                  allowClear
+                  placeholder="Instant (or pick release time)"
                 />
               </div>
             </div>

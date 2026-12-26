@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { RoyalDateTimePicker } from './RoyalDateTimePicker';
 import {
   Award,
   Calendar,
@@ -285,14 +286,15 @@ export function ScoreboardView({
 
             {/* Dynamic Filter Inputs */}
             {filterMode === 'date' && (
-              <input
-                type="date"
+              <RoyalDateTimePicker
                 value={dateVal}
-                onChange={(e) => {
+                onChange={(val) => {
                   userTouchedDateFilterRef.current = true;
-                  setDateVal(e.target.value);
+                  setDateVal(val);
                 }}
-                className="rounded-lg border border-indigo-300 bg-indigo-50/40 px-2.5 py-1.5 text-xs font-semibold text-slate-800"
+                mode="date"
+                compact
+                className="min-w-[165px]"
               />
             )}
             {filterMode === 'week' && (
@@ -319,25 +321,27 @@ export function ScoreboardView({
             )}
             {filterMode === 'range' && (
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-xs text-slate-500">From</span>
-                <input
-                  type="date"
+                <span className="text-xs font-semibold text-slate-600">From</span>
+                <RoyalDateTimePicker
                   value={fromDate}
-                  onChange={(e) => {
+                  onChange={(val) => {
                     userTouchedDateFilterRef.current = true;
-                    setFromDate(e.target.value);
+                    setFromDate(val);
                   }}
-                  className="rounded-lg border border-indigo-300 bg-indigo-50/40 px-2.5 py-1.5 text-xs font-semibold text-slate-800"
+                  mode="date"
+                  compact
+                  className="min-w-[155px]"
                 />
-                <span className="text-xs text-slate-500">To</span>
-                <input
-                  type="date"
+                <span className="text-xs font-semibold text-slate-600">To</span>
+                <RoyalDateTimePicker
                   value={toDate}
-                  onChange={(e) => {
+                  onChange={(val) => {
                     userTouchedDateFilterRef.current = true;
-                    setToDate(e.target.value);
+                    setToDate(val);
                   }}
-                  className="rounded-lg border border-indigo-300 bg-indigo-50/40 px-2.5 py-1.5 text-xs font-semibold text-slate-800"
+                  mode="date"
+                  compact
+                  className="min-w-[155px]"
                 />
               </div>
             )}
