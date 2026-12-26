@@ -1,4 +1,4 @@
-const CACHE_NAME = 'exam-app-shell-v3';
+const CACHE_NAME = 'exam-app-shell-v4';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());
@@ -18,8 +18,8 @@ self.addEventListener('push', (event) => {
     body: 'New update available. Tap to view.',
     url: '/',
     tag: 'exam-update',
-    icon: '/icon-192.png',
-    badge: '/icon-192.png',
+    icon: '/icon-192.png?v=3',
+    badge: '/icon-192.png?v=3',
   };
 
   if (event.data) {
@@ -40,8 +40,8 @@ self.addEventListener('push', (event) => {
   event.waitUntil(
     self.registration.showNotification(data.title, {
       body: data.body,
-      icon: data.icon || '/icon-192.png',
-      badge: data.badge || '/icon-192.png',
+      icon: data.icon || '/icon-192.png?v=3',
+      badge: data.badge || '/icon-192.png?v=3',
       tag: data.tag || 'exam-update',
       renotify: true,
       vibrate: [200, 100, 200],
