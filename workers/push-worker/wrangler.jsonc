@@ -1,0 +1,25 @@
+{
+  "name": "exam-push-worker",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-26",
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "kv_namespaces": [
+    {
+      "binding": "PUSH_KV",
+      "id": "fa37e4c08ee544be9effc4e596e2769f"
+    }
+  ],
+  "triggers": {
+    "crons": ["*/2 * * * *"]
+  },
+  "vars": {
+    "FIREBASE_PROJECT_ID": "exam-sni-app",
+    "ADMIN_EMAIL": "admin11008@gmail.com",
+    "VAPID_SUBJECT": "mailto:admin11008@gmail.com"
+  }
+}

@@ -5,6 +5,7 @@ import {
   getDoc,
   getDocs,
   increment,
+  onSnapshot,
   query,
   setDoc,
   updateDoc,
@@ -71,6 +72,32 @@ const ADMIN_TOKEN_KEY = 'exam_admin_token';
 const USER_TOKEN_KEY = 'exam_user_token';
 const DEFAULT_MANAGEMENT_ID = 'mgmt-default';
 const ADMIN_EMAILS = new Set(['admin11008@gmail.com']);
+const PUSH_WORKER_URL = 'https://exam-push-worker.admin11008.workers.dev';
+
+async function pushWorkerFetch<T>(
+  path: string,
+  options: RequestInit = {},
+  requireAdminAuth = false
+): Promise<T> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...((options.headers as Record<string, string>) || {}),
+  };
+  if (requireAdminAuth) {
+    const fbUser = await waitForAuthReady();
+    const idToken = fbUser ? await fbUser.getIdToken() : '';
+    if (idToken) headers.Authorization = `Bearer ${idToken}`;
+  }
+  const res = await fetch(`${PUSH_WORKER_URL}${path}`, {
+    ...options,
+    headers,
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error || `Push service failed (${res.status})`);
+  }
+  return res.json();
+}
 
 export function getVisitorId(): string {
   try {
@@ -2094,6 +2121,31 @@ export const firestoreApi = {
       updatedAt: now,
     };
     await setDoc(doc(firestore, 'notices', id), stripUndefined(notice as unknown as Record<string, unknown>));
+    // Auto-send background Web Push when a new active notice is posted (if autoSend is enabled)
+    if (notice.active) {
+      void pushWorkerFetch<{ autoSend: boolean }>('/push/public-key')
+        .then((cfg) => {
+          if (!cfg.autoSend) return;
+          const plain = notice.message.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 180);
+          return pushWorkerFetch(
+            '/push/admin/send',
+            {
+              method: 'POST',
+              body: JSON.stringify({
+                mode: 'custom',
+                title: `${notice.priority === 'important' ? 'Important: ' : ''}${notice.title}`,
+                message: plain || 'New exam notice posted. Tap to open.',
+                url: `/?notice=${encodeURIComponent(id)}`,
+                sourceType: 'notice',
+                itemIds: [id],
+                triggeredBy: 'auto',
+              }),
+            },
+            true
+          );
+        })
+        .catch(() => undefined);
+    }
     return notice;
   },
 
@@ -2112,55 +2164,36 @@ export const firestoreApi = {
     return { deleted: true };
   },
 
-  // Push (Spark-safe graceful storage)
-  getPushPublicKey: async () => ({ publicKey: '', autoSend: false }),
+  // Real Background Web Push & Scheduled Push via Cloudflare Worker (100% Free)
+  getPushPublicKey: () =>
+    pushWorkerFetch<{ publicKey: string; autoSend: boolean }>('/push/public-key'),
 
-  subscribePush: async (payload: {
+  subscribePush: (payload: {
     subscription: PushSubscriptionJSON;
     deviceLabel?: string;
     zion?: string;
     visitorId?: string;
-  }) => {
-    const id = genId('push');
-    const now = new Date().toISOString();
-    await setDoc(
-      doc(firestore, 'push_subscriptions', id),
-      stripUndefined({
-        id,
-        endpoint: payload.subscription.endpoint || '',
-        deviceLabel: payload.deviceLabel || 'Web Device',
-        zion: payload.zion || '',
-        visitorId: payload.visitorId || getVisitorId(),
-        active: true,
-        createdAt: now,
-        updatedAt: now,
-      })
-    );
-    return { ok: true, id, isNew: true };
-  },
+  }) =>
+    pushWorkerFetch<{ ok: boolean; id: string; isNew: boolean }>('/push/subscribe', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 
-  unsubscribePush: async (_endpoint: string) => ({ ok: true, removed: true }),
+  unsubscribePush: (endpoint: string) =>
+    pushWorkerFetch<{ ok: boolean; removed: boolean }>('/push/unsubscribe', {
+      method: 'POST',
+      body: JSON.stringify({ endpoint }),
+    }),
 
-  getPushAdminStatus: async (): Promise<PushAdminStatus> => {
-    const [subs, logs, scheduled] = await Promise.all([
-      fetchCollection<PushSubscriptionSummary>('push_subscriptions').catch(() => []),
-      fetchCollection<PushLogEntry>('push_logs').catch(() => []),
-      fetchCollection<ScheduledPushEntry>('push_scheduled').catch(() => []),
-    ]);
-    return {
-      configured: false,
-      publicKey: '',
-      autoSend: false,
-      deviceCount: subs.filter((s) => s.active !== false).length,
-      totalSentCount: logs.reduce((a, l) => a + Number(l.sentCount || 0), 0),
-      pendingScheduledCount: scheduled.filter((s) => s.status === 'pending').length,
-      subscriptions: subs,
-      scheduled,
-      logs,
-    };
-  },
+  getPushAdminStatus: () =>
+    pushWorkerFetch<PushAdminStatus>('/push/admin/status', { method: 'GET' }, true),
 
-  updatePushSettings: async (autoSend: boolean) => ({ ok: true, autoSend }),
+  updatePushSettings: (autoSend: boolean) =>
+    pushWorkerFetch<{ ok: boolean; autoSend: boolean }>(
+      '/push/admin/settings',
+      { method: 'PUT', body: JSON.stringify({ autoSend }) },
+      true
+    ),
 
   sendPushNotification: async (
     payload:
@@ -2179,43 +2212,85 @@ export const firestoreApi = {
           scheduledAt?: string;
         }
   ): Promise<PushSendResult> => {
+    let title = 'Exam Portal Update';
+    let message = 'New update available. Tap to view.';
+    let url = '/';
+    let sourceType: 'custom' | 'notice' | 'exam' | 'batch' = 'custom';
+    let itemIds: string[] = [];
     let savedNotice: ExamNotice | undefined;
-    if (payload.mode === 'custom' && payload.saveAsNotice) {
-      savedNotice = await firestoreApi.createNotice({
-        title: payload.title,
-        message: payload.message,
-        zion: payload.zion || 'ALL',
-        priority: payload.priority || 'normal',
-        active: true,
-      });
+
+    if (payload.mode === 'custom') {
+      title = payload.title.trim();
+      message = payload.message.trim();
+      if (payload.saveAsNotice) {
+        savedNotice = await firestoreApi.createNotice({
+          title,
+          message,
+          zion: payload.zion || 'ALL',
+          priority: payload.priority || 'normal',
+          active: true,
+        });
+        url = `/?notice=${encodeURIComponent(savedNotice.id)}`;
+      }
+    } else {
+      sourceType = payload.items.length === 1 ? payload.items[0].type : 'batch';
+      itemIds = payload.items.map((x) => x.id);
+      const titles: string[] = [];
+      for (const item of payload.items) {
+        if (item.type === 'notice') {
+          const n = await firestoreApi.getNotice(item.id).catch(() => null);
+          if (n) {
+            titles.push(n.title);
+            if (payload.items.length === 1) {
+              title = `${n.priority === 'important' ? 'Important: ' : ''}${n.title}`;
+              message = n.message.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 180) || 'Tap to view notice.';
+              url = `/?notice=${encodeURIComponent(n.id)}`;
+            }
+          }
+        } else {
+          const ex = await firestoreApi.getExam(item.id, false).catch(() => null);
+          if (ex) {
+            titles.push(ex.title);
+            if (payload.items.length === 1) {
+              title = `Exam: ${ex.title}`;
+              message = ex.subtitle || 'Scheduled exam update. Tap to open.';
+              url = `/?exam=${encodeURIComponent(ex.id)}`;
+            }
+          }
+        }
+      }
+      if (payload.items.length > 1) {
+        title = `${payload.items.length} Exam Portal Updates`;
+        message = titles.join(' • ').slice(0, 200) || 'Tap to view latest notices & exams.';
+      }
     }
-    return {
-      ok: true,
-      sentCount: 0,
-      failedCount: 0,
-      removedCount: 0,
-      totalDevices: 0,
-      savedNotice,
-    };
+
+    const res = await pushWorkerFetch<PushSendResult>(
+      '/push/admin/send',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          ...payload,
+          title,
+          message,
+          url,
+          sourceType,
+          itemIds,
+        }),
+      },
+      true
+    );
+    return { ...res, ...(savedNotice ? { savedNotice } : {}) };
   },
 
-  deleteScheduledPush: async (id: string) => {
-    await deleteDoc(doc(firestore, 'push_scheduled', id));
-    return { ok: true, deleted: true };
-  },
+  deleteScheduledPush: (id: string) =>
+    pushWorkerFetch<{ ok: boolean; deleted: boolean }>(`/push/admin/scheduled/${id}`, { method: 'DELETE' }, true),
 
-  deletePushSubscription: async (id: string) => {
-    await deleteDoc(doc(firestore, 'push_subscriptions', id));
-    return { ok: true, removed: true };
-  },
+  deletePushSubscription: (id: string) =>
+    pushWorkerFetch<{ ok: boolean; removed: boolean }>(`/push/admin/subscriptions/${id}`, { method: 'DELETE' }, true),
 
-  clearPushLogs: async () => {
-    const logs = await fetchCollection<PushLogEntry>('push_logs');
-    const batch = writeBatch(firestore);
-    for (const l of logs) batch.delete(doc(firestore, 'push_logs', l.id));
-    if (logs.length > 0) await batch.commit();
-    return { ok: true };
-  },
+  clearPushLogs: () =>
+    pushWorkerFetch<{ ok: boolean }>('/push/admin/logs', { method: 'DELETE' }, true),
 
   // Reactions
   getReactionsWithVotes: async (): Promise<{ counts: ReactionMap; myVotes: UserVoteMap }> => {
@@ -2781,5 +2856,115 @@ export const firestoreApi = {
     }
 
     return { mergedEmails, removedParticipants, removedUsers, movedSubmissions };
+  },
+
+  // Real-time Firestore live listeners so members receive updates instantly (< 1s) without page reload
+  subscribeLiveUpdates: (handlers: {
+    onNotices?: (notices: ExamNotice[]) => void;
+    onExamsChanged?: () => void;
+    onSubmissionsChanged?: () => void;
+    onParticipantsChanged?: () => void;
+    onReactions?: (counts: ReactionMap) => void;
+  }): (() => void) => {
+    const unsubs: Array<() => void> = [];
+    let examsFirst = true;
+    let subsFirst = true;
+    let partsFirst = true;
+
+    if (handlers.onNotices) {
+      unsubs.push(
+        onSnapshot(
+          collection(firestore, 'notices'),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) }) as ExamNotice)
+              .sort((a, b) =>
+                (b.examDateTime || b.createdAt || '').localeCompare(a.examDateTime || a.createdAt || '')
+              );
+            handlers.onNotices?.(list);
+          },
+          () => {}
+        )
+      );
+    }
+
+    if (handlers.onExamsChanged) {
+      unsubs.push(
+        onSnapshot(
+          collection(firestore, 'exams'),
+          () => {
+            if (examsFirst) {
+              examsFirst = false;
+              return;
+            }
+            handlers.onExamsChanged?.();
+          },
+          () => {}
+        )
+      );
+    }
+
+    if (handlers.onSubmissionsChanged) {
+      unsubs.push(
+        onSnapshot(
+          collection(firestore, 'submissions'),
+          () => {
+            if (subsFirst) {
+              subsFirst = false;
+              return;
+            }
+            handlers.onSubmissionsChanged?.();
+          },
+          () => {}
+        )
+      );
+    }
+
+    if (handlers.onParticipantsChanged) {
+      unsubs.push(
+        onSnapshot(
+          collection(firestore, 'participants'),
+          () => {
+            if (partsFirst) {
+              partsFirst = false;
+              return;
+            }
+            handlers.onParticipantsChanged?.();
+          },
+          () => {}
+        )
+      );
+    }
+
+    if (handlers.onReactions) {
+      unsubs.push(
+        onSnapshot(
+          collection(firestore, 'reactions'),
+          (snap) => {
+            const counts: ReactionMap = {};
+            for (const d of snap.docs) {
+              const r = d.data() as { targetType?: string; targetId?: string; hearts?: number; thumbsUp?: number };
+              if (!r.targetType || !r.targetId) continue;
+              counts[`${r.targetType}:${r.targetId}`] = {
+                hearts: Number(r.hearts || 0),
+                thumbsUp: Number(r.thumbsUp || 0),
+              };
+            }
+            handlers.onReactions?.(counts);
+          },
+          () => {}
+        )
+      );
+    }
+
+    return () => {
+      for (const u of unsubs) {
+        try {
+          u();
+        } catch {
+          // ignore unsubscribe errors
+        }
+      }
+    };
   },
 };

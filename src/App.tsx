@@ -560,35 +560,21 @@ export function App() {
     })();
   }, [loadAll]);
 
-  // Lightweight visibility-aware sync (avoids persistent SSE connections that saturate LiteSpeed/Hostinger workers)
+  // Real-time Firestore live sync so all members see new notices, exams, scores & reactions instantaneously
   useEffect(() => {
     let closed = false;
+    const seenNoticeIds = new Set<string>();
+    let noticesInitialized = false;
 
-    const checkBuildVersion = () => {
-      void api
-        .getHealth()
-        .then((h) => {
-          if (!closed) applyServerBuildId(h.buildId);
-        })
-        .catch(() => undefined);
-    };
-
-    const triggerLiveSync = (force = false) => {
-      if (closed || syncingRef.current) return;
-      const now = Date.now();
-      if (!force && now - lastSyncAtRef.current < 10000) return;
-
+    const triggerDebouncedReload = () => {
+      if (closed) return;
       if (syncTimerRef.current !== null) {
         window.clearTimeout(syncTimerRef.current);
       }
-      const jitter = 350 + Math.floor(Math.random() * 1200);
       syncTimerRef.current = window.setTimeout(() => {
         syncTimerRef.current = null;
         if (closed || syncingRef.current) return;
         syncingRef.current = true;
-        lastSyncAtRef.current = Date.now();
-
-        checkBuildVersion();
         void loadAll()
           .then(() => {
             if (!closed) {
@@ -596,32 +582,73 @@ export function App() {
               setLiveRevision((r) => r + 1);
             }
           })
-          .catch(() => {
-            // ignore transient network glitches during background sync
-          })
+          .catch(() => {})
           .finally(() => {
             syncingRef.current = false;
           });
-      }, jitter);
+      }, 300);
     };
+
+    const unsubscribeLive = api.subscribeLiveUpdates({
+      onNotices: (nextNotices) => {
+        if (closed) return;
+        if (!noticesInitialized) {
+          nextNotices.forEach((n) => seenNoticeIds.add(n.id));
+          noticesInitialized = true;
+        } else {
+          for (const n of nextNotices) {
+            if (!seenNoticeIds.has(n.id)) {
+              seenNoticeIds.add(n.id);
+              if (n.active && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+                try {
+                  void navigator.serviceWorker?.getRegistration('/sw.js').then((reg) => {
+                    if (reg && typeof reg.showNotification === 'function') {
+                      return reg.showNotification(n.title || 'New Exam Notice', {
+                        body: 'New update posted on Exam Portal. Tap to view.',
+                        icon: '/icon-192.png?v=3',
+                        badge: '/icon-192.png?v=3',
+                        data: { url: `/?notice=${encodeURIComponent(n.id)}` },
+                      });
+                    }
+                    return undefined;
+                  });
+                } catch {
+                  // ignore notification errors
+                }
+              }
+            }
+          }
+        }
+        setNotices(nextNotices);
+        setLiveRevision((r) => r + 1);
+      },
+      onExamsChanged: () => {
+        triggerDebouncedReload();
+      },
+      onSubmissionsChanged: () => {
+        if (!closed) setLiveRevision((r) => r + 1);
+      },
+      onParticipantsChanged: () => {
+        triggerDebouncedReload();
+      },
+      onReactions: (counts) => {
+        if (closed) return;
+        setReactions((prev) => ({ ...prev, ...counts }));
+      },
+    });
 
     const onVisibleOrFocus = () => {
       if (document.visibilityState === 'visible') {
-        triggerLiveSync(false);
+        triggerDebouncedReload();
       }
     };
-
-    const pollId = window.setInterval(() => {
-      if (document.visibilityState !== 'visible') return;
-      triggerLiveSync(true);
-    }, 30000);
 
     window.addEventListener('focus', onVisibleOrFocus);
     document.addEventListener('visibilitychange', onVisibleOrFocus);
 
     return () => {
       closed = true;
-      window.clearInterval(pollId);
+      unsubscribeLive();
       if (syncTimerRef.current !== null) {
         window.clearTimeout(syncTimerRef.current);
         syncTimerRef.current = null;
