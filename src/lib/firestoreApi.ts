@@ -5,8 +5,10 @@ import {
   getDoc,
   getDocs,
   increment,
+  query,
   setDoc,
   updateDoc,
+  where,
   writeBatch,
 } from 'firebase/firestore';
 import {
@@ -176,46 +178,127 @@ async function fetchCollection<T>(name: string): Promise<T[]> {
   return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) }) as T);
 }
 
+async function queryOwnUserDocs(fbUser: FirebaseUser): Promise<Array<UserAccount & { authUid?: string }>> {
+  const results = new Map<string, UserAccount & { authUid?: string }>();
+
+  // 1. Direct lookup by Firebase UID
+  const byUidSnap = await getDoc(doc(firestore, 'users', fbUser.uid)).catch(() => null);
+  if (byUidSnap?.exists()) {
+    results.set(byUidSnap.id, {
+      id: byUidSnap.id,
+      ...(byUidSnap.data() as Record<string, unknown>),
+    } as UserAccount & { authUid?: string });
+  }
+
+  // 2. Filtered query by authUid (permitted by firestore.rules isOwnUserDoc)
+  const byAuthSnap = await getDocs(
+    query(collection(firestore, 'users'), where('authUid', '==', fbUser.uid))
+  ).catch(() => null);
+  if (byAuthSnap) {
+    for (const d of byAuthSnap.docs) {
+      results.set(d.id, { id: d.id, ...(d.data() as Record<string, unknown>) } as UserAccount & { authUid?: string });
+    }
+  }
+
+  // 3. Filtered query by exact email from Firebase Auth token (permitted by firestore.rules isOwnUserDoc)
+  const tokenEmail = (fbUser.email || '').trim();
+  const emailsToCheck = Array.from(new Set([tokenEmail, tokenEmail.toLowerCase()].filter(Boolean)));
+  for (const em of emailsToCheck) {
+    const byEmailSnap = await getDocs(
+      query(collection(firestore, 'users'), where('email', '==', em))
+    ).catch(() => null);
+    if (byEmailSnap) {
+      for (const d of byEmailSnap.docs) {
+        results.set(d.id, { id: d.id, ...(d.data() as Record<string, unknown>) } as UserAccount & { authUid?: string });
+      }
+    }
+  }
+
+  return Array.from(results.values());
+}
+
+function pickBestUserDoc(docs: Array<UserAccount & { authUid?: string }>): (UserAccount & { authUid?: string }) | null {
+  if (docs.length === 0) return null;
+  if (docs.length === 1) return docs[0];
+  // Prefer already-joined / participant-linked / migrated account over a fresh empty onboarding doc
+  const score = (u: UserAccount) =>
+    (u.status === 'joined' ? 100 : u.status === 'waiting' ? 50 : 0) +
+    (u.participantId ? 40 : 0) +
+    (u.zion ? 10 : 0) +
+    (u.branch ? 10 : 0);
+  return docs.slice().sort((a, b) => score(b) - score(a))[0];
+}
+
 async function ensureUserDocForFirebaseUser(fbUser: FirebaseUser, preferredFullName?: string): Promise<UserAccount> {
   const email = (fbUser.email || '').trim().toLowerCase();
   const now = new Date().toISOString();
+  const hasGoogle = fbUser.providerData.some((p) => p.providerId === 'google.com');
 
-  // 1. Check direct doc by uid
-  const byUidSnap = await getDoc(doc(firestore, 'users', fbUser.uid));
-  if (byUidSnap.exists()) {
-    const existing = { id: byUidSnap.id, ...(byUidSnap.data() as Record<string, unknown>) } as UserAccount;
+  const ownDocs = await queryOwnUserDocs(fbUser);
+  const existing = pickBestUserDoc(ownDocs);
+
+  if (existing) {
+    const patch: Record<string, unknown> = {};
+    if (!existing.authUid) patch.authUid = fbUser.uid;
+    if (hasGoogle && !existing.hasGoogle) patch.hasGoogle = true;
+
+    // Fallback: if this doc is still unlinked/onboarding, check if a migrated participant already has this email
+    if (!existing.participantId && email) {
+      const pSnap = await getDocs(
+        query(collection(firestore, 'participants'), where('email', '==', email))
+      ).catch(() => null);
+      const matchedPart = pSnap?.docs
+        .map((d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) }) as Participant)
+        .find((p) => p.active !== false);
+      if (matchedPart) {
+        patch.participantId = matchedPart.id;
+        patch.managementId = matchedPart.managementId || DEFAULT_MANAGEMENT_ID;
+        patch.zion = existing.zion || matchedPart.zion || '';
+        patch.branch = existing.branch || matchedPart.branch || '';
+        patch.phone = existing.phone || matchedPart.phone || '';
+        patch.fullName = existing.fullName || matchedPart.fullName;
+        patch.status = 'joined';
+      }
+    }
+
+    if (Object.keys(patch).length > 0) {
+      patch.updatedAt = now;
+      await updateDoc(doc(firestore, 'users', existing.id), patch).catch(() => {});
+      return enrichUserAccount({ ...existing, ...(patch as Partial<UserAccount>) });
+    }
     return enrichUserAccount(existing);
   }
 
-  // 2. Check migrated user by email
-  const allUsers = await fetchCollection<UserAccount & { authUid?: string }>('users').catch(() => []);
-  const byEmail = allUsers.find((u) => u.email?.trim().toLowerCase() === email);
-  if (byEmail) {
-    // Link authUid onto migrated record
-    await updateDoc(doc(firestore, 'users', byEmail.id), {
-      authUid: fbUser.uid,
-      hasGoogle: byEmail.hasGoogle || fbUser.providerData.some((p) => p.providerId === 'google.com'),
-      updatedAt: now,
-    }).catch(() => {});
-    return enrichUserAccount({ ...byEmail, updatedAt: now });
+  // No user doc found yet — check if a migrated participant already exists with this email
+  let matchedPart: Participant | undefined;
+  if (email) {
+    const pSnap = await getDocs(
+      query(collection(firestore, 'participants'), where('email', '==', email))
+    ).catch(() => null);
+    matchedPart = pSnap?.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) }) as Participant)
+      .find((p) => p.active !== false);
   }
 
-  // 3. Create fresh user doc keyed by fbUser.uid
-  const fullName =
-    (preferredFullName || fbUser.displayName || email.split('@')[0] || 'Member').trim();
-  const hasGoogle = fbUser.providerData.some((p) => p.providerId === 'google.com');
+  const fullName = (
+    matchedPart?.fullName ||
+    preferredFullName ||
+    fbUser.displayName ||
+    email.split('@')[0] ||
+    'Member'
+  ).trim();
   const newUser: UserAccount & { authUid: string } = {
     id: fbUser.uid,
     authUid: fbUser.uid,
     email,
     fullName,
-    zion: '',
-    branch: '',
-    phone: '',
-    managementId: '',
-    participantId: '',
+    zion: matchedPart?.zion || '',
+    branch: matchedPart?.branch || '',
+    phone: matchedPart?.phone || '',
+    managementId: matchedPart?.managementId || '',
+    participantId: matchedPart?.id || '',
     claimStatus: 'none',
-    status: isAdminEmail(email) ? 'joined' : 'onboarding',
+    status: matchedPart || isAdminEmail(email) ? 'joined' : 'onboarding',
     hasGoogle,
     createdAt: now,
     updatedAt: now,
@@ -249,18 +332,8 @@ async function enrichUserAccount(user: UserAccount): Promise<UserAccount> {
 async function findCurrentUserDoc(): Promise<(UserAccount & { authUid?: string }) | null> {
   const fbUser = await waitForAuthReady();
   if (!fbUser) return null;
-
-  const byUidSnap = await getDoc(doc(firestore, 'users', fbUser.uid)).catch(() => null);
-  if (byUidSnap?.exists()) {
-    return { id: byUidSnap.id, ...(byUidSnap.data() as Record<string, unknown>) } as UserAccount & { authUid?: string };
-  }
-
-  const email = (fbUser.email || '').trim().toLowerCase();
-  const allUsers = await fetchCollection<UserAccount & { authUid?: string }>('users').catch(() => []);
-  const match = allUsers.find(
-    (u) => u.authUid === fbUser.uid || (email && u.email?.trim().toLowerCase() === email)
-  );
-  return match || null;
+  const ownDocs = await queryOwnUserDocs(fbUser);
+  return pickBestUserDoc(ownDocs);
 }
 
 function computeNextMemberCodeFromList(
