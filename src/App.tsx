@@ -1381,7 +1381,7 @@ export function App() {
             initialPracticeMode={runningExamPractice}
             liveToken={runningExamLiveToken}
             liveRevision={liveRevision}
-            preselectedParticipantId={runnerParticipantId || (!isAdmin && currentUser?.participantId ? currentUser.participantId : null)}
+            preselectedParticipantId={runnerParticipantId || currentUser?.participantId || null}
             completedExamIdsInSession={completedSessionExamIds}
             onContinueNextExam={(nextExam, completedExamId, participantId) => {
               setCompletedSessionExamIds((prev) =>

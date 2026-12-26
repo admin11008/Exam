@@ -7,7 +7,6 @@ import {
   Calendar,
   Check,
   CheckCircle2,
-  ChevronDown,
   Clock,
   Info,
   PartyPopper,
@@ -108,11 +107,9 @@ export function ExamRunner({
   } | null>(null);
 
   const [selectedParticipantId, setSelectedParticipantId] = useState(preselectedParticipantId || '');
-  const [nameDropdownOpen, setNameDropdownOpen] = useState(false);
   const [namePopupOpen, setNamePopupOpen] = useState(false);
   const [adminSkippedName, setAdminSkippedName] = useState(false);
   const [nameSearch, setNameSearch] = useState('');
-  const dropdownRef = useRef<HTMLDivElement>(null);
   const [alreadySubmitted, setAlreadySubmitted] = useState<{
     score: number;
     maxScore: number;
@@ -292,16 +289,6 @@ export function ExamRunner({
         (p.memberCode ?? '').toLowerCase().includes(q)
     );
   }, [activeParticipants, nameSearch]);
-
-  useEffect(() => {
-    function handleOutsideClick(e: MouseEvent) {
-      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
-        setNameDropdownOpen(false);
-      }
-    }
-    document.addEventListener('mousedown', handleOutsideClick);
-    return () => document.removeEventListener('mousedown', handleOutsideClick);
-  }, []);
 
   useEffect(() => {
     setPracticeActive(initialPracticeMode);
@@ -624,7 +611,6 @@ export function ExamRunner({
   function handleSelectParticipant(p: Participant) {
     unlockAudio();
     setSelectedParticipantId(p.id);
-    setNameDropdownOpen(false);
     setNamePopupOpen(false);
     setNameSearch('');
     setSubmitError('');
@@ -741,8 +727,11 @@ export function ExamRunner({
 
     if (!isPracticeMode && !selectedParticipantId) {
       setConfirmUnanswered(null);
-      setNamePopupOpen(true);
-      setSubmitError('Please select your Full Name before submitting.');
+      setSubmitError(
+        isAdmin
+          ? 'Admin Preview Mode: questions are visible for review. Join as a member account to record a score.'
+          : 'Your account is not linked to a member profile yet. Please sign in and join a management first.'
+      );
       return;
     }
 
@@ -850,12 +839,7 @@ export function ExamRunner({
   const isBlockedByWindow =
     !isPracticeMode &&
     (liveToken ? hasExpiredLiveLink : windowState !== 'live' && !isAdmin);
-  const showNameGateModal =
-    !isPracticeMode &&
-    !isBlockedByWindow &&
-    !result &&
-    ((!selectedParticipantId && !adminSkippedName) || namePopupOpen);
-  const questionsRevealed = isPracticeMode || Boolean(selectedParticipantId) || adminSkippedName;
+  const questionsRevealed = true;
 
   // Result View
   if (result) {
@@ -1294,7 +1278,6 @@ export function ExamRunner({
             )}
           </div>
 
-          {/* Searchable Full Name Select + Auto-Filled Zion */}
           {isPracticeMode ? (
             <div className="rounded-xl border border-teal-200 bg-teal-50/70 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="space-y-1">
@@ -1307,126 +1290,21 @@ export function ExamRunner({
                 </p>
               </div>
             </div>
-          ) : !isAdmin && preselectedParticipantId ? (
-            alreadySubmitted ? (
-              <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 flex items-start gap-2">
-                <ShieldAlert className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
-                <div>
-                  <strong>{selectedParticipant?.fullName}</strong> has already submitted this exam{' '}
-                  (Score: <strong>{alreadySubmitted.score} / {alreadySubmitted.maxScore}</strong>)
-                  {hasValidLiveLink
-                    ? '. This instant live link is only for members who have not written this exam yet.'
-                    : '. Multiple attempts are disabled for this exam.'}
-                </div>
-              </div>
-            ) : null
-          ) : (
-          <div className="rounded-xl border border-indigo-100 bg-indigo-50/30 p-4 space-y-3">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div ref={dropdownRef} className="relative">
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Full Name, : <span className="text-red-500">*</span>
-                </label>
-                <button
-                  type="button"
-                  onClick={() => {
-                    unlockAudio();
-                    setNameDropdownOpen((o) => !o);
-                  }}
-                  aria-haspopup="listbox"
-                  aria-expanded={nameDropdownOpen}
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-900 flex items-center justify-between gap-2 hover:border-indigo-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 cursor-pointer text-left"
-                >
-                  <span className={selectedParticipant ? 'text-slate-900 truncate' : 'text-slate-400 font-normal'}>
-                    {selectedParticipant ? selectedParticipant.fullName : 'Select Full Name'}
-                  </span>
-                  <ChevronDown className={`h-4 w-4 text-slate-400 shrink-0 transition-transform ${nameDropdownOpen ? 'rotate-180' : ''}`} />
-                </button>
-
-                {nameDropdownOpen && (
-                  <div className="absolute left-0 right-0 z-30 mt-1.5 rounded-xl border border-slate-200 bg-white shadow-xl overflow-hidden">
-                    <div className="p-2 border-b border-slate-100 bg-slate-50">
-                      <div className="relative">
-                        <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                        <input
-                          type="text"
-                          value={nameSearch}
-                          onChange={(e) => setNameSearch(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Escape') setNameDropdownOpen(false);
-                          }}
-                          placeholder="Search name..."
-                          autoFocus
-                          className="w-full rounded-lg border border-slate-200 bg-white pl-8 pr-3 py-1.5 text-xs focus:border-indigo-500 focus:outline-none"
-                        />
-                      </div>
-                    </div>
-
-                    <div role="listbox" className="max-h-56 overflow-y-auto divide-y divide-slate-50">
-                      {filteredParticipants.length === 0 ? (
-                        <div className="px-3.5 py-4 text-center text-xs text-slate-400">
-                          No matching name found
-                        </div>
-                      ) : (
-                        filteredParticipants.map((p) => {
-                          const isSelected = p.id === selectedParticipantId;
-                          return (
-                            <button
-                              key={p.id}
-                              type="button"
-                              role="option"
-                              aria-selected={isSelected}
-                              onClick={() => handleSelectParticipant(p)}
-                              className={`w-full px-3.5 py-2 text-left text-sm flex items-center justify-between gap-2 cursor-pointer transition ${
-                                isSelected ? 'bg-indigo-50 text-indigo-900 font-semibold' : 'hover:bg-slate-50 text-slate-800'
-                              }`}
-                            >
-                              <div className="min-w-0">
-                                <div className="truncate font-medium">{p.fullName}</div>
-                                <div className="text-[11px] text-slate-400 flex items-center gap-1.5">
-                                  <span>{p.zion}</span>
-                                  {p.memberCode && <span className="font-mono-num">· {p.memberCode}</span>}
-                                </div>
-                              </div>
-                              {isSelected && <Check className="h-4 w-4 text-indigo-600 shrink-0" />}
-                            </button>
-                          );
-                        })
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-
+          ) : alreadySubmitted ? (
+            <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 flex items-start gap-2.5 text-xs text-amber-900">
+              <ShieldAlert className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">Zion, :</label>
-                <div className="w-full rounded-xl border border-slate-200 bg-slate-100 px-3.5 py-2.5 text-sm font-semibold text-slate-700 min-h-[42px] flex items-center">
-                  {selectedParticipant ? (
-                    <ZionBadge zion={selectedParticipant.zion} />
-                  ) : (
-                    <span className="text-slate-400 font-normal">—</span>
-                  )}
-                </div>
+                <strong>{selectedParticipant?.fullName}</strong> has already submitted this exam on{' '}
+                {formatDateTime(alreadySubmitted.submittedAt)}. Recorded Score:{' '}
+                <strong className="font-mono-num">
+                  {alreadySubmitted.score} / {alreadySubmitted.maxScore} ({alreadySubmitted.percentage}%)
+                </strong>
+                {hasValidLiveLink || liveToken
+                  ? '. This instant live link is only for members who have not written this exam yet.'
+                  : '. Multiple attempts are disabled for this exam.'}
               </div>
             </div>
-
-            {alreadySubmitted && (
-              <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 flex items-start gap-2.5 text-xs text-amber-900">
-                <ShieldAlert className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
-                <div>
-                  <strong>{selectedParticipant?.fullName}</strong> has already submitted this exam on{' '}
-                  {formatDateTime(alreadySubmitted.submittedAt)}. Recorded Score:{' '}
-                  <strong className="font-mono-num">
-                    {alreadySubmitted.score} / {alreadySubmitted.maxScore} ({alreadySubmitted.percentage}%)
-                  </strong>
-                  {liveToken
-                    ? '. This instant live link is only for members who have not written this exam yet.'
-                    : '. Multiple attempts are disabled for this exam.'}
-                </div>
-              </div>
-            )}
-          </div>
-          )}
+          ) : null}
         </div>
       </div>
 
@@ -1489,30 +1367,7 @@ export function ExamRunner({
             </div>
           )}
 
-          {!questionsRevealed ? (
-            <div className="rounded-2xl border border-indigo-200 bg-white p-8 text-center space-y-4 shadow-xs">
-              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600">
-                <Search className="h-6 w-6" />
-              </div>
-              <div className="space-y-1">
-                <h3 className="text-base font-bold text-slate-900">Select Your Full Name to View Questions</h3>
-                <p className="text-xs text-slate-500">
-                  Choose your name from the approved list first — exam questions will appear right after selection.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  unlockAudio();
-                  setNamePopupOpen(true);
-                }}
-                className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-bold text-white shadow-xs hover:bg-indigo-700 cursor-pointer"
-              >
-                <Search className="h-4 w-4" />
-                Select Full Name
-              </button>
-            </div>
-          ) : (
+          {!questionsRevealed ? null : (
           <>
           {/* Questions */}
           <div className="space-y-4">
@@ -1676,108 +1531,6 @@ export function ExamRunner({
           </>
           )}
         </>
-      )}
-
-      {/* Full Name Selection Gate Modal */}
-      {showNameGateModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-md rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden">
-            <div className="h-1.5 bg-gradient-to-r from-indigo-600 via-violet-600 to-emerald-500" />
-            <div className="p-5 sm:p-6 space-y-4">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-indigo-600">
-                    Start Exam
-                  </span>
-                  <h3 className="text-lg font-extrabold text-slate-900 mt-0.5">{exam.title}</h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Select your Full Name to begin. Questions will unlock right below.
-                  </p>
-                </div>
-                {selectedParticipantId && (
-                  <button
-                    type="button"
-                    onClick={() => setNamePopupOpen(false)}
-                    className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
-                    aria-label="Close"
-                  >
-                    <XCircle className="h-5 w-5" />
-                  </button>
-                )}
-              </div>
-
-              <div className="relative">
-                <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={nameSearch}
-                  onChange={(e) => setNameSearch(e.target.value)}
-                  placeholder="Search your Full Name, Zion, or Member ID..."
-                  autoFocus
-                  className="w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-3 py-2.5 text-sm focus:border-indigo-500 focus:bg-white focus:outline-none"
-                />
-              </div>
-
-              <div className="max-h-64 overflow-y-auto rounded-xl border border-slate-200 divide-y divide-slate-100">
-                {filteredParticipants.length === 0 ? (
-                  <div className="px-4 py-8 text-center text-xs text-slate-400">
-                    No matching participant found
-                  </div>
-                ) : (
-                  filteredParticipants.map((p) => {
-                    const isSelected = p.id === selectedParticipantId;
-                    return (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => handleSelectParticipant(p)}
-                        className={`w-full px-3.5 py-2.5 text-left text-sm flex items-center justify-between gap-2 cursor-pointer transition ${
-                          isSelected ? 'bg-indigo-50 text-indigo-900 font-semibold' : 'hover:bg-indigo-50/50 text-slate-800'
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <div className="truncate font-semibold">{p.fullName}</div>
-                          <div className="text-[11px] text-slate-500 flex items-center gap-1.5">
-                            <span>{p.zion}</span>
-                            {p.memberCode && <span className="font-mono-num text-indigo-600">· {p.memberCode}</span>}
-                          </div>
-                        </div>
-                        {isSelected ? (
-                          <Check className="h-4 w-4 text-indigo-600 shrink-0" />
-                        ) : (
-                          <span className="text-[11px] font-semibold text-indigo-600 shrink-0">Select</span>
-                        )}
-                      </button>
-                    );
-                  })
-                )}
-              </div>
-
-              <div className="flex items-center justify-between gap-2 pt-1 text-xs">
-                <button
-                  type="button"
-                  onClick={onBack}
-                  className="inline-flex items-center gap-1 text-slate-500 hover:text-slate-800 font-semibold cursor-pointer"
-                >
-                  <ArrowLeft className="h-3.5 w-3.5" />
-                  Back to Exams
-                </button>
-                {isAdmin && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAdminSkippedName(true);
-                      setNamePopupOpen(false);
-                    }}
-                    className="text-indigo-600 hover:text-indigo-800 font-semibold cursor-pointer"
-                  >
-                    Admin Preview Without Name
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
       )}
     </div>
   );
