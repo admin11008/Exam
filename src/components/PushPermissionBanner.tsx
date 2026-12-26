@@ -91,8 +91,8 @@ export function PushHeaderButton({ zion }: PushHeaderButtonProps) {
         aria-label={subscribed ? 'Notifications enabled' : 'Enable notifications'}
         className={`inline-flex items-center justify-center rounded-xl border p-2 transition cursor-pointer ${
           subscribed
-            ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-            : 'border-slate-200 bg-white text-slate-600 hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-200'
+            ? 'border-emerald-300/60 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
+            : 'royal-btn-glass'
         }`}
       >
         {busy ? (

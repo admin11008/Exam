@@ -303,14 +303,14 @@ export function UserAuthModal({
   });
 
   const card = (
-    <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden">
-      <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/80 px-5 py-4">
+    <div className="w-full max-w-md rounded-2xl border border-amber-300/70 bg-white shadow-[0_20px_50px_rgba(10,15,31,0.24)] overflow-hidden">
+      <div className="flex items-center justify-between border-b-2 border-amber-400/70 bg-gradient-to-r from-[#0f1a38] via-[#1a2b57] to-[#231942] px-5 py-4 text-amber-50">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-xs">
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl royal-crest">
             {fullPage ? <GraduationCap className="h-5 w-5" /> : <UserIcon className="h-4 w-4" />}
           </div>
           <div>
-            <h3 className="text-sm font-bold text-slate-900">
+            <h3 className="font-royal text-base font-bold text-amber-100 leading-tight">
               {!user
                 ? mode === 'signup'
                   ? `Sign Up — ${organizationName}`
@@ -321,7 +321,7 @@ export function UserAuthModal({
                     ? 'Join a Management'
                     : 'My Account'}
             </h3>
-            <p className="text-[11px] text-slate-500">
+            <p className="text-[11px] text-amber-200/80">
               {!user
                 ? 'Continue with Google or Gmail & Password'
                 : needsOnboarding
@@ -336,7 +336,7 @@ export function UserAuthModal({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"
+            className="rounded-lg p-1.5 text-amber-200/80 hover:bg-white/10 hover:text-white cursor-pointer"
             aria-label="Close"
           >
             <X className="h-4 w-4" />
@@ -726,7 +726,7 @@ export function UserAuthModal({
 
   if (fullPage) {
     return (
-      <div className="min-h-screen w-full flex flex-col items-center justify-center bg-gradient-to-br from-indigo-50 via-white to-violet-50 p-4">
+      <div className="min-h-screen w-full flex flex-col items-center justify-center royal-canvas p-4">
         {card}
       </div>
     );

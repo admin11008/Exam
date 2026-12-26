@@ -969,17 +969,17 @@ export function App() {
           }}
         />
         {loginModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
-            <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden">
-              <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 bg-slate-50">
-                <div className="flex items-center gap-2 font-bold text-slate-900 text-sm">
-                  <Unlock className="h-4 w-4 text-indigo-600" />
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-xs">
+            <div className="w-full max-w-sm rounded-2xl border border-amber-300/70 bg-white shadow-2xl overflow-hidden">
+              <div className="flex items-center justify-between border-b-2 border-amber-400/70 px-5 py-4 bg-gradient-to-r from-[#0f1a38] to-[#1a2b57] text-amber-100">
+                <div className="flex items-center gap-2 font-royal font-bold text-base">
+                  <Unlock className="h-4 w-4 text-amber-300" />
                   Admin / Host Login
                 </div>
                 <button
                   type="button"
                   onClick={() => setLoginModalOpen(false)}
-                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700 cursor-pointer"
+                  className="rounded-lg p-1 text-amber-200/80 hover:bg-white/10 hover:text-white cursor-pointer"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -1038,9 +1038,9 @@ export function App() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
-      {/* Top Navbar */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-sm">
+    <div className="min-h-screen flex flex-col royal-canvas text-slate-900">
+      {/* Top Navbar — Royal Imperial Navy & Burnished Gold */}
+      <header className="sticky top-0 z-30 royal-header">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-4">
           <div className="flex items-center gap-3 lg:gap-6 min-w-0">
             <button
@@ -1053,13 +1053,13 @@ export function App() {
                 if (window.location.search) window.history.replaceState({}, '', '/');
                 setTab('exams');
               }}
-              className="flex items-center gap-2.5 text-left cursor-pointer"
+              className="flex items-center gap-2.5 text-left cursor-pointer group"
             >
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-xs">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl royal-crest transition-transform group-hover:scale-105">
                 <GraduationCap className="h-5 w-5" />
               </div>
               <div>
-                <div className="text-sm font-extrabold tracking-tight text-slate-900 leading-none">
+                <div className="font-royal text-base sm:text-lg font-bold tracking-wide text-amber-100 leading-none drop-shadow-xs">
                   {settings.organizationName}
                 </div>
               </div>
@@ -1069,16 +1069,16 @@ export function App() {
               <button
                 type="button"
                 onClick={() => navigateToTab('notices')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer transition ${
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer transition border ${
                   tab === 'notices' && !runningExamId && !applyViewOpen && !viewingNoticeId
-                    ? 'bg-amber-50 text-amber-800'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    ? 'bg-amber-300/20 text-amber-200 border-amber-300/50 shadow-xs'
+                    : 'border-transparent text-amber-50/75 hover:bg-white/10 hover:text-amber-100'
                 }`}
               >
                 <Megaphone className="h-4 w-4" />
                 Notice
                 {activeNoticeCount > 0 && (
-                  <span className="rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-white leading-none font-mono-num">
+                  <span className="rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-bold text-indigo-950 leading-none font-mono-num">
                     {activeNoticeCount}
                   </span>
                 )}
@@ -1087,10 +1087,10 @@ export function App() {
               <button
                 type="button"
                 onClick={() => navigateToTab('exams')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer transition ${
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer transition border ${
                   tab === 'exams' && !runningExamId && !applyViewOpen && !viewingNoticeId
-                    ? 'bg-indigo-50 text-indigo-700'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    ? 'bg-amber-300/20 text-amber-200 border-amber-300/50 shadow-xs'
+                    : 'border-transparent text-amber-50/75 hover:bg-white/10 hover:text-amber-100'
                 }`}
               >
                 <FileText className="h-4 w-4" />
@@ -1100,10 +1100,10 @@ export function App() {
               <button
                 type="button"
                 onClick={() => navigateToTab('scoreboard')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer transition ${
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer transition border ${
                   tab === 'scoreboard' && !runningExamId && !applyViewOpen && !viewingNoticeId
-                    ? 'bg-emerald-50 text-emerald-700'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    ? 'bg-amber-300/20 text-amber-200 border-amber-300/50 shadow-xs'
+                    : 'border-transparent text-amber-50/75 hover:bg-white/10 hover:text-amber-100'
                 }`}
               >
                 <FileSpreadsheet className="h-4 w-4" />
@@ -1115,16 +1115,16 @@ export function App() {
                   <button
                     type="button"
                     onClick={() => navigateToTab('participants')}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer transition ${
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer transition border ${
                       tab === 'participants' && !runningExamId && !applyViewOpen && !viewingNoticeId
-                        ? 'bg-indigo-50 text-indigo-700'
-                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                        ? 'bg-amber-300/20 text-amber-200 border-amber-300/50 shadow-xs'
+                        : 'border-transparent text-amber-50/75 hover:bg-white/10 hover:text-amber-100'
                     }`}
                   >
                     <Users className="h-4 w-4" />
                     {isHost ? 'My Members' : 'Participants'}
                     {pendingCount > 0 && (
-                      <span className="rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-white leading-none">
+                      <span className="rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-bold text-indigo-950 leading-none">
                         {pendingCount}
                       </span>
                     )}
@@ -1135,16 +1135,16 @@ export function App() {
                       <button
                         type="button"
                         onClick={() => navigateToTab('managements')}
-                        className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer transition ${
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer transition border ${
                           tab === 'managements' && !runningExamId && !applyViewOpen && !viewingNoticeId
-                            ? 'bg-indigo-50 text-indigo-700'
-                            : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                            ? 'bg-amber-300/20 text-amber-200 border-amber-300/50 shadow-xs'
+                            : 'border-transparent text-amber-50/75 hover:bg-white/10 hover:text-amber-100'
                         }`}
                       >
                         <Building2 className="h-4 w-4" />
                         Managements
                         {waitingUsers.length + claimRequests.length > 0 && (
-                          <span className="rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-white leading-none">
+                          <span className="rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-bold text-indigo-950 leading-none">
                             {waitingUsers.length + claimRequests.length}
                           </span>
                         )}
@@ -1153,10 +1153,10 @@ export function App() {
                       <button
                         type="button"
                         onClick={() => navigateToTab('settings')}
-                        className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer transition ${
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer transition border ${
                           tab === 'settings' && !runningExamId && !applyViewOpen && !viewingNoticeId
-                            ? 'bg-indigo-50 text-indigo-700'
-                            : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                            ? 'bg-amber-300/20 text-amber-200 border-amber-300/50 shadow-xs'
+                            : 'border-transparent text-amber-50/75 hover:bg-white/10 hover:text-amber-100'
                         }`}
                       >
                         <Settings className="h-4 w-4" />
@@ -1176,10 +1176,10 @@ export function App() {
               <button
                 type="button"
                 onClick={handleInstallApp}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50/80 px-2.5 sm:px-3 py-2 text-xs font-bold text-indigo-700 hover:bg-indigo-100 cursor-pointer transition whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 rounded-xl royal-btn-glass px-2.5 sm:px-3 py-2 text-xs font-bold cursor-pointer whitespace-nowrap"
                 title={installPromptReady ? 'Install Exam App' : 'Install App on your phone or device'}
               >
-                <Download className="h-3.5 w-3.5" />
+                <Download className="h-3.5 w-3.5 text-amber-300" />
                 <span className="sm:hidden">Install</span>
                 <span className="hidden sm:inline">Install App</span>
               </button>
@@ -1189,9 +1189,9 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setUserAuthOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 sm:px-3 py-2 text-xs font-bold text-slate-700 shadow-xs hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 rounded-xl royal-btn-gold px-2.5 sm:px-3.5 py-2 text-xs font-bold cursor-pointer whitespace-nowrap"
               >
-                <UserIcon className="h-3.5 w-3.5 text-indigo-600" />
+                <UserIcon className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">
                   {currentUser
                     ? currentUser.status === 'joined'
@@ -1206,7 +1206,7 @@ export function App() {
               <button
                 type="button"
                 onClick={handleOpenNewExam}
-                className="inline-flex items-center gap-1 sm:gap-1.5 rounded-xl bg-indigo-600 px-2.5 sm:px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-indigo-700 cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1 sm:gap-1.5 rounded-xl royal-btn-gold px-2.5 sm:px-3.5 py-2 text-xs font-bold cursor-pointer whitespace-nowrap"
               >
                 <Plus className="h-4 w-4" />
                 <span className="sm:hidden">New</span>
@@ -1217,10 +1217,10 @@ export function App() {
             <button
               type="button"
               onClick={switchMode}
-              className={`inline-flex items-center justify-center rounded-xl border p-2.5 cursor-pointer transition ${
+              className={`inline-flex items-center justify-center rounded-xl p-2.5 cursor-pointer transition ${
                 isAdmin
-                  ? 'border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
-                  : 'border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  ? 'royal-btn-gold'
+                  : 'royal-btn-glass'
               }`}
               title={
                 isAdmin
@@ -1238,7 +1238,7 @@ export function App() {
               <button
                 type="button"
                 onClick={handleAdminLogout}
-                className="inline-flex items-center justify-center rounded-xl border border-rose-200 bg-rose-50 p-2.5 text-rose-700 hover:bg-rose-100 cursor-pointer transition"
+                className="inline-flex items-center justify-center rounded-xl border border-rose-300/45 bg-rose-500/20 p-2.5 text-rose-200 hover:bg-rose-500/35 hover:text-white cursor-pointer transition"
                 title="Logout"
                 aria-label="Logout"
               >
@@ -1548,10 +1548,10 @@ export function App() {
         forceMandatory={needsMandatoryOnboarding}
       />
 
-      {/* Phone & Tablet Bottom App Navigation Bar */}
+      {/* Phone & Tablet Bottom App Navigation Bar — Royal Navy & Gold */}
       <nav
         aria-label="Bottom navigation"
-        className="fixed bottom-0 inset-x-0 z-40 lg:hidden border-t border-slate-200 bg-white/95 backdrop-blur-md shadow-[0_-4px_16px_rgba(15,23,42,0.06)] pb-[env(safe-area-inset-bottom)]"
+        className="fixed bottom-0 inset-x-0 z-40 lg:hidden royal-bottom-nav backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
       >
         <div
           className={`max-w-3xl mx-auto px-1 sm:px-4 h-16 grid ${
@@ -1566,13 +1566,13 @@ export function App() {
             <div
               className={`relative px-2 sm:px-3.5 py-1 rounded-full transition ${
                 (tab === 'notices' || Boolean(viewingNoticeId)) && !runningExamId && !applyViewOpen
-                  ? 'bg-amber-100 text-amber-800'
-                  : 'text-slate-500 group-hover:text-slate-800'
+                  ? 'bg-amber-300/20 text-amber-200 ring-1 ring-amber-300/45'
+                  : 'text-amber-50/60 group-hover:text-amber-100'
               }`}
             >
               <Megaphone className="h-4 w-4" />
               {activeNoticeCount > 0 && (
-                <span className="absolute -top-1 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-amber-500 text-white text-[10px] font-bold flex items-center justify-center leading-none font-mono-num">
+                <span className="absolute -top-1 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-amber-400 text-indigo-950 text-[10px] font-bold flex items-center justify-center leading-none font-mono-num">
                   {activeNoticeCount}
                 </span>
               )}
@@ -1580,8 +1580,8 @@ export function App() {
             <span
               className={`text-[10px] sm:text-[11px] font-semibold leading-none truncate max-w-full ${
                 (tab === 'notices' || Boolean(viewingNoticeId)) && !runningExamId && !applyViewOpen
-                  ? 'text-amber-800'
-                  : 'text-slate-500'
+                  ? 'text-amber-200'
+                  : 'text-amber-50/60'
               }`}
             >
               Notice
@@ -1596,8 +1596,8 @@ export function App() {
             <div
               className={`px-2 sm:px-3.5 py-1 rounded-full transition ${
                 tab === 'exams' && !runningExamId && !applyViewOpen && !viewingNoticeId
-                  ? 'bg-indigo-100 text-indigo-700'
-                  : 'text-slate-500 group-hover:text-slate-800'
+                  ? 'bg-amber-300/20 text-amber-200 ring-1 ring-amber-300/45'
+                  : 'text-amber-50/60 group-hover:text-amber-100'
               }`}
             >
               <FileText className="h-4 w-4" />
@@ -1605,8 +1605,8 @@ export function App() {
             <span
               className={`text-[10px] sm:text-[11px] font-semibold leading-none truncate max-w-full ${
                 tab === 'exams' && !runningExamId && !applyViewOpen && !viewingNoticeId
-                  ? 'text-indigo-700'
-                  : 'text-slate-500'
+                  ? 'text-amber-200'
+                  : 'text-amber-50/60'
               }`}
             >
               Exams
@@ -1621,8 +1621,8 @@ export function App() {
             <div
               className={`px-2 sm:px-3.5 py-1 rounded-full transition ${
                 tab === 'scoreboard' && !runningExamId && !applyViewOpen && !viewingNoticeId
-                  ? 'bg-emerald-100 text-emerald-700'
-                  : 'text-slate-500 group-hover:text-slate-800'
+                  ? 'bg-amber-300/20 text-amber-200 ring-1 ring-amber-300/45'
+                  : 'text-amber-50/60 group-hover:text-amber-100'
               }`}
             >
               <FileSpreadsheet className="h-4 w-4" />
@@ -1630,8 +1630,8 @@ export function App() {
             <span
               className={`text-[10px] sm:text-[11px] font-semibold leading-none truncate max-w-full ${
                 tab === 'scoreboard' && !runningExamId && !applyViewOpen && !viewingNoticeId
-                  ? 'text-emerald-700'
-                  : 'text-slate-500'
+                  ? 'text-amber-200'
+                  : 'text-amber-50/60'
               }`}
             >
               Score
@@ -1648,13 +1648,13 @@ export function App() {
                 <div
                   className={`relative px-2 sm:px-3.5 py-1 rounded-full transition ${
                     tab === 'participants' && !runningExamId && !applyViewOpen && !viewingNoticeId
-                      ? 'bg-indigo-100 text-indigo-700'
-                      : 'text-slate-500 group-hover:text-slate-800'
+                      ? 'bg-amber-300/20 text-amber-200 ring-1 ring-amber-300/45'
+                      : 'text-amber-50/60 group-hover:text-amber-100'
                   }`}
                 >
                   <Users className="h-4 w-4" />
                   {pendingCount > 0 && (
-                    <span className="absolute -top-1 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-amber-500 text-white text-[10px] font-bold flex items-center justify-center leading-none font-mono-num">
+                    <span className="absolute -top-1 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-amber-400 text-indigo-950 text-[10px] font-bold flex items-center justify-center leading-none font-mono-num">
                       {pendingCount}
                     </span>
                   )}
@@ -1662,8 +1662,8 @@ export function App() {
                 <span
                   className={`text-[10px] sm:text-[11px] font-semibold leading-none truncate max-w-full ${
                     tab === 'participants' && !runningExamId && !applyViewOpen && !viewingNoticeId
-                      ? 'text-indigo-700'
-                      : 'text-slate-500'
+                      ? 'text-amber-200'
+                      : 'text-amber-50/60'
                   }`}
                 >
                   <span className="sm:hidden">Members</span>
@@ -1681,13 +1681,13 @@ export function App() {
                     <div
                       className={`relative px-2 sm:px-3.5 py-1 rounded-full transition ${
                         tab === 'managements' && !runningExamId && !applyViewOpen && !viewingNoticeId
-                          ? 'bg-indigo-100 text-indigo-700'
-                          : 'text-slate-500 group-hover:text-slate-800'
+                          ? 'bg-amber-300/20 text-amber-200 ring-1 ring-amber-300/45'
+                          : 'text-amber-50/60 group-hover:text-amber-100'
                       }`}
                     >
                       <Building2 className="h-4 w-4" />
                       {waitingUsers.length + claimRequests.length > 0 && (
-                        <span className="absolute -top-1 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-amber-500 text-white text-[10px] font-bold flex items-center justify-center leading-none font-mono-num">
+                        <span className="absolute -top-1 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-amber-400 text-indigo-950 text-[10px] font-bold flex items-center justify-center leading-none font-mono-num">
                           {waitingUsers.length + claimRequests.length}
                         </span>
                       )}
@@ -1695,8 +1695,8 @@ export function App() {
                     <span
                       className={`text-[10px] sm:text-[11px] font-semibold leading-none truncate max-w-full ${
                         tab === 'managements' && !runningExamId && !applyViewOpen && !viewingNoticeId
-                          ? 'text-indigo-700'
-                          : 'text-slate-500'
+                          ? 'text-amber-200'
+                          : 'text-amber-50/60'
                       }`}
                     >
                       <span className="sm:hidden">Mgmt</span>
@@ -1712,8 +1712,8 @@ export function App() {
                     <div
                       className={`px-2 sm:px-3.5 py-1 rounded-full transition ${
                         tab === 'settings' && !runningExamId && !applyViewOpen && !viewingNoticeId
-                          ? 'bg-indigo-100 text-indigo-700'
-                          : 'text-slate-500 group-hover:text-slate-800'
+                          ? 'bg-amber-300/20 text-amber-200 ring-1 ring-amber-300/45'
+                          : 'text-amber-50/60 group-hover:text-amber-100'
                       }`}
                     >
                       <Settings className="h-4 w-4" />
@@ -1721,8 +1721,8 @@ export function App() {
                     <span
                       className={`text-[10px] sm:text-[11px] font-semibold leading-none truncate max-w-full ${
                         tab === 'settings' && !runningExamId && !applyViewOpen && !viewingNoticeId
-                          ? 'text-indigo-700'
-                          : 'text-slate-500'
+                          ? 'text-amber-200'
+                          : 'text-amber-50/60'
                       }`}
                     >
                       Settings
@@ -1968,21 +1968,22 @@ export function App() {
 
       {/* Admin Login Modal */}
       {loginModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
-          <form onSubmit={submitAdminLogin} className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 font-bold text-slate-900 text-sm">
-                <Unlock className="h-4 w-4 text-indigo-600" />
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-xs">
+          <form onSubmit={submitAdminLogin} className="w-full max-w-sm rounded-2xl border border-amber-300/70 bg-white shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between border-b-2 border-amber-400/70 px-5 py-4 bg-gradient-to-r from-[#0f1a38] to-[#1a2b57] text-amber-100">
+              <div className="flex items-center gap-2 font-royal font-bold text-base">
+                <Unlock className="h-4 w-4 text-amber-300" />
                 Host Login
               </div>
               <button
                 type="button"
                 onClick={() => setLoginModalOpen(false)}
-                className="text-slate-400 hover:text-slate-600 cursor-pointer"
+                className="rounded-lg p-1 text-amber-200/80 hover:bg-white/10 hover:text-white cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
+            <div className="p-6 space-y-4">
 
             {loginError && <p className="text-xs text-red-600 bg-red-50 p-2.5 rounded-lg">{loginError}</p>}
 
@@ -2036,6 +2037,7 @@ export function App() {
               >
                 {loginSubmitting ? 'Logging in...' : 'Login'}
               </button>
+            </div>
             </div>
           </form>
         </div>

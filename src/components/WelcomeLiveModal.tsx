@@ -84,21 +84,21 @@ export function WelcomeLiveModal({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-2xl rounded-3xl bg-white shadow-[0_24px_64px_rgba(15,23,42,0.28)] border border-slate-200 overflow-hidden animate-modal-pop"
+        className="w-full max-w-2xl rounded-3xl bg-white shadow-[0_24px_64px_rgba(10,15,31,0.38)] border border-amber-300/70 overflow-hidden animate-modal-pop"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Colorful animated header */}
-        <div className="relative bg-gradient-to-r from-indigo-600 via-violet-600 to-amber-500 px-5 py-4 text-white">
+        {/* Royal Imperial Navy & Burnished Gold Header */}
+        <div className="relative bg-gradient-to-r from-[#0e1836] via-[#1c2f63] to-[#2e1b52] px-5 py-4 text-amber-50 border-b-2 border-amber-400/70">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/20 backdrop-blur-xs">
-                <Sparkles className="h-5 w-5 text-white" />
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl royal-crest">
+                <Sparkles className="h-5 w-5" />
               </div>
               <div className="min-w-0">
-                <h2 className="text-base sm:text-lg font-extrabold truncate leading-tight">
+                <h2 className="font-royal text-base sm:text-lg font-bold truncate leading-tight text-amber-100">
                   {organizationName} · Live &amp; Upcoming
                 </h2>
-                <p className="text-[11px] sm:text-xs text-white/85">
+                <p className="text-[11px] sm:text-xs text-amber-200/80">
                   Today &amp; upcoming notices and scheduled exams
                 </p>
               </div>
@@ -106,7 +106,7 @@ export function WelcomeLiveModal({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl bg-white/15 p-2 text-white hover:bg-white/25 transition cursor-pointer shrink-0"
+              className="rounded-xl royal-btn-glass p-2 cursor-pointer shrink-0"
               aria-label="Close popup"
             >
               <X className="h-4 w-4" />

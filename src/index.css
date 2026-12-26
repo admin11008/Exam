@@ -1,34 +1,328 @@
 @import "tailwindcss";
 
+/* ============================================================
+   ROYAL IMPERIAL THEME — Deep Navy, Burnished Gold & Warm Ivory
+   ============================================================ */
+@theme {
+  /* Imperial Royal Navy / Sapphire (replaces default indigo) */
+  --color-indigo-50: #f3f5fb;
+  --color-indigo-100: #e3e8f6;
+  --color-indigo-200: #c5d0ec;
+  --color-indigo-300: #99addb;
+  --color-indigo-400: #6682c4;
+  --color-indigo-500: #3d599e;
+  --color-indigo-600: #1e3163;
+  --color-indigo-700: #16244b;
+  --color-indigo-800: #111c3b;
+  --color-indigo-900: #0d152d;
+  --color-indigo-950: #080d1e;
+
+  /* Royal Imperial Plum (accent gradients) */
+  --color-violet-50: #f7f4fc;
+  --color-violet-100: #ede6f9;
+  --color-violet-200: #dccdf3;
+  --color-violet-300: #c0a6e8;
+  --color-violet-400: #9c74d6;
+  --color-violet-500: #774bbf;
+  --color-violet-600: #552f94;
+  --color-violet-700: #432377;
+  --color-violet-800: #351c5f;
+  --color-violet-900: #29154a;
+  --color-violet-950: #1a0c32;
+
+  /* Burnished Antique Gold (replaces default amber) */
+  --color-amber-50: #fdf9ee;
+  --color-amber-100: #f8edd0;
+  --color-amber-200: #edd699;
+  --color-amber-300: #dfb95f;
+  --color-amber-400: #cf9e36;
+  --color-amber-500: #b8841f;
+  --color-amber-600: #966816;
+  --color-amber-700: #764f12;
+  --color-amber-800: #5d3e11;
+  --color-amber-900: #49300f;
+  --color-amber-950: #2d1c07;
+
+  /* Warm Royal Ivory & Ink Neutrals (replaces cold slate) */
+  --color-slate-50: #faf6ee;
+  --color-slate-100: #f3ecdd;
+  --color-slate-200: #e4d6b7;
+  --color-slate-300: #d1bc91;
+  --color-slate-400: #998a72;
+  --color-slate-500: #6d6151;
+  --color-slate-600: #4c453c;
+  --color-slate-700: #332f28;
+  --color-slate-800: #1e2438;
+  --color-slate-900: #13192b;
+  --color-slate-950: #0a0f1f;
+
+  /* Royal Jade / Emerald */
+  --color-emerald-50: #eef9f4;
+  --color-emerald-100: #d5f0e4;
+  --color-emerald-200: #aae0ca;
+  --color-emerald-300: #73c8a9;
+  --color-emerald-400: #3aa884;
+  --color-emerald-500: #158765;
+  --color-emerald-600: #0e6d51;
+  --color-emerald-700: #0b5741;
+  --color-emerald-800: #0a4635;
+  --color-emerald-900: #08392c;
+  --color-emerald-950: #042119;
+
+  /* Royal Crimson */
+  --color-rose-50: #fef2f4;
+  --color-rose-100: #fce4e8;
+  --color-rose-200: #f8c8d2;
+  --color-rose-300: #f19eae;
+  --color-rose-400: #e56a82;
+  --color-rose-500: #cc3b59;
+  --color-rose-600: #a82442;
+  --color-rose-700: #8a1b36;
+  --color-rose-800: #73182f;
+  --color-rose-900: #60172a;
+  --color-rose-950: #380915;
+}
+
+:root {
+  --royal-gold: #c69738;
+  --royal-gold-light: #e5c473;
+  --royal-gold-soft: rgba(198, 151, 56, 0.28);
+  --royal-navy: #16244b;
+  --royal-navy-deep: #0e1836;
+  --royal-ivory: #faf6ee;
+  --royal-surface: #fffdf8;
+}
+
 @layer base {
   body {
     font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background-color: var(--royal-ivory);
+    color: #13192b;
+  }
+
+  .font-royal {
+    font-family: 'Playfair Display', Georgia, 'Times New Roman', serif;
+    letter-spacing: 0.01em;
   }
 
   .font-mono-num {
     font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
     font-variant-numeric: tabular-nums;
   }
+
+  /* Royal focus rings across inputs, selects, and textareas */
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    border-color: #b8841f !important;
+    box-shadow: 0 0 0 3px rgba(198, 151, 56, 0.22);
+    outline: none;
+  }
 }
 
-/* Custom subtle scrollbars for Google Sheets style table */
+/* Royal Warm Parchment Canvas with subtle gold & sapphire sheen */
+.royal-canvas {
+  background-color: #faf6ee;
+  background-image:
+    radial-gradient(ellipse 80% 50% at 15% -10%, rgba(198, 151, 56, 0.14), transparent 60%),
+    radial-gradient(ellipse 70% 50% at 88% 0%, rgba(30, 49, 99, 0.09), transparent 58%),
+    linear-gradient(180deg, #fcf9f2 0%, #f7f0e2 100%);
+  background-attachment: fixed;
+}
+
+/* Royal Header Bar with Deep Navy & Gold Trim */
+.royal-header {
+  background: linear-gradient(135deg, #0f1a38 0%, #1a2b57 52%, #132044 100%);
+  border-bottom: 1.5px solid rgba(215, 173, 86, 0.55);
+  box-shadow:
+    0 4px 20px rgba(13, 21, 45, 0.24),
+    inset 0 -1px 0 rgba(248, 224, 156, 0.25);
+}
+
+/* Royal Bottom Mobile Nav */
+.royal-bottom-nav {
+  background: linear-gradient(180deg, rgba(16, 27, 56, 0.97) 0%, rgba(11, 19, 41, 0.99) 100%);
+  border-top: 1.5px solid rgba(215, 173, 86, 0.48);
+  box-shadow: 0 -6px 24px rgba(10, 15, 31, 0.28);
+}
+
+/* Royal Gold Crest / Emblem */
+.royal-crest {
+  background: linear-gradient(145deg, #e7c675 0%, #c69738 48%, #966816 100%);
+  border: 1px solid rgba(255, 241, 199, 0.7);
+  box-shadow:
+    0 2px 10px rgba(198, 151, 56, 0.42),
+    inset 0 1px 1px rgba(255, 251, 235, 0.65);
+  color: #0e1836;
+}
+
+/* Royal Card Surface with Double-Frame Gold Hairline */
+.royal-card {
+  background: linear-gradient(180deg, #ffffff 0%, #fffcf5 100%);
+  border: 1px solid rgba(198, 151, 56, 0.36);
+  box-shadow:
+    0 4px 18px -4px rgba(19, 25, 43, 0.08),
+    0 1px 2px rgba(150, 104, 22, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+/* Royal Primary & Action Button Enhancements across all components */
+@layer utilities {
+  /* Imperial Navy Primary Buttons with Gold Border Trim */
+  button.bg-indigo-600,
+  a.bg-indigo-600 {
+    background-image: linear-gradient(180deg, #273d78 0%, #16244b 100%);
+    border: 1px solid rgba(215, 173, 86, 0.55);
+    box-shadow:
+      0 2px 8px rgba(19, 25, 43, 0.22),
+      inset 0 1px 0 rgba(247, 226, 165, 0.32);
+    transition: transform 0.16s ease, box-shadow 0.16s ease, filter 0.16s ease, border-color 0.16s ease;
+  }
+
+  button.bg-indigo-600:hover:not(:disabled),
+  a.bg-indigo-600:hover {
+    background-image: linear-gradient(180deg, #2f498c 0%, #1b2d5e 100%);
+    border-color: rgba(235, 198, 114, 0.85);
+    box-shadow:
+      0 5px 14px rgba(19, 25, 43, 0.28),
+      0 0 0 1px rgba(215, 173, 86, 0.25),
+      inset 0 1px 0 rgba(255, 240, 194, 0.45);
+    transform: translateY(-0.5px);
+  }
+
+  button.bg-indigo-600:active:not(:disabled),
+  a.bg-indigo-600:active {
+    transform: translateY(0);
+  }
+
+  /* Royal Jade / Emerald Primary Action Buttons */
+  button.bg-emerald-600,
+  a.bg-emerald-600 {
+    background-image: linear-gradient(180deg, #168564 0%, #0d6249 100%);
+    border: 1px solid rgba(215, 173, 86, 0.42);
+    box-shadow:
+      0 2px 8px rgba(11, 87, 65, 0.22),
+      inset 0 1px 0 rgba(255, 255, 255, 0.24);
+    transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+  }
+
+  button.bg-emerald-600:hover:not(:disabled),
+  a.bg-emerald-600:hover {
+    background-image: linear-gradient(180deg, #1b9671 0%, #0f7255 100%);
+    border-color: rgba(235, 198, 114, 0.72);
+    box-shadow: 0 5px 14px rgba(11, 87, 65, 0.28);
+    transform: translateY(-0.5px);
+  }
+
+  /* Burnished Antique Gold Buttons */
+  button.bg-amber-500,
+  button.bg-amber-600,
+  a.bg-amber-500,
+  a.bg-amber-600 {
+    background-image: linear-gradient(180deg, #d6a43e 0%, #a57419 100%);
+    border: 1px solid rgba(255, 238, 190, 0.55);
+    box-shadow:
+      0 2px 8px rgba(150, 104, 22, 0.24),
+      inset 0 1px 0 rgba(255, 247, 222, 0.45);
+    transition: transform 0.16s ease, box-shadow 0.16s ease;
+  }
+
+  button.bg-amber-500:hover:not(:disabled),
+  button.bg-amber-600:hover:not(:disabled) {
+    background-image: linear-gradient(180deg, #e0b14b 0%, #b5801e 100%);
+    box-shadow: 0 5px 14px rgba(150, 104, 22, 0.3);
+    transform: translateY(-0.5px);
+  }
+
+  /* Royal Crimson Buttons */
+  button.bg-rose-600,
+  button.bg-red-600 {
+    background-image: linear-gradient(180deg, #bf2c4c 0%, #8f1c37 100%);
+    border: 1px solid rgba(248, 200, 210, 0.35);
+    box-shadow: 0 2px 8px rgba(138, 27, 54, 0.22);
+    transition: transform 0.16s ease, box-shadow 0.16s ease;
+  }
+
+  /* Royal Outlined White Buttons & Pills */
+  button.bg-white.border,
+  a.bg-white.border {
+    background: linear-gradient(180deg, #ffffff 0%, #fcf8ee 100%);
+    border-color: rgba(198, 151, 56, 0.42);
+    box-shadow: 0 1px 2px rgba(19, 25, 43, 0.05);
+    transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+  }
+
+  button.bg-white.border:hover:not(:disabled),
+  a.bg-white.border:hover {
+    border-color: rgba(184, 132, 31, 0.78);
+    background: linear-gradient(180deg, #fffdf8 0%, #f8eed7 100%);
+    box-shadow: 0 2px 8px rgba(150, 104, 22, 0.12);
+  }
+
+  /* Elevated Royal Card Framing on rounded-2xl / rounded-3xl white containers */
+  div.rounded-2xl.bg-white.border,
+  div.rounded-3xl.bg-white.border,
+  section.rounded-2xl.bg-white.border,
+  article.rounded-2xl.bg-white.border {
+    background: linear-gradient(180deg, #ffffff 0%, #fffcf6 100%);
+    border-color: rgba(198, 151, 56, 0.34);
+    box-shadow:
+      0 6px 20px -6px rgba(19, 25, 43, 0.08),
+      0 1px 3px rgba(150, 104, 22, 0.07),
+      inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  }
+}
+
+/* Royal Gold Button utility for Header CTAs */
+.royal-btn-gold {
+  background: linear-gradient(180deg, #e6c470 0%, #c69533 55%, #a8781d 100%);
+  color: #0e1836;
+  border: 1px solid rgba(255, 243, 204, 0.75);
+  box-shadow:
+    0 2px 10px rgba(198, 151, 56, 0.35),
+    inset 0 1px 0 rgba(255, 251, 235, 0.7);
+  transition: transform 0.16s ease, box-shadow 0.16s ease, filter 0.16s ease;
+}
+
+.royal-btn-gold:hover {
+  filter: brightness(1.05);
+  box-shadow:
+    0 4px 14px rgba(198, 151, 56, 0.48),
+    inset 0 1px 0 rgba(255, 251, 235, 0.85);
+  transform: translateY(-0.5px);
+}
+
+.royal-btn-glass {
+  background: rgba(255, 250, 235, 0.09);
+  color: #f8edd0;
+  border: 1px solid rgba(229, 196, 115, 0.35);
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.royal-btn-glass:hover {
+  background: rgba(229, 196, 115, 0.18);
+  border-color: rgba(235, 202, 122, 0.7);
+  color: #ffffff;
+}
+
+/* Custom subtle royal gold scrollbars for Google Sheets style table */
 .sheet-scroll::-webkit-scrollbar {
   width: 10px;
   height: 10px;
 }
 
 .sheet-scroll::-webkit-scrollbar-track {
-  background: #f1f5f9;
+  background: #f3ecdd;
 }
 
 .sheet-scroll::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
+  background: #cfa958;
   border-radius: 5px;
-  border: 2px solid #f1f5f9;
+  border: 2px solid #f3ecdd;
 }
 
 .sheet-scroll::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  background: #b8841f;
 }
 
 /* Rich Text & Media Content Styles (Editor + Viewer) */
@@ -66,11 +360,11 @@
 }
 
 .rich-content blockquote {
-  border-left: 3px solid #6366f1;
-  background: #eef2ff;
+  border-left: 3px solid #b8841f;
+  background: #fdf9ee;
   padding: 0.5rem 0.75rem;
   border-radius: 0.5rem;
-  color: #312e81;
+  color: #16244b;
   margin: 0.45em 0;
 }
 
@@ -116,15 +410,16 @@
 }
 
 .rich-content ul.rt-checklist > li[data-checked="true"]::before {
-  background: #4f46e5;
-  border-color: #4f46e5;
+  background: #1e3163;
+  border-color: #b8841f;
   box-shadow: inset 0 0 0 2px #fff;
 }
 
 .rich-content a {
-  color: #4f46e5;
+  color: #1e3163;
   text-decoration: underline;
-  font-weight: 500;
+  text-decoration-color: #c69738;
+  font-weight: 600;
 }
 
 .rich-content img,
@@ -132,7 +427,7 @@
   max-width: 100%;
   max-height: 360px;
   border-radius: 0.75rem;
-  border: 1px solid #e2e8f0;
+  border: 1px solid #e4d6b7;
   margin: 0.5rem 0;
   object-fit: contain;
   display: block;
@@ -178,17 +473,17 @@
   gap: 0.75rem;
   padding: 0.7rem 0.9rem;
   border-radius: 0.85rem;
-  border: 1px solid #cbd5e1;
-  background: linear-gradient(135deg, #ffffff 0%, #f8fafc 100%);
+  border: 1px solid #d1bc91;
+  background: linear-gradient(135deg, #ffffff 0%, #faf6ee 100%);
   text-decoration: none !important;
-  color: #0f172a;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+  color: #13192b;
+  box-shadow: 0 2px 6px rgba(19, 25, 43, 0.06);
   transition: border-color 0.15s ease, background 0.15s ease;
 }
 
 .rich-content .rt-embed-card-link:hover {
-  border-color: #6366f1;
-  background: #eef2ff;
+  border-color: #b8841f;
+  background: #fdf9ee;
 }
 
 .rich-content .rt-embed-card-link.rt-embed-card-apply {
@@ -260,8 +555,9 @@
 .rich-content .rt-embed-card-cta {
   font-size: 0.72rem;
   font-weight: 700;
-  color: #4f46e5;
-  background: #e0e7ff;
+  color: #16244b;
+  background: #f8edd0;
+  border: 1px solid rgba(184, 132, 31, 0.35);
   padding: 0.25rem 0.6rem;
   border-radius: 0.5rem;
   white-space: nowrap;
