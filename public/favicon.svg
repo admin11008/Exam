@@ -1,46 +1,24 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <linearGradient id="royalBg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#0d1633" />
-      <stop offset="52%" stop-color="#1b2d5e" />
-      <stop offset="100%" stop-color="#0b132b" />
+    <linearGradient id="crestGold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#e7c675" />
+      <stop offset="48%" stop-color="#c69738" />
+      <stop offset="100%" stop-color="#966816" />
     </linearGradient>
-    <radialGradient id="goldGlow" cx="50%" cy="35%" r="55%">
-      <stop offset="0%" stop-color="#f8df94" stop-opacity="0.22" />
-      <stop offset="100%" stop-color="#0d1633" stop-opacity="0" />
-    </radialGradient>
-    <linearGradient id="goldStroke" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#fff1c4" />
-      <stop offset="45%" stop-color="#e5be62" />
-      <stop offset="100%" stop-color="#a87619" />
-    </linearGradient>
-    <linearGradient id="goldFill" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#ffefc2" />
-      <stop offset="50%" stop-color="#dfb555" />
-      <stop offset="100%" stop-color="#b47f1e" />
+    <linearGradient id="innerGlow" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fffbeb" stop-opacity="0.45" />
+      <stop offset="35%" stop-color="#fffbeb" stop-opacity="0" />
     </linearGradient>
   </defs>
 
-  <!-- Deep Imperial Navy Rounded Crest Base -->
-  <rect width="512" height="512" rx="116" fill="url(#royalBg)" />
-  <rect width="512" height="512" rx="116" fill="url(#goldGlow)" />
+  <!-- Exact Royal Gold Crest Tile (matches .royal-crest in header) -->
+  <rect width="512" height="512" rx="124" fill="url(#crestGold)" />
+  <rect x="8" y="8" width="496" height="496" rx="116" fill="url(#innerGlow)" stroke="#fff1c7" stroke-opacity="0.72" stroke-width="12" />
 
-  <!-- Outer & Inner Burnished Gold Frame -->
-  <rect x="20" y="20" width="472" height="472" rx="100" fill="none" stroke="url(#goldStroke)" stroke-width="10" />
-  <rect x="42" y="42" width="428" height="428" rx="82" fill="none" stroke="#e5be62" stroke-opacity="0.35" stroke-width="3" />
-
-  <!-- Subtle Royal Crown Accent above Cap -->
-  <path d="M214 134 L228 104 L256 122 L284 104 L298 134 Z" fill="url(#goldFill)" />
-  <circle cx="228" cy="98" r="7" fill="#fff1c4" />
-  <circle cx="256" cy="90" r="8" fill="#fff1c4" />
-  <circle cx="284" cy="98" r="7" fill="#fff1c4" />
-
-  <!-- Royal Gold Graduation Cap Emblem -->
-  <g fill="none" stroke="url(#goldStroke)" stroke-width="24" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M402 224 L256 156 L110 224 L256 292 L402 224 Z" fill="url(#goldFill)" fill-opacity="0.18" />
-    <path d="M402 224 V316" />
-    <path d="M168 256 V340 C168 370 208 394 256 394 C304 394 344 370 344 340 V256" />
+  <!-- Exact Lucide GraduationCap in Deep Imperial Navy (#0e1836) -->
+  <g transform="translate(88 88) scale(14)" fill="none" stroke="#0e1836" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z" />
+    <path d="M22 10v6" />
+    <path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5" />
   </g>
-  <!-- Gold Tassel Bead -->
-  <circle cx="402" cy="330" r="14" fill="url(#goldFill)" />
 </svg>
