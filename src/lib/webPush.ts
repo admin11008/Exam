@@ -61,6 +61,21 @@ export async function getActivePushSubscription(): Promise<PushSubscription | nu
   }
 }
 
+async function getSwRegistrationWithTimeout(timeoutMs = 4000): Promise<ServiceWorkerRegistration | undefined> {
+  if (!('serviceWorker' in navigator)) return undefined;
+  try {
+    const reg = await navigator.serviceWorker.register('/sw.js').catch(() => undefined);
+    if (reg?.active) return reg;
+    const ready = await Promise.race<ServiceWorkerRegistration | undefined>([
+      navigator.serviceWorker.ready,
+      new Promise<undefined>((resolve) => window.setTimeout(() => resolve(reg), timeoutMs)),
+    ]);
+    return ready ?? reg;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function subscribeDeviceToPush(meta?: { zion?: string; deviceLabel?: string }): Promise<{
   ok: boolean;
   permission: NotificationPermission;
@@ -74,7 +89,13 @@ export async function subscribeDeviceToPush(meta?: { zion?: string; deviceLabel?
     };
   }
 
-  const permission = await Notification.requestPermission();
+  let permission: NotificationPermission;
+  try {
+    permission = await Notification.requestPermission();
+  } catch {
+    permission = Notification.permission;
+  }
+
   if (permission !== 'granted') {
     return {
       ok: false,
@@ -82,87 +103,80 @@ export async function subscribeDeviceToPush(meta?: { zion?: string; deviceLabel?
       error:
         permission === 'denied'
           ? 'Notifications are blocked in browser settings. Please allow notifications for this site.'
-          : 'Notification permission was dismissed.',
+          : 'Notification permission was dismissed. Please tap Allow in the browser prompt.',
     };
   }
 
-  const registration =
-    'serviceWorker' in navigator
-      ? ((await navigator.serviceWorker.register('/sw.js').catch(() => undefined)) ??
-          (await navigator.serviceWorker.ready.catch(() => undefined)))
-      : undefined;
-
+  const registration = await getSwRegistrationWithTimeout(4000);
   const { publicKey } = await api.getPushPublicKey().catch(() => ({ publicKey: '', autoSend: false }));
-  if (!publicKey || !registration || !('PushManager' in window)) {
-    try {
-      localStorage.setItem(LOCAL_NOTIF_KEY, '1');
-    } catch {
-      // ignore storage errors
-    }
-    const visitorId = getVisitorId();
-    await api
-      .subscribePush({
-        subscription: { endpoint: `browser://${visitorId}` },
-        zion: meta?.zion,
-        deviceLabel: meta?.deviceLabel || navigator.userAgent.slice(0, 80),
-        visitorId,
-      })
-      .catch(() => undefined);
 
+  if (publicKey && registration && 'PushManager' in window) {
     try {
-      if (registration && typeof registration.showNotification === 'function') {
-        await registration.showNotification('Notifications Enabled', {
-          body: 'You will receive alerts for upcoming exams and notices.',
-          icon: '/icon-192.png?v=3',
-          badge: '/icon-192.png?v=3',
+      const targetKeyBytes = urlBase64ToUint8Array(publicKey);
+      let subscription = await registration.pushManager.getSubscription();
+      if (subscription) {
+        try {
+          const existingKey = subscription.options?.applicationServerKey
+            ? new Uint8Array(subscription.options.applicationServerKey)
+            : null;
+          const sameKey =
+            existingKey &&
+            existingKey.length === targetKeyBytes.length &&
+            existingKey.every((b, i) => b === targetKeyBytes[i]);
+          if (!sameKey) {
+            await subscription.unsubscribe().catch(() => undefined);
+            subscription = null;
+          }
+        } catch {
+          // ignore key comparison error
+        }
+      }
+      if (!subscription) {
+        subscription = await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: targetKeyBytes,
         });
       }
-    } catch {
-      // ignore preview notification error
-    }
-    return { ok: true, permission };
-  }
 
-  const targetKeyBytes = urlBase64ToUint8Array(publicKey);
-  let subscription = await registration.pushManager.getSubscription();
-  if (subscription) {
-    // Check if existing subscription belongs to an old VAPID key (e.g. old Hostinger server)
-    try {
-      const existingKey = subscription.options?.applicationServerKey
-        ? new Uint8Array(subscription.options.applicationServerKey)
-        : null;
-      const sameKey =
-        existingKey &&
-        existingKey.length === targetKeyBytes.length &&
-        existingKey.every((b, i) => b === targetKeyBytes[i]);
-      if (!sameKey) {
-        await subscription.unsubscribe().catch(() => undefined);
-        subscription = null;
+      try {
+        localStorage.setItem(LOCAL_NOTIF_KEY, '1');
+        localStorage.setItem(VAPID_KEY_CACHE, publicKey);
+      } catch {
+        // ignore storage errors
       }
+
+      await api
+        .subscribePush({
+          subscription: subscription.toJSON(),
+          zion: meta?.zion,
+          deviceLabel: meta?.deviceLabel || navigator.userAgent.slice(0, 80),
+          visitorId: getVisitorId(),
+        })
+        .catch(() => undefined);
+
+      return { ok: true, permission };
     } catch {
-      // ignore key comparison error
+      // Fallback to local browser notifications if browser push service (FCM) is unavailable (e.g. embedded webview / Brave)
     }
-  }
-  if (!subscription) {
-    subscription = await registration.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: targetKeyBytes,
-    });
   }
 
   try {
     localStorage.setItem(LOCAL_NOTIF_KEY, '1');
-    localStorage.setItem(VAPID_KEY_CACHE, publicKey);
   } catch {
     // ignore storage errors
   }
 
-  await api.subscribePush({
-    subscription: subscription.toJSON(),
-    zion: meta?.zion,
-    deviceLabel: meta?.deviceLabel || navigator.userAgent.slice(0, 80),
-    visitorId: getVisitorId(),
-  });
+  try {
+    if (registration && typeof registration.showNotification === 'function') {
+      await registration.showNotification('Notifications Enabled', {
+        body: 'You will receive alerts for upcoming exams and notices.',
+        icon: '/icon-192.png?v=3',
+        badge: '/icon-192.png?v=3',
+      });
+    }
+  } catch {
+    // ignore preview notification error
+  }
 
   return { ok: true, permission };
 }

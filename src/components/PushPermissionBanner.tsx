@@ -203,6 +203,8 @@ export function PushPermissionBanner({ zion }: PushPermissionBannerProps) {
       } else {
         setErr(res.error || 'Could not enable notifications. Please allow in browser settings.');
       }
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Could not enable notifications in this browser.');
     } finally {
       setBusy(false);
     }
