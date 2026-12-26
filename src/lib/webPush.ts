@@ -1,6 +1,7 @@
 import { api, getVisitorId } from './api';
 
 const LOCAL_NOTIF_KEY = 'exam_local_notif_enabled';
+const VAPID_KEY_CACHE = 'exam_push_vapid_key';
 
 export function isPushSupported(): boolean {
   return (
@@ -20,9 +21,16 @@ export function isLocalNotificationsEnabled(): boolean {
 
 export async function isNotificationSubscribed(): Promise<boolean> {
   if (!isPushSupported() || Notification.permission !== 'granted') return false;
-  if (isLocalNotificationsEnabled()) return true;
   const sub = await getActivePushSubscription();
-  return Boolean(sub);
+  if (sub) {
+    try {
+      const cachedKey = localStorage.getItem(VAPID_KEY_CACHE);
+      if (cachedKey) return true;
+    } catch {
+      return true;
+    }
+  }
+  return isLocalNotificationsEnabled();
 }
 
 export function getNotificationPermission(): NotificationPermission | 'unsupported' {
@@ -115,16 +123,36 @@ export async function subscribeDeviceToPush(meta?: { zion?: string; deviceLabel?
     return { ok: true, permission };
   }
 
+  const targetKeyBytes = urlBase64ToUint8Array(publicKey);
   let subscription = await registration.pushManager.getSubscription();
+  if (subscription) {
+    // Check if existing subscription belongs to an old VAPID key (e.g. old Hostinger server)
+    try {
+      const existingKey = subscription.options?.applicationServerKey
+        ? new Uint8Array(subscription.options.applicationServerKey)
+        : null;
+      const sameKey =
+        existingKey &&
+        existingKey.length === targetKeyBytes.length &&
+        existingKey.every((b, i) => b === targetKeyBytes[i]);
+      if (!sameKey) {
+        await subscription.unsubscribe().catch(() => undefined);
+        subscription = null;
+      }
+    } catch {
+      // ignore key comparison error
+    }
+  }
   if (!subscription) {
     subscription = await registration.pushManager.subscribe({
       userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(publicKey),
+      applicationServerKey: targetKeyBytes,
     });
   }
 
   try {
     localStorage.setItem(LOCAL_NOTIF_KEY, '1');
+    localStorage.setItem(VAPID_KEY_CACHE, publicKey);
   } catch {
     // ignore storage errors
   }
@@ -132,7 +160,7 @@ export async function subscribeDeviceToPush(meta?: { zion?: string; deviceLabel?
   await api.subscribePush({
     subscription: subscription.toJSON(),
     zion: meta?.zion,
-    deviceLabel: meta?.deviceLabel,
+    deviceLabel: meta?.deviceLabel || navigator.userAgent.slice(0, 80),
     visitorId: getVisitorId(),
   });
 
@@ -144,6 +172,7 @@ export async function unsubscribeDeviceFromPush(): Promise<boolean> {
   try {
     try {
       localStorage.removeItem(LOCAL_NOTIF_KEY);
+      localStorage.removeItem(VAPID_KEY_CACHE);
     } catch {
       // ignore storage errors
     }
@@ -159,20 +188,55 @@ export async function unsubscribeDeviceFromPush(): Promise<boolean> {
 }
 
 /**
- * If the user already granted notification permission earlier, silently re-sync
- * their subscription with the backend so the server always has an up-to-date endpoint.
+ * If the user already granted notification permission earlier (including on old Hostinger server),
+ * silently migrate & re-sync their subscription to the active Cloudflare Push Worker VAPID key.
  */
 export async function syncExistingPushSubscription(meta?: { zion?: string }): Promise<boolean> {
   if (!isPushSupported() || Notification.permission !== 'granted') return false;
   try {
-    const sub = await getActivePushSubscription();
-    if (!sub) return false;
-    await api.subscribePush({
-      subscription: sub.toJSON(),
-      zion: meta?.zion,
-      visitorId: getVisitorId(),
-    });
-    return true;
+    if ('serviceWorker' in navigator && 'PushManager' in window) {
+      const reg =
+        (await navigator.serviceWorker.getRegistration('/sw.js').catch(() => undefined)) ??
+        (await navigator.serviceWorker.ready.catch(() => undefined));
+      const { publicKey } = await api.getPushPublicKey().catch(() => ({ publicKey: '', autoSend: false }));
+      if (reg && publicKey) {
+        const targetKeyBytes = urlBase64ToUint8Array(publicKey);
+        let sub = await reg.pushManager.getSubscription();
+        if (sub) {
+          const existingKey = sub.options?.applicationServerKey
+            ? new Uint8Array(sub.options.applicationServerKey)
+            : null;
+          const sameKey =
+            existingKey &&
+            existingKey.length === targetKeyBytes.length &&
+            existingKey.every((b, i) => b === targetKeyBytes[i]);
+          if (!sameKey) {
+            await sub.unsubscribe().catch(() => undefined);
+            sub = null;
+          }
+        }
+        if (!sub) {
+          sub = await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: targetKeyBytes,
+          });
+        }
+        try {
+          localStorage.setItem(LOCAL_NOTIF_KEY, '1');
+          localStorage.setItem(VAPID_KEY_CACHE, publicKey);
+        } catch {
+          // ignore
+        }
+        await api.subscribePush({
+          subscription: sub.toJSON(),
+          zion: meta?.zion,
+          deviceLabel: navigator.userAgent.slice(0, 80),
+          visitorId: getVisitorId(),
+        });
+        return true;
+      }
+    }
+    return false;
   } catch {
     return false;
   }
