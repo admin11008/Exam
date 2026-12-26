@@ -44,17 +44,17 @@
   --color-amber-950: #2d1c07;
 
   /* Warm Royal Ivory & Ink Neutrals (replaces cold slate) */
-  --color-slate-50: #faf6ee;
-  --color-slate-100: #f3ecdd;
-  --color-slate-200: #e4d6b7;
-  --color-slate-300: #d1bc91;
-  --color-slate-400: #998a72;
-  --color-slate-500: #6d6151;
-  --color-slate-600: #4c453c;
-  --color-slate-700: #332f28;
-  --color-slate-800: #1e2438;
-  --color-slate-900: #13192b;
-  --color-slate-950: #0a0f1f;
+  --color-slate-50: #faf5e8;
+  --color-slate-100: #f2e8d2;
+  --color-slate-200: #d6ba7d;
+  --color-slate-300: #bc9647;
+  --color-slate-400: #8f7b58;
+  --color-slate-500: #665946;
+  --color-slate-600: #463e33;
+  --color-slate-700: #2e2922;
+  --color-slate-800: #1b2238;
+  --color-slate-900: #11182c;
+  --color-slate-950: #090e1d;
 
   /* Royal Jade / Emerald */
   --color-emerald-50: #eef9f4;
@@ -243,33 +243,122 @@
     transition: transform 0.16s ease, box-shadow 0.16s ease;
   }
 
-  /* Royal Outlined White Buttons & Pills */
+  /* Royal Outlined White Buttons & Pills — Crisp 1.5px Burnished Gold */
+  button.bg-white.border,
+  a.bg-white.border,
+  button.border-slate-200,
+  button.border-slate-300,
+  a.border-slate-200,
+  a.border-slate-300 {
+    border-width: 1.5px;
+    border-color: #bd8f32;
+    box-shadow: 0 1px 3px rgba(19, 25, 43, 0.08);
+    transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease, transform 0.14s ease;
+  }
+
   button.bg-white.border,
   a.bg-white.border {
-    background: linear-gradient(180deg, #ffffff 0%, #fcf8ee 100%);
-    border-color: rgba(198, 151, 56, 0.42);
-    box-shadow: 0 1px 2px rgba(19, 25, 43, 0.05);
-    transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+    background: linear-gradient(180deg, #ffffff 0%, #fbf3e0 100%);
   }
 
   button.bg-white.border:hover:not(:disabled),
-  a.bg-white.border:hover {
-    border-color: rgba(184, 132, 31, 0.78);
-    background: linear-gradient(180deg, #fffdf8 0%, #f8eed7 100%);
-    box-shadow: 0 2px 8px rgba(150, 104, 22, 0.12);
+  a.bg-white.border:hover,
+  button.border-slate-200:hover:not(:disabled),
+  button.border-slate-300:hover:not(:disabled) {
+    border-color: #966816;
+    background: linear-gradient(180deg, #fffdf8 0%, #f5e5c0 100%);
+    box-shadow: 0 3px 10px rgba(150, 104, 22, 0.18);
   }
 
-  /* Elevated Royal Card Framing on rounded-2xl / rounded-3xl white containers */
+  /* Crisp Royal Borders on ALL Inside App Cards, Toolbars, Accordions & Modals */
+  main div.rounded-xl.border,
+  main div.rounded-2xl.border,
+  main div.rounded-3xl.border,
+  main section.rounded-xl.border,
+  main section.rounded-2xl.border,
+  main article.rounded-xl.border,
+  main article.rounded-2xl.border {
+    border-width: 1.5px;
+  }
+
+  main div.rounded-xl.bg-white.border,
+  main div.rounded-2xl.bg-white.border,
+  main div.rounded-3xl.bg-white.border,
+  main section.rounded-xl.bg-white.border,
+  main section.rounded-2xl.bg-white.border,
+  main article.rounded-xl.bg-white.border,
+  main article.rounded-2xl.bg-white.border,
   div.rounded-2xl.bg-white.border,
-  div.rounded-3xl.bg-white.border,
-  section.rounded-2xl.bg-white.border,
-  article.rounded-2xl.bg-white.border {
-    background: linear-gradient(180deg, #ffffff 0%, #fffcf6 100%);
-    border-color: rgba(198, 151, 56, 0.34);
+  div.rounded-3xl.bg-white.border {
+    background: linear-gradient(180deg, #ffffff 0%, #fffaf0 100%);
+    border-width: 1.5px;
+    border-color: #c89b3c;
     box-shadow:
-      0 6px 20px -6px rgba(19, 25, 43, 0.08),
-      0 1px 3px rgba(150, 104, 22, 0.07),
-      inset 0 1px 0 rgba(255, 255, 255, 0.9);
+      0 6px 20px -6px rgba(17, 24, 44, 0.12),
+      0 2px 5px rgba(150, 104, 22, 0.1),
+      inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  }
+
+  /* Richer Visible Royal Borders for Inner Dividers, Inputs, Selects & Colored Cards */
+  main .border-slate-100 {
+    border-color: #dfca98;
+  }
+
+  main .border-slate-200,
+  main .divide-slate-200 > :not([hidden]) ~ :not([hidden]) {
+    border-color: #cca24a;
+  }
+
+  main .border-slate-300 {
+    border-color: #b48428;
+  }
+
+  main .border-amber-200,
+  main .border-amber-200\/80 {
+    border-color: #c69128;
+  }
+
+  main .border-amber-300 {
+    border-color: #a87616;
+  }
+
+  main .border-indigo-200,
+  main .border-indigo-200\/80 {
+    border-color: #4f6ba8;
+  }
+
+  main .border-emerald-200,
+  main .border-emerald-200\/80 {
+    border-color: #258d6b;
+  }
+
+  /* Crisp 1.5px Gold Borders on Inputs, Selects, and Textareas */
+  main input:not([type="checkbox"]):not([type="radio"]),
+  main select,
+  main textarea,
+  form input:not([type="checkbox"]):not([type="radio"]),
+  form select,
+  form textarea {
+    border-width: 1.5px;
+    border-color: #bf9134;
+    background-color: #fffdf8;
+  }
+
+  /* Royal Gold Frame on Tables & Score Matrix Cells */
+  main table {
+    border-collapse: separate;
+  }
+
+  main th,
+  main td {
+    border-color: #d6b672;
+  }
+
+  /* Royal Segmented Filter / View Switcher Bars */
+  main div.inline-flex.rounded-lg.border {
+    border-width: 1.5px;
+    border-color: #c29334;
+    background-color: #f4ead2;
   }
 }
 
