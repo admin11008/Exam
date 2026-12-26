@@ -2621,4 +2621,165 @@ export const firestoreApi = {
 
     return { totalWritten, counts };
   },
+
+  // Admin: Merge duplicate participants & users sharing the same email (keeps the one with marks/submissions, removes newly created duplicates)
+  deduplicateAccountsByEmail: async (): Promise<{
+    mergedEmails: string[];
+    removedParticipants: number;
+    removedUsers: number;
+    movedSubmissions: number;
+  }> => {
+    const [users, participants, submissions] = await Promise.all([
+      fetchCollection<UserAccount & { authUid?: string }>('users'),
+      fetchCollection<Participant>('participants'),
+      fetchCollection<Submission>('submissions'),
+    ]);
+
+    const subsByPid = new Map<string, Submission[]>();
+    for (const s of submissions) {
+      const list = subsByPid.get(s.participantId) || [];
+      list.push(s);
+      subsByPid.set(s.participantId, list);
+    }
+
+    const userById = new Map(users.map((u) => [u.id, u]));
+    const emailForPart = (p: Participant): string => {
+      const direct = (p.email || '').trim().toLowerCase();
+      if (direct) return direct;
+      if (p.userId) {
+        const u = userById.get(p.userId);
+        if (u?.email) return u.email.trim().toLowerCase();
+      }
+      const linkedU = users.find((u) => u.participantId === p.id && u.email);
+      return linkedU ? linkedU.email.trim().toLowerCase() : '';
+    };
+
+    const partsByEmail = new Map<string, Participant[]>();
+    for (const p of participants) {
+      const em = emailForPart(p);
+      if (!em) continue;
+      const list = partsByEmail.get(em) || [];
+      list.push(p);
+      partsByEmail.set(em, list);
+    }
+
+    const usersByEmail = new Map<string, Array<UserAccount & { authUid?: string }>>();
+    for (const u of users) {
+      const em = (u.email || '').trim().toLowerCase();
+      if (!em) continue;
+      const list = usersByEmail.get(em) || [];
+      list.push(u);
+      usersByEmail.set(em, list);
+    }
+
+    const allEmails = new Set<string>([...partsByEmail.keys(), ...usersByEmail.keys()]);
+    const mergedEmails: string[] = [];
+    let removedParticipants = 0;
+    let removedUsers = 0;
+    let movedSubmissions = 0;
+    const now = new Date().toISOString();
+
+    for (const em of allEmails) {
+      const pList = partsByEmail.get(em) || [];
+      const uList = usersByEmail.get(em) || [];
+      if (pList.length <= 1 && uList.length <= 1) continue;
+
+      const batch = writeBatch(firestore);
+      let didWork = false;
+
+      // 1. Pick keeper participant: highest submission count, then active, then oldest createdAt
+      let keeperPart: Participant | null = null;
+      if (pList.length > 0) {
+        const sortedParts = pList.slice().sort((a, b) => {
+          const sa = (subsByPid.get(a.id) || []).length;
+          const sb = (subsByPid.get(b.id) || []).length;
+          if (sb !== sa) return sb - sa;
+          if (Boolean(b.active) !== Boolean(a.active)) return b.active ? 1 : -1;
+          return (a.createdAt || '').localeCompare(b.createdAt || '');
+        });
+        keeperPart = sortedParts[0];
+        const keeperExamIds = new Set((subsByPid.get(keeperPart.id) || []).map((s) => s.examId));
+
+        for (let i = 1; i < sortedParts.length; i++) {
+          const dup = sortedParts[i];
+          const dupSubs = subsByPid.get(dup.id) || [];
+          for (const s of dupSubs) {
+            if (!keeperExamIds.has(s.examId)) {
+              batch.update(doc(firestore, 'submissions', s.id), {
+                participantId: keeperPart.id,
+                participantName: keeperPart.fullName,
+                zion: keeperPart.zion,
+              });
+              keeperExamIds.add(s.examId);
+              movedSubmissions += 1;
+            }
+          }
+          batch.delete(doc(firestore, 'participants', dup.id));
+          removedParticipants += 1;
+          didWork = true;
+        }
+      }
+
+      // 2. Pick keeper user doc: prefer doc with real Firebase authUid (so login hits by UID directly),
+      //    and link it to keeperPart (preserving marks, managementId, zion, branch, phone).
+      if (uList.length > 0) {
+        const authUidFound = uList.find((u) => u.authUid)?.authUid || '';
+        const sortedUsers = uList.slice().sort((a, b) => {
+          const aIsAuth = a.id === authUidFound ? 1 : 0;
+          const bIsAuth = b.id === authUidFound ? 1 : 0;
+          if (bIsAuth !== aIsAuth) return bIsAuth - aIsAuth;
+          const aHasMarks = a.participantId === keeperPart?.id ? 1 : 0;
+          const bHasMarks = b.participantId === keeperPart?.id ? 1 : 0;
+          if (bHasMarks !== aHasMarks) return bHasMarks - aHasMarks;
+          return (a.createdAt || '').localeCompare(b.createdAt || '');
+        });
+        const keeperUser = sortedUsers[0];
+        const mergedZion = keeperPart?.zion || uList.find((u) => u.zion)?.zion || '';
+        const mergedBranch = keeperPart?.branch || uList.find((u) => u.branch)?.branch || '';
+        const mergedPhone = keeperPart?.phone || uList.find((u) => u.phone)?.phone || '';
+        const mergedName = keeperPart?.fullName || keeperUser.fullName;
+        const mergedMgmtId = keeperPart?.managementId || uList.find((u) => u.managementId)?.managementId || DEFAULT_MANAGEMENT_ID;
+        const mergedHasGoogle = uList.some((u) => u.hasGoogle);
+
+        const userPatch: Record<string, unknown> = {
+          fullName: mergedName,
+          zion: mergedZion,
+          branch: mergedBranch,
+          phone: mergedPhone,
+          managementId: mergedMgmtId,
+          hasGoogle: mergedHasGoogle,
+          status: keeperPart ? 'joined' : keeperUser.status,
+          updatedAt: now,
+        };
+        if (keeperPart) userPatch.participantId = keeperPart.id;
+        if (authUidFound && !keeperUser.authUid) userPatch.authUid = authUidFound;
+
+        batch.update(doc(firestore, 'users', keeperUser.id), userPatch);
+        if (keeperPart) {
+          batch.update(doc(firestore, 'participants', keeperPart.id), {
+            email: em,
+            userId: keeperUser.id,
+            branch: mergedBranch,
+            phone: mergedPhone,
+            hasGoogle: mergedHasGoogle,
+            active: true,
+            approvalStatus: 'approved',
+          });
+        }
+
+        for (let i = 1; i < sortedUsers.length; i++) {
+          batch.delete(doc(firestore, 'users', sortedUsers[i].id));
+          removedUsers += 1;
+          didWork = true;
+        }
+      }
+
+      if (didWork) {
+        await batch.commit();
+        mergedEmails.push(em);
+      }
+    }
+
+    return { mergedEmails, removedParticipants, removedUsers, movedSubmissions };
+  },
 };

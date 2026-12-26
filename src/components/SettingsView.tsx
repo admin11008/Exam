@@ -32,6 +32,30 @@ export function SettingsView({
   const [error, setError] = useState('');
   const [importing, setImporting] = useState(false);
   const [importStatus, setImportStatus] = useState('');
+  const [deduping, setDeduping] = useState(false);
+  const [dedupStatus, setDedupStatus] = useState('');
+
+  async function handleDeduplicateAccounts() {
+    setError('');
+    setDedupStatus('Scanning duplicate email accounts...');
+    setDeduping(true);
+    try {
+      const res = await api.deduplicateAccountsByEmail();
+      if (res.mergedEmails.length === 0) {
+        setDedupStatus('No duplicate email accounts found — all accounts are clean!');
+      } else {
+        setDedupStatus(
+          `Cleaned ${res.mergedEmails.length} duplicate email(s): removed ${res.removedParticipants} duplicate member(s), ${res.removedUsers} duplicate user(s), moved ${res.movedSubmissions} submission(s). Emails: ${res.mergedEmails.join(', ')}`
+        );
+      }
+      await onRefreshData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to deduplicate accounts');
+      setDedupStatus('');
+    } finally {
+      setDeduping(false);
+    }
+  }
 
   async function handleImportBackup(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -264,8 +288,20 @@ export function SettingsView({
                 className="hidden"
               />
             </label>
+            <button
+              type="button"
+              disabled={deduping}
+              onClick={() => void handleDeduplicateAccounts()}
+              className="inline-flex items-center gap-2 rounded-xl border border-indigo-300 bg-indigo-50 px-4 py-2 text-xs font-bold text-indigo-800 hover:bg-indigo-100 disabled:opacity-50 cursor-pointer"
+            >
+              <Database className="h-3.5 w-3.5" />
+              <span>{deduping ? 'Cleaning Duplicates...' : 'Merge Duplicate Emails'}</span>
+            </button>
             {importStatus && (
               <span className="text-xs font-semibold text-emerald-700">{importStatus}</span>
+            )}
+            {dedupStatus && (
+              <span className="text-xs font-semibold text-emerald-700">{dedupStatus}</span>
             )}
           </div>
         </div>
