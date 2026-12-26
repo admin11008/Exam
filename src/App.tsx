@@ -1882,7 +1882,7 @@ export function App() {
           className="fixed bottom-20 lg:bottom-6 left-3 right-3 sm:left-auto sm:right-6 sm:w-[360px] z-40 rounded-2xl border border-indigo-200 bg-white/95 backdrop-blur-md p-3.5 shadow-[0_12px_36px_rgba(79,70,229,0.18)] flex items-center gap-3"
         >
           <img
-            src="/icon-192.png"
+            src="/icon-192.png?v=2"
             alt={settings.organizationName}
             className="h-11 w-11 rounded-xl shadow-xs shrink-0"
           />
