@@ -191,16 +191,16 @@ function buildOgHtml({
   <meta name="twitter:title" content="${safeTitle}" />
   <meta name="twitter:description" content="${safeDesc}" />
   <meta name="twitter:image" content="${safeImg}" />
-  <meta http-equiv="refresh" content="0;url=${safeTargetUrl}" />
-  <link rel="canonical" href="${safeTargetUrl}" />
 </head>
 <body style="font-family:system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;background:#f8fafc;color:#1e293b;margin:0;">
-  <div style="text-align:center;padding:24px;">
-    <p style="font-size:16px;font-weight:600;margin:0 0 8px;">${safeTitle}</p>
-    <p style="font-size:14px;color:#64748b;margin:0 0 16px;">Opening Exam Portal...</p>
-    <a href="${safeTargetUrl}" style="display:inline-block;padding:10px 20px;background:#4f46e5;color:#fff;border-radius:10px;text-decoration:none;font-weight:600;font-size:14px;">Continue to Exam Portal</a>
-  </div>
   <script>window.location.replace(${JSON.stringify(targetUrl)});</script>
+  <noscript>
+    <div style="text-align:center;padding:24px;">
+      <p style="font-size:16px;font-weight:600;margin:0 0 8px;">${safeTitle}</p>
+      <p style="font-size:14px;color:#64748b;margin:0 0 16px;">Opening Exam Portal...</p>
+      <a href="${safeTargetUrl}" style="display:inline-block;padding:10px 20px;background:#4f46e5;color:#fff;border-radius:10px;text-decoration:none;font-weight:600;font-size:14px;">Continue to Exam Portal</a>
+    </div>
+  </noscript>
 </body>
 </html>`;
 }
@@ -308,9 +308,6 @@ export default {
       // Member registration share route: /apply
       if (pathname === '/apply' && (request.method === 'GET' || request.method === 'HEAD')) {
         const targetUrl = `${SITE_ORIGIN}/?apply=1`;
-        if (!isCrawlerRequest(request)) {
-          return Response.redirect(targetUrl, 302);
-        }
         const html = buildOgHtml({
           title: 'Member Registration — Exam',
           description: 'Select your Zion & enter your Full Name to get your official Zion Member ID.',
@@ -416,9 +413,6 @@ export default {
 
 async function handleNoticeShare(request, env, workerOrigin, noticeId) {
   const targetUrl = `${SITE_ORIGIN}/?notice=${encodeURIComponent(noticeId)}`;
-  if (!isCrawlerRequest(request)) {
-    return Response.redirect(targetUrl, 302);
-  }
 
   let meta = await getMetaFromDb(env, 'notice', noticeId);
   if (!meta) {
@@ -470,10 +464,6 @@ async function handleExamShare(request, env, workerOrigin, examId, liveToken, li
   const targetUrl = liveToken
     ? `${SITE_ORIGIN}/?exam=${encodeURIComponent(examId)}&live=${encodeURIComponent(liveToken)}`
     : `${SITE_ORIGIN}/?exam=${encodeURIComponent(examId)}`;
-
-  if (!isCrawlerRequest(request)) {
-    return Response.redirect(targetUrl, 302);
-  }
 
   let meta = await getMetaFromDb(env, 'exam', examId);
   if (!meta) {
