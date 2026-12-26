@@ -1,0 +1,775 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model (Exam Portal — exam-sni-app)
+// ===============================================================
+//
+// Collection: settings/{docId}
+//   - docId == 'app': Non-sensitive organization settings only (NO passwords/secrets)
+//   - organizationName: string (1..200)
+//   - adminUsername: string (optional, <= 100)
+//   - defaultQuestionPoints: number (optional, 0..1000)
+//   - requireMemberApproval: bool (optional)
+//   - googleClientId: string (optional, <= 300)
+//   - pushAutoSend: bool (optional)
+//   - updatedAt: string (<= 64) | timestamp (optional)
+//
+// Collection: zions/{id}
+//   - id: string (optional, <= 128)
+//   - name: string (required, 1..150)
+//   - description: string (optional, <= 1000)
+//   - codePrefix: string (optional, <= 30)
+//   - createdAt: string (<= 64) | timestamp (optional)
+//
+// Collection: managements/{id}
+//   - id: string (optional, <= 128)
+//   - name: string (required, 1..150)
+//   - description: string (optional, <= 1000)
+//   - joinCode: string (required, 1..64)
+//   - isDefault: bool (optional)
+//   - createdAt: string (<= 64) | timestamp (optional)
+//
+// Collection: hosts/{id} (Admin-only)
+//   - id: string (optional, <= 128)
+//   - managementId: string (required, 1..128)
+//   - username: string (required, 1..100)
+//   - displayName: string (optional, <= 150)
+//   - email: string (optional, <= 254)
+//   - authUid: string (optional, <= 128)
+//   - active: bool (required)
+//   - createdAt: string (<= 64) | timestamp (optional)
+//
+// Collection: users/{userId}
+//   - id: string (optional, <= 128)
+//   - authUid: string (optional, <= 128, immutable once set)
+//   - email: string (required, valid email, <= 254)
+//   - fullName: string (required, 1..200)
+//   - zion: string (optional, <= 150)
+//   - branch: string (optional, <= 150)
+//   - phone: string (optional, <= 40)
+//   - managementId: string (optional, <= 128)
+//   - managementName: string (optional, <= 150)
+//   - participantId: string (optional, <= 128)
+//   - memberCode: string (optional, <= 64)
+//   - claimedParticipantId: string (optional, <= 128)
+//   - claimStatus: string (optional, 'none' | 'pending' | 'approved' | 'rejected')
+//   - status: string (required, 'onboarding' | 'waiting' | 'joined')
+//   - hasGoogle: bool (optional)
+//   - createdAt: string (<= 64) | timestamp (optional, immutable)
+//   - updatedAt: string (<= 64) | timestamp (optional)
+//
+// Collection: participants/{id}
+//   - id: string (optional, <= 128)
+//   - fullName: string (required, 1..200)
+//   - zion: string (required, 1..150)
+//   - branch: string (optional, <= 150)
+//   - memberCode: string (optional, <= 64)
+//   - phone: string (optional, <= 40)
+//   - email: string (optional, <= 254)
+//   - hasGoogle: bool (optional)
+//   - managementId: string (optional, <= 128)
+//   - userId: string (optional, <= 128, immutable for non-admin)
+//   - active: bool (optional)
+//   - approvalStatus: string (optional, 'approved' | 'pending' | 'rejected')
+//   - appliedViaLink: bool (optional)
+//   - createdAt: string (<= 64) | timestamp (optional, immutable)
+//   - updatedAt: string (<= 64) | timestamp (optional)
+//
+// Collection: exams/{id}
+//   - id: string (optional, <= 128)
+//   - title: string (required, 1..300)
+//   - subtitle: string (optional, <= 500)
+//   - note: string (optional, <= 50000)
+//   - startDateTime: string (required, 1..64)
+//   - endDateTime: string (required, 1..64)
+//   - resultDateTime: string (optional, <= 64)
+//   - defaultPoints: number (optional, 0..1000)
+//   - timeLimitMinutes: number | null (optional, 0..1440)
+//   - passingPercent: number (optional, 0..100)
+//   - shuffleQuestions: bool (optional)
+//   - shuffleOptions: bool (optional)
+//   - allowRetake: bool (optional)
+//   - scorePolicy: string (optional, 'highest' | 'latest')
+//   - showResultImmediately: bool (optional)
+//   - status: string (required, 'draft' | 'published' | 'archived')
+//   - questions: list (optional, <= 500)
+//   - questionCount: number (optional, 0..500)
+//   - totalPoints: number (optional, 0..100000)
+//   - submissionCount: number (optional, 0..1000000)
+//   - createdAt: string (<= 64) | timestamp (optional)
+//   - updatedAt: string (<= 64) | timestamp (optional)
+//
+// Collection: exam_live_links/{id}
+//   - id: string (optional, <= 128)
+//   - examId: string (required, 1..128)
+//   - token: string (required, 1..128)
+//   - durationMinutes: number (required, 1..10080)
+//   - expiresAt: string (1..64) | timestamp (required)
+//   - active: bool (required)
+//   - createdAt: string (<= 64) | timestamp (optional)
+//
+// Collection: submissions/{id}
+//   - id: string (optional, <= 128)
+//   - examId: string (required, 1..128)
+//   - examTitle: string (optional, <= 300)
+//   - examDate: string (optional, <= 32)
+//   - participantId: string (required, 1..128)
+//   - participantName: string (optional, <= 200)
+//   - zion: string (optional, <= 150)
+//   - managementId: string (optional, <= 128)
+//   - answers: map (optional, <= 500 entries)
+//   - score: number (required, 0..maxScore)
+//   - maxScore: number (required, 0..100000)
+//   - percentage: number (optional, 0..100)
+//   - passed: bool (optional)
+//   - correctCount: number (optional, 0..500)
+//   - totalQuestions: number (optional, 0..500)
+//   - startedAt: string (<= 64) | timestamp (optional)
+//   - submittedAt: string (1..64) | timestamp (required)
+//   - durationSeconds: number (optional, 0..86400)
+//   - clientSubmissionId: string (optional, <= 128)
+//   - isPractice: bool (optional)
+//
+// Collection: notices/{id}
+//   - id: string (optional, <= 128)
+//   - title: string (required, 1..300)
+//   - message: string (optional, <= 50000)
+//   - examDateTime: string (optional, <= 64)
+//   - zion: string (required, 1..150)
+//   - priority: string (required, 'normal' | 'important')
+//   - active: bool (required)
+//   - createdAt: string (<= 64) | timestamp (optional)
+//   - updatedAt: string (<= 64) | timestamp (optional)
+//
+// Collection: reactions/{id}
+//   - id: string (optional, <= 256)
+//   - targetType: string (optional, 'exam' | 'notice' | 'participant' | 'score')
+//   - targetId: string (optional, <= 128)
+//   - hearts: int (required, >= 0)
+//   - thumbsUp: int (required, >= 0)
+//   - updatedAt: string (<= 64) | timestamp (optional)
+//
+// Collection: reaction_votes/{id}
+//   - id: string (optional, <= 256)
+//   - targetType: string (required, 'exam' | 'notice' | 'participant' | 'score')
+//   - targetId: string (required, 1..128)
+//   - kind: string (required, 'heart' | 'thumbsUp')
+//   - voterKey: string (required, 1..128)
+//   - createdAt: string (<= 64) | timestamp (optional)
+//
+// Collection: old_status_transfers/{id} (Admin-only)
+//   - id: string (optional, <= 128)
+//   - oldParticipantId: string (required, 1..128)
+//   - targetUserId: string (required, 1..128)
+//   - targetParticipantId: string (required, 1..128)
+//   - copiedCount: int (required, >= 0)
+//   - copiedAt: string (1..64) | timestamp (required)
+//
+// Collection: push_subscriptions/{id}
+//   - id: string (optional, <= 256)
+//   - endpoint: string (required, 1..2048)
+//   - p256dh: string (optional, <= 512)
+//   - auth: string (optional, <= 256)
+//   - userAgent: string (optional, <= 512)
+//   - deviceLabel: string (optional, <= 200)
+//   - userId: string (optional, <= 128)
+//   - zion: string (optional, <= 150)
+//   - visitorId: string (optional, <= 128)
+//   - active: bool (optional)
+//   - createdAt: string (<= 64) | timestamp (optional)
+//   - updatedAt: string (<= 64) | timestamp (optional)
+//
+// Collection: push_logs/{id} (Admin-only)
+// Collection: push_scheduled/{id} (Admin-only)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return request.auth != null && request.auth.token.email == 'admin11008@gmail.com';
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isOwnUserDoc(userId) {
+      return isAuthenticated() && (
+        request.auth.uid == userId ||
+        (resource != null && (
+          ('authUid' in resource.data && resource.data.authUid == request.auth.uid) ||
+          ('email' in resource.data && request.auth.token.email != null && resource.data.email == request.auth.token.email)
+        ))
+      );
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    function isOptionalNumber(data, field, minVal, maxVal) {
+      return !(field in data) || (data[field] is number && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function isValidDateOrTimestamp(val) {
+      return val is timestamp || (val is string && val.size() >= 1 && val.size() <= 64);
+    }
+
+    function isOptionalDateOrTimestamp(data, field) {
+      return !(field in data) || data[field] is timestamp || (data[field] is string && data[field].size() <= 64);
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+             email.size() >= 3 &&
+             email.size() <= 254 &&
+             email.matches('^[a-zA-Z0-9._%+\\-]+@[a-zA-Z0-9.\\-]+\\.[a-zA-Z]{2,}$');
+    }
+
+    function isImmutableIfPresent(field) {
+      return !(field in resource.data) ||
+             (field in request.resource.data && request.resource.data[field] == resource.data[field]);
+    }
+
+    // ===============================================================
+    // Domain Validators (Called in BOTH create and update rules)
+    // ===============================================================
+
+    function isValidAppSettings(data) {
+      return hasOnlyAllowedFields(data, [
+               'organizationName', 'adminUsername', 'defaultQuestionPoints',
+               'requireMemberApproval', 'googleClientId', 'pushAutoSend', 'updatedAt'
+             ]) &&
+             !('adminPassword' in data) &&
+             !('password' in data) &&
+             !('passwordHash' in data) &&
+             isOptionalString(data, 'organizationName', 200) &&
+             isOptionalString(data, 'adminUsername', 100) &&
+             isOptionalNumber(data, 'defaultQuestionPoints', 0, 1000) &&
+             isOptionalBool(data, 'requireMemberApproval') &&
+             isOptionalString(data, 'googleClientId', 300) &&
+             isOptionalBool(data, 'pushAutoSend') &&
+             isOptionalDateOrTimestamp(data, 'updatedAt');
+    }
+
+    function isValidZion(data) {
+      return hasOnlyAllowedFields(data, ['id', 'name', 'description', 'codePrefix', 'createdAt']) &&
+             hasRequiredFields(data, ['name']) &&
+             isOptionalString(data, 'id', 128) &&
+             isValidString(data.name, 1, 150) &&
+             isOptionalString(data, 'description', 1000) &&
+             isOptionalString(data, 'codePrefix', 30) &&
+             isOptionalDateOrTimestamp(data, 'createdAt');
+    }
+
+    function isValidManagement(data) {
+      return hasOnlyAllowedFields(data, ['id', 'name', 'description', 'joinCode', 'isDefault', 'createdAt']) &&
+             hasRequiredFields(data, ['name', 'joinCode']) &&
+             isOptionalString(data, 'id', 128) &&
+             isValidString(data.name, 1, 150) &&
+             isOptionalString(data, 'description', 1000) &&
+             isValidString(data.joinCode, 1, 64) &&
+             isOptionalBool(data, 'isDefault') &&
+             isOptionalDateOrTimestamp(data, 'createdAt');
+    }
+
+    function isValidHost(data) {
+      return hasOnlyAllowedFields(data, [
+               'id', 'managementId', 'username', 'displayName',
+               'email', 'authUid', 'active', 'createdAt'
+             ]) &&
+             hasRequiredFields(data, ['managementId', 'username', 'active']) &&
+             isOptionalString(data, 'id', 128) &&
+             isValidString(data.managementId, 1, 128) &&
+             isValidString(data.username, 1, 100) &&
+             isOptionalString(data, 'displayName', 150) &&
+             isOptionalString(data, 'email', 254) &&
+             isOptionalString(data, 'authUid', 128) &&
+             data.active is bool &&
+             isOptionalDateOrTimestamp(data, 'createdAt');
+    }
+
+    function isValidUser(data) {
+      return hasOnlyAllowedFields(data, [
+               'id', 'authUid', 'email', 'fullName', 'zion', 'branch', 'phone',
+               'managementId', 'managementName', 'participantId', 'memberCode',
+               'claimedParticipantId', 'claimStatus', 'status', 'hasGoogle',
+               'createdAt', 'updatedAt'
+             ]) &&
+             hasRequiredFields(data, ['email', 'fullName', 'status']) &&
+             !('role' in data) &&
+             !('isAdmin' in data) &&
+             !('permissions' in data) &&
+             isOptionalString(data, 'id', 128) &&
+             isOptionalString(data, 'authUid', 128) &&
+             isValidEmail(data.email) &&
+             isValidString(data.fullName, 1, 200) &&
+             isOptionalString(data, 'zion', 150) &&
+             isOptionalString(data, 'branch', 150) &&
+             isOptionalString(data, 'phone', 40) &&
+             isOptionalString(data, 'managementId', 128) &&
+             isOptionalString(data, 'managementName', 150) &&
+             isOptionalString(data, 'participantId', 128) &&
+             isOptionalString(data, 'memberCode', 64) &&
+             isOptionalString(data, 'claimedParticipantId', 128) &&
+             (!('claimStatus' in data) || data.claimStatus in ['none', 'pending', 'approved', 'rejected']) &&
+             data.status in ['onboarding', 'waiting', 'joined'] &&
+             isOptionalBool(data, 'hasGoogle') &&
+             isOptionalDateOrTimestamp(data, 'createdAt') &&
+             isOptionalDateOrTimestamp(data, 'updatedAt');
+    }
+
+    function isValidParticipant(data) {
+      return hasOnlyAllowedFields(data, [
+               'id', 'fullName', 'zion', 'branch', 'memberCode', 'phone', 'email',
+               'hasGoogle', 'managementId', 'userId', 'active', 'approvalStatus',
+               'appliedViaLink', 'createdAt', 'updatedAt'
+             ]) &&
+             hasRequiredFields(data, ['fullName', 'zion']) &&
+             isOptionalString(data, 'id', 128) &&
+             isValidString(data.fullName, 1, 200) &&
+             isValidString(data.zion, 1, 150) &&
+             isOptionalString(data, 'branch', 150) &&
+             isOptionalString(data, 'memberCode', 64) &&
+             isOptionalString(data, 'phone', 40) &&
+             isOptionalString(data, 'email', 254) &&
+             isOptionalBool(data, 'hasGoogle') &&
+             isOptionalString(data, 'managementId', 128) &&
+             isOptionalString(data, 'userId', 128) &&
+             isOptionalBool(data, 'active') &&
+             (!('approvalStatus' in data) || data.approvalStatus in ['approved', 'pending', 'rejected']) &&
+             isOptionalBool(data, 'appliedViaLink') &&
+             isOptionalDateOrTimestamp(data, 'createdAt') &&
+             isOptionalDateOrTimestamp(data, 'updatedAt');
+    }
+
+    function isValidExam(data) {
+      return hasOnlyAllowedFields(data, [
+               'id', 'title', 'subtitle', 'note', 'startDateTime', 'endDateTime',
+               'resultDateTime', 'defaultPoints', 'timeLimitMinutes', 'passingPercent',
+               'shuffleQuestions', 'shuffleOptions', 'allowRetake', 'scorePolicy',
+               'showResultImmediately', 'status', 'questions', 'questionCount',
+               'totalPoints', 'submissionCount', 'createdAt', 'updatedAt'
+             ]) &&
+             hasRequiredFields(data, ['title', 'startDateTime', 'endDateTime', 'status']) &&
+             isOptionalString(data, 'id', 128) &&
+             isValidString(data.title, 1, 300) &&
+             isOptionalString(data, 'subtitle', 500) &&
+             isOptionalString(data, 'note', 50000) &&
+             isValidString(data.startDateTime, 1, 64) &&
+             isValidString(data.endDateTime, 1, 64) &&
+             isOptionalString(data, 'resultDateTime', 64) &&
+             isOptionalNumber(data, 'defaultPoints', 0, 1000) &&
+             (!('timeLimitMinutes' in data) || data.timeLimitMinutes == null || (data.timeLimitMinutes is number && data.timeLimitMinutes >= 0 && data.timeLimitMinutes <= 1440)) &&
+             isOptionalNumber(data, 'passingPercent', 0, 100) &&
+             isOptionalBool(data, 'shuffleQuestions') &&
+             isOptionalBool(data, 'shuffleOptions') &&
+             isOptionalBool(data, 'allowRetake') &&
+             (!('scorePolicy' in data) || data.scorePolicy in ['highest', 'latest']) &&
+             isOptionalBool(data, 'showResultImmediately') &&
+             data.status in ['draft', 'published', 'archived'] &&
+             (!('questions' in data) || (data.questions is list && data.questions.size() <= 500)) &&
+             isOptionalNumber(data, 'questionCount', 0, 500) &&
+             isOptionalNumber(data, 'totalPoints', 0, 100000) &&
+             isOptionalNumber(data, 'submissionCount', 0, 1000000) &&
+             isOptionalDateOrTimestamp(data, 'createdAt') &&
+             isOptionalDateOrTimestamp(data, 'updatedAt');
+    }
+
+    function isValidExamLiveLink(data) {
+      return hasOnlyAllowedFields(data, [
+               'id', 'examId', 'token', 'durationMinutes', 'expiresAt', 'active', 'createdAt'
+             ]) &&
+             hasRequiredFields(data, ['examId', 'token', 'durationMinutes', 'expiresAt', 'active']) &&
+             isOptionalString(data, 'id', 128) &&
+             isValidString(data.examId, 1, 128) &&
+             isValidString(data.token, 1, 128) &&
+             data.durationMinutes is number && data.durationMinutes >= 1 && data.durationMinutes <= 10080 &&
+             isValidDateOrTimestamp(data.expiresAt) &&
+             data.active is bool &&
+             isOptionalDateOrTimestamp(data, 'createdAt');
+    }
+
+    function isValidSubmission(data) {
+      return hasOnlyAllowedFields(data, [
+               'id', 'examId', 'examTitle', 'examDate', 'participantId', 'participantName',
+               'zion', 'managementId', 'answers', 'score', 'maxScore', 'percentage',
+               'passed', 'correctCount', 'totalQuestions', 'startedAt', 'submittedAt',
+               'durationSeconds', 'clientSubmissionId', 'isPractice'
+             ]) &&
+             hasRequiredFields(data, ['examId', 'participantId', 'score', 'maxScore', 'submittedAt']) &&
+             isOptionalString(data, 'id', 128) &&
+             isValidString(data.examId, 1, 128) &&
+             isOptionalString(data, 'examTitle', 300) &&
+             isOptionalString(data, 'examDate', 32) &&
+             isValidString(data.participantId, 1, 128) &&
+             isOptionalString(data, 'participantName', 200) &&
+             isOptionalString(data, 'zion', 150) &&
+             isOptionalString(data, 'managementId', 128) &&
+             (!('answers' in data) || (data.answers is map && data.answers.size() <= 500)) &&
+             data.maxScore is number && data.maxScore >= 0 && data.maxScore <= 100000 &&
+             data.score is number && data.score >= 0 && data.score <= data.maxScore &&
+             isOptionalNumber(data, 'percentage', 0, 100) &&
+             isOptionalBool(data, 'passed') &&
+             isOptionalNumber(data, 'correctCount', 0, 500) &&
+             isOptionalNumber(data, 'totalQuestions', 0, 500) &&
+             isOptionalDateOrTimestamp(data, 'startedAt') &&
+             isValidDateOrTimestamp(data.submittedAt) &&
+             isOptionalNumber(data, 'durationSeconds', 0, 86400) &&
+             isOptionalString(data, 'clientSubmissionId', 128) &&
+             isOptionalBool(data, 'isPractice');
+    }
+
+    function isValidNotice(data) {
+      return hasOnlyAllowedFields(data, [
+               'id', 'title', 'message', 'examDateTime', 'zion',
+               'priority', 'active', 'createdAt', 'updatedAt'
+             ]) &&
+             hasRequiredFields(data, ['title', 'zion', 'priority', 'active']) &&
+             isOptionalString(data, 'id', 128) &&
+             isValidString(data.title, 1, 300) &&
+             isOptionalString(data, 'message', 50000) &&
+             isOptionalString(data, 'examDateTime', 64) &&
+             isValidString(data.zion, 1, 150) &&
+             data.priority in ['normal', 'important'] &&
+             data.active is bool &&
+             isOptionalDateOrTimestamp(data, 'createdAt') &&
+             isOptionalDateOrTimestamp(data, 'updatedAt');
+    }
+
+    function isValidReaction(data) {
+      return hasOnlyAllowedFields(data, ['id', 'targetType', 'targetId', 'hearts', 'thumbsUp', 'updatedAt']) &&
+             ('hearts' in data || 'thumbsUp' in data) &&
+             isOptionalString(data, 'id', 256) &&
+             (!('targetType' in data) || data.targetType in ['exam', 'notice', 'participant', 'score']) &&
+             isOptionalString(data, 'targetId', 128) &&
+             (!('hearts' in data) || (data.hearts is int && data.hearts >= 0 && data.hearts <= 10000000)) &&
+             (!('thumbsUp' in data) || (data.thumbsUp is int && data.thumbsUp >= 0 && data.thumbsUp <= 10000000)) &&
+             isOptionalDateOrTimestamp(data, 'updatedAt');
+    }
+
+    function isValidReactionVote(data) {
+      return hasOnlyAllowedFields(data, ['id', 'targetType', 'targetId', 'kind', 'voterKey', 'createdAt']) &&
+             hasRequiredFields(data, ['targetType', 'targetId', 'kind', 'voterKey']) &&
+             isOptionalString(data, 'id', 256) &&
+             data.targetType in ['exam', 'notice', 'participant', 'score'] &&
+             isValidString(data.targetId, 1, 128) &&
+             data.kind in ['heart', 'thumbsUp'] &&
+             isValidString(data.voterKey, 1, 128) &&
+             isOptionalDateOrTimestamp(data, 'createdAt');
+    }
+
+    function isValidOldStatusTransfer(data) {
+      return hasOnlyAllowedFields(data, [
+               'id', 'oldParticipantId', 'targetUserId', 'targetParticipantId',
+               'copiedCount', 'copiedAt'
+             ]) &&
+             hasRequiredFields(data, ['oldParticipantId', 'targetUserId', 'targetParticipantId', 'copiedCount', 'copiedAt']) &&
+             isOptionalString(data, 'id', 128) &&
+             isValidString(data.oldParticipantId, 1, 128) &&
+             isValidString(data.targetUserId, 1, 128) &&
+             isValidString(data.targetParticipantId, 1, 128) &&
+             data.copiedCount is int && data.copiedCount >= 0 && data.copiedCount <= 10000 &&
+             isValidDateOrTimestamp(data.copiedAt);
+    }
+
+    function isValidPushSubscription(data) {
+      return hasOnlyAllowedFields(data, [
+               'id', 'endpoint', 'p256dh', 'auth', 'userAgent', 'deviceLabel',
+               'userId', 'zion', 'visitorId', 'active', 'createdAt', 'updatedAt'
+             ]) &&
+             hasRequiredFields(data, ['endpoint']) &&
+             isOptionalString(data, 'id', 256) &&
+             isValidString(data.endpoint, 1, 2048) &&
+             isOptionalString(data, 'p256dh', 512) &&
+             isOptionalString(data, 'auth', 256) &&
+             isOptionalString(data, 'userAgent', 512) &&
+             isOptionalString(data, 'deviceLabel', 200) &&
+             isOptionalString(data, 'userId', 128) &&
+             isOptionalString(data, 'zion', 150) &&
+             isOptionalString(data, 'visitorId', 128) &&
+             isOptionalBool(data, 'active') &&
+             isOptionalDateOrTimestamp(data, 'createdAt') &&
+             isOptionalDateOrTimestamp(data, 'updatedAt');
+    }
+
+    function isValidPushLog(data) {
+      return hasOnlyAllowedFields(data, [
+               'id', 'title', 'body', 'url', 'sourceType', 'itemIds',
+               'sentCount', 'failedCount', 'removedCount', 'totalDevices',
+               'triggeredBy', 'createdAt'
+             ]) &&
+             hasRequiredFields(data, ['title', 'createdAt']) &&
+             isOptionalString(data, 'id', 128) &&
+             isValidString(data.title, 1, 300) &&
+             isOptionalString(data, 'body', 5000) &&
+             isOptionalString(data, 'url', 500) &&
+             (!('sourceType' in data) || data.sourceType in ['notice', 'exam', 'custom', 'batch']) &&
+             (!('itemIds' in data) || (data.itemIds is list && data.itemIds.size() <= 100)) &&
+             isOptionalNumber(data, 'sentCount', 0, 1000000) &&
+             isOptionalNumber(data, 'failedCount', 0, 1000000) &&
+             isOptionalNumber(data, 'removedCount', 0, 1000000) &&
+             isOptionalNumber(data, 'totalDevices', 0, 1000000) &&
+             (!('triggeredBy' in data) || data.triggeredBy in ['manual', 'auto', 'scheduled']) &&
+             isValidDateOrTimestamp(data.createdAt);
+    }
+
+    function isValidPushScheduled(data) {
+      return hasOnlyAllowedFields(data, [
+               'id', 'mode', 'title', 'message', 'priority', 'saveAsNotice',
+               'zion', 'items', 'scheduledAt', 'status', 'error', 'sentLogId',
+               'createdAt', 'updatedAt'
+             ]) &&
+             hasRequiredFields(data, ['mode', 'scheduledAt', 'status']) &&
+             isOptionalString(data, 'id', 128) &&
+             data.mode in ['custom', 'items'] &&
+             isOptionalString(data, 'title', 300) &&
+             isOptionalString(data, 'message', 10000) &&
+             (!('priority' in data) || data.priority in ['normal', 'important']) &&
+             isOptionalBool(data, 'saveAsNotice') &&
+             isOptionalString(data, 'zion', 150) &&
+             (!('items' in data) || (data.items is list && data.items.size() <= 100)) &&
+             isValidDateOrTimestamp(data.scheduledAt) &&
+             data.status in ['pending', 'sent', 'failed', 'cancelled'] &&
+             isOptionalString(data, 'error', 1000) &&
+             isOptionalString(data, 'sentLogId', 128) &&
+             isOptionalDateOrTimestamp(data, 'createdAt') &&
+             isOptionalDateOrTimestamp(data, 'updatedAt');
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // App settings: public read only for docId == 'app'; admin-only write
+    match /settings/{docId} {
+      allow read: if docId == 'app' || isAdmin();
+      allow create, update: if isAdmin() && (docId != 'app' || isValidAppSettings(request.resource.data));
+      allow delete: if isAdmin();
+    }
+
+    // Zions: public read; admin-only write
+    match /zions/{id} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidZion(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // Managements: public read (join-code lookup & display); admin-only write
+    match /managements/{id} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidManagement(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // Hosts: strictly admin-only (never publicly enumerable)
+    match /hosts/{id} {
+      allow read: if isAdmin();
+      allow create, update: if isAdmin() && isValidHost(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // Users: owner read/create/update without self-escalation; admin full access
+    match /users/{userId} {
+      allow read: if isAdmin() || isOwnUserDoc(userId);
+
+      allow create: if isValidUser(request.resource.data) && (
+        isAdmin() ||
+        (
+          isOwner(userId) &&
+          (!('authUid' in request.resource.data) || request.resource.data.authUid == request.auth.uid) &&
+          (!('claimStatus' in request.resource.data) || request.resource.data.claimStatus in ['none', 'pending'])
+        )
+      );
+
+      allow update: if isValidUser(request.resource.data) && (
+        isAdmin() ||
+        (
+          isOwnUserDoc(userId) &&
+          isImmutableIfPresent('authUid') &&
+          isImmutableIfPresent('createdAt') &&
+          (
+            !('claimStatus' in request.resource.data) ||
+            request.resource.data.claimStatus == resource.data.get('claimStatus', 'none') ||
+            request.resource.data.claimStatus in ['none', 'pending']
+          )
+        )
+      );
+
+      allow delete: if isAdmin();
+    }
+
+    // Participants: public read; signed-in join or public pending apply; owner profile edit or admin
+    match /participants/{id} {
+      allow read: if true;
+
+      allow create: if isValidParticipant(request.resource.data) && (
+        isAdmin() ||
+        (
+          isAuthenticated() &&
+          'userId' in request.resource.data &&
+          request.resource.data.userId == request.auth.uid
+        ) ||
+        (
+          'approvalStatus' in request.resource.data &&
+          request.resource.data.approvalStatus == 'pending' &&
+          (!('userId' in request.resource.data) || request.resource.data.userId == '')
+        )
+      );
+
+      allow update: if isValidParticipant(request.resource.data) && (
+        isAdmin() ||
+        (
+          isAuthenticated() &&
+          'userId' in resource.data &&
+          resource.data.userId == request.auth.uid &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['fullName', 'zion', 'branch', 'phone', 'updatedAt'])
+        )
+      );
+
+      allow delete: if isAdmin();
+    }
+
+    // Exams: public read for published exams only; admin read/write all
+    match /exams/{id} {
+      allow read: if isAdmin() || resource.data.status == 'published';
+      allow create, update: if isAdmin() && isValidExam(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // Live exam links: public read for token validation; admin-only write
+    match /exam_live_links/{id} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidExamLiveLink(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // Submissions: public read (scoreboard & review); public/signed-in create with validation; admin update/delete
+    match /submissions/{id} {
+      allow read: if true;
+      allow create: if isValidSubmission(request.resource.data);
+      allow update: if isAdmin() && isValidSubmission(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // Notices: public read; admin-only write
+    match /notices/{id} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidNotice(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // Reactions: public read; bounded single-step non-negative integer create/update; admin delete
+    match /reactions/{id} {
+      allow read: if true;
+
+      allow create: if isValidReaction(request.resource.data) && (
+        isAdmin() ||
+        (request.resource.data.get('hearts', 0) <= 1 && request.resource.data.get('thumbsUp', 0) <= 1)
+      );
+
+      allow update: if isValidReaction(request.resource.data) && (
+        isAdmin() ||
+        (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['hearts', 'thumbsUp', 'updatedAt']) &&
+          (request.resource.data.get('hearts', 0) - resource.data.get('hearts', 0)) in [-1, 0, 1] &&
+          (request.resource.data.get('thumbsUp', 0) - resource.data.get('thumbsUp', 0)) in [-1, 0, 1]
+        )
+      );
+
+      allow delete: if isAdmin();
+    }
+
+    // Reaction votes: public read & immutable create; admin-only update/delete
+    match /reaction_votes/{id} {
+      allow read: if true;
+      allow create: if isValidReactionVote(request.resource.data);
+      allow update: if isAdmin() && isValidReactionVote(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // Old status transfers: admin-only
+    match /old_status_transfers/{id} {
+      allow read: if isAdmin();
+      allow create, update: if isAdmin() && isValidOldStatusTransfer(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // Push subscriptions: visitors can subscribe/update their device; read/delete admin or own doc
+    match /push_subscriptions/{id} {
+      allow read, delete: if isAdmin() || (
+        isAuthenticated() && (
+          id == request.auth.uid ||
+          (resource != null && 'userId' in resource.data && resource.data.userId == request.auth.uid)
+        )
+      );
+
+      allow create: if isValidPushSubscription(request.resource.data) && (
+        isAdmin() ||
+        !('userId' in request.resource.data) ||
+        request.resource.data.userId == '' ||
+        (isAuthenticated() && request.resource.data.userId == request.auth.uid)
+      );
+
+      allow update: if isValidPushSubscription(request.resource.data) && (
+        isAdmin() ||
+        (
+          (
+            (isAuthenticated() && (id == request.auth.uid || ('userId' in resource.data && resource.data.userId == request.auth.uid))) ||
+            resource.data.endpoint == request.resource.data.endpoint
+          ) &&
+          (
+            !('userId' in request.resource.data) ||
+            request.resource.data.userId == '' ||
+            (isAuthenticated() && request.resource.data.userId == request.auth.uid)
+          )
+        )
+      );
+    }
+
+    // Push logs: admin-only
+    match /push_logs/{id} {
+      allow read: if isAdmin();
+      allow create, update: if isAdmin() && isValidPushLog(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // Scheduled pushes: admin-only
+    match /push_scheduled/{id} {
+      allow read: if isAdmin();
+      allow create, update: if isAdmin() && isValidPushScheduled(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // Default deny all other paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
