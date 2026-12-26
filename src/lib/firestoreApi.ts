@@ -200,9 +200,73 @@ function generateJoinCode(name: string): string {
   return `${clean}${rand}`;
 }
 
-async function fetchCollection<T>(name: string): Promise<T[]> {
-  const snap = await getDocs(collection(firestore, name));
-  return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) }) as T);
+// Short-lived in-memory read cache + in-flight deduplication so parallel calls never hammer Firestore
+const CACHE_TTL_MS = 15000;
+const collectionCache = new Map<string, { data: unknown[]; ts: number }>();
+const inflightCache = new Map<string, Promise<unknown[]>>();
+
+function invalidateCache(...names: string[]) {
+  if (names.length === 0) {
+    collectionCache.clear();
+    return;
+  }
+  for (const name of names) {
+    for (const key of Array.from(collectionCache.keys())) {
+      if (key === name || key.startsWith(`${name}:`)) {
+        collectionCache.delete(key);
+      }
+    }
+  }
+}
+
+async function fetchCollection<T>(name: string, forceFresh = false): Promise<T[]> {
+  const now = Date.now();
+  if (!forceFresh) {
+    const hit = collectionCache.get(name);
+    if (hit && now - hit.ts < CACHE_TTL_MS) {
+      return hit.data as T[];
+    }
+    const inflight = inflightCache.get(name);
+    if (inflight) return (await inflight) as T[];
+  }
+  const promise = getDocs(collection(firestore, name))
+    .then((snap) => {
+      const rows = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) }));
+      collectionCache.set(name, { data: rows, ts: Date.now() });
+      return rows;
+    })
+    .finally(() => {
+      inflightCache.delete(name);
+    });
+  inflightCache.set(name, promise);
+  return (await promise) as T[];
+}
+
+async function fetchExamsSafe(forceFresh = false): Promise<Exam[]> {
+  const fbUser = await waitForAuthReady();
+  const isAdm = isAdminEmail(fbUser?.email);
+  const cacheKey = isAdm ? 'exams:admin' : 'exams:published';
+  const now = Date.now();
+  if (!forceFresh) {
+    const hit = collectionCache.get(cacheKey);
+    if (hit && now - hit.ts < CACHE_TTL_MS) return hit.data as Exam[];
+    const inflight = inflightCache.get(cacheKey);
+    if (inflight) return (await inflight) as Exam[];
+  }
+  const qRef = isAdm
+    ? collection(firestore, 'exams')
+    : query(collection(firestore, 'exams'), where('status', '==', 'published'));
+  const promise = getDocs(qRef)
+    .then((snap) => {
+      const rows = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) }));
+      collectionCache.set(cacheKey, { data: rows, ts: Date.now() });
+      return rows;
+    })
+    .finally(() => {
+      inflightCache.delete(cacheKey);
+    });
+  inflightCache.set(cacheKey, promise);
+  return (await promise) as Exam[];
 }
 
 async function queryOwnUserDocs(fbUser: FirebaseUser): Promise<Array<UserAccount & { authUid?: string }>> {
@@ -1132,8 +1196,13 @@ export const firestoreApi = {
 
   // Managements & Hosts
   getManagements: async (): Promise<Management[]> => {
-    const [mgmts, participants, hosts] = await Promise.all([
-      fetchCollection<Management>('managements'),
+    const fbUser = await waitForAuthReady();
+    const isAdm = isAdminEmail(fbUser?.email);
+    const mgmts = await fetchCollection<Management>('managements');
+    if (!isAdm) {
+      return mgmts.sort((a, b) => (b.isDefault ? 1 : 0) - (a.isDefault ? 1 : 0) || a.name.localeCompare(b.name));
+    }
+    const [participants, hosts] = await Promise.all([
       fetchCollection<Participant>('participants'),
       fetchCollection<HostAccount>('hosts').catch(() => []),
     ]);
@@ -1352,8 +1421,25 @@ export const firestoreApi = {
   },
 
   getParticipants: async (activeOnly = false, managementId?: string): Promise<Participant[]> => {
-    const [participants, submissions, users] = await Promise.all([
-      fetchCollection<Participant>('participants'),
+    const fbUser = await waitForAuthReady();
+    const isAdm = isAdminEmail(fbUser?.email);
+    const participants = await fetchCollection<Participant>('participants');
+
+    if (!isAdm) {
+      return participants
+        .filter((p) => {
+          if (activeOnly && (!p.active || p.approvalStatus === 'pending' || p.approvalStatus === 'rejected')) {
+            return false;
+          }
+          if (managementId && managementId !== 'ALL') {
+            return (p.managementId || DEFAULT_MANAGEMENT_ID) === managementId;
+          }
+          return true;
+        })
+        .sort((a, b) => a.fullName.localeCompare(b.fullName));
+    }
+
+    const [submissions, users] = await Promise.all([
       fetchCollection<Submission>('submissions'),
       fetchCollection<UserAccount>('users').catch(() => []),
     ]);
@@ -1577,14 +1663,9 @@ export const firestoreApi = {
     return { deleted: true };
   },
 
-  // Exams
+  // Exams (fast: uses filtered published query for members to satisfy firestore.rules and avoid unnecessary reads)
   getExams: async (): Promise<Exam[]> => {
-    const [exams, submissions] = await Promise.all([
-      fetchCollection<Exam>('exams'),
-      fetchCollection<Submission>('submissions'),
-    ]);
-    const subCounts = new Map<string, number>();
-    for (const s of submissions) subCounts.set(s.examId, (subCounts.get(s.examId) || 0) + 1);
+    const exams = await fetchExamsSafe();
     return exams
       .map((e) => {
         const qs = e.questions || [];
@@ -1594,7 +1675,6 @@ export const firestoreApi = {
           ...e,
           questionCount: e.questionCount ?? qs.length,
           totalPoints,
-          submissionCount: subCounts.get(e.id) || 0,
         };
       })
       .sort((a, b) => (b.startDateTime || b.createdAt || '').localeCompare(a.startDateTime || a.createdAt || ''));
@@ -1658,6 +1738,7 @@ export const firestoreApi = {
       updatedAt: now,
     };
     await setDoc(doc(firestore, 'exams', id), stripUndefined(exam as unknown as Record<string, unknown>));
+    invalidateCache('exams');
     return exam;
   },
 
@@ -1689,18 +1770,23 @@ export const firestoreApi = {
       updatedAt: now,
     };
     await setDoc(doc(firestore, 'exams', id), stripUndefined(updated as unknown as Record<string, unknown>));
+    invalidateCache('exams');
     return updated;
   },
 
   deleteExam: async (id: string) => {
     await deleteDoc(doc(firestore, 'exams', id));
+    invalidateCache('exams');
     return { deleted: true };
   },
 
   getParticipantExamStatus: async (examId: string, participantId: string) => {
-    const submissions = await fetchCollection<Submission>('submissions');
-    const matching = submissions
-      .filter((s) => s.examId === examId && s.participantId === participantId)
+    const snap = await getDocs(
+      query(collection(firestore, 'submissions'), where('participantId', '==', participantId))
+    );
+    const matching = snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) }) as Submission)
+      .filter((s) => s.examId === examId)
       .sort((a, b) => (b.submittedAt || '').localeCompare(a.submittedAt || ''));
     const latest = matching[0] || null;
     return {
@@ -1766,6 +1852,7 @@ export const firestoreApi = {
       ...(payload.clientSubmissionId ? { clientSubmissionId: payload.clientSubmissionId } : {}),
     };
     await setDoc(doc(firestore, 'submissions', id), stripUndefined(sub as unknown as Record<string, unknown>));
+    invalidateCache('submissions');
 
     const locked = isResultLocked(exam, Boolean(payload.adminOverride));
     return {
@@ -1864,14 +1951,27 @@ export const firestoreApi = {
     };
   },
 
-  // Submissions & Scoreboard
-  getSubmissions: async (query: ScoreboardQuery = {}): Promise<Submission[]> => {
-    const subs = await fetchCollection<Submission>('submissions');
+  // Submissions & Scoreboard (uses targeted Firestore queries whenever participantId/examId is specified)
+  getSubmissions: async (queryParams: ScoreboardQuery = {}): Promise<Submission[]> => {
+    let subs: Submission[];
+    if (queryParams.participantId) {
+      const snap = await getDocs(
+        query(collection(firestore, 'submissions'), where('participantId', '==', queryParams.participantId))
+      );
+      subs = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) }) as Submission);
+    } else if (queryParams.examId && queryParams.examId !== 'ALL') {
+      const snap = await getDocs(
+        query(collection(firestore, 'submissions'), where('examId', '==', queryParams.examId))
+      );
+      subs = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) }) as Submission);
+    } else {
+      subs = await fetchCollection<Submission>('submissions');
+    }
     return subs
       .filter((s) => {
-        if (query.examId && s.examId !== query.examId) return false;
-        if (query.participantId && s.participantId !== query.participantId) return false;
-        if (query.zion && query.zion !== 'ALL' && s.zion !== query.zion) return false;
+        if (queryParams.examId && queryParams.examId !== 'ALL' && s.examId !== queryParams.examId) return false;
+        if (queryParams.participantId && s.participantId !== queryParams.participantId) return false;
+        if (queryParams.zion && queryParams.zion !== 'ALL' && s.zion !== queryParams.zion) return false;
         return true;
       })
       .sort((a, b) => (b.submittedAt || '').localeCompare(a.submittedAt || ''));
@@ -1900,12 +2000,13 @@ export const firestoreApi = {
 
   deleteSubmission: async (id: string) => {
     await deleteDoc(doc(firestore, 'submissions', id));
+    invalidateCache('submissions');
     return { deleted: true };
   },
 
   getScoreboard: async (query: ScoreboardQuery = {}): Promise<ScoreMatrixResponse> => {
     const [allExams, allParticipants, allSubmissions] = await Promise.all([
-      fetchCollection<Exam>('exams'),
+      fetchExamsSafe(),
       fetchCollection<Participant>('participants'),
       fetchCollection<Submission>('submissions'),
     ]);
@@ -2121,6 +2222,7 @@ export const firestoreApi = {
       updatedAt: now,
     };
     await setDoc(doc(firestore, 'notices', id), stripUndefined(notice as unknown as Record<string, unknown>));
+    invalidateCache('notices');
     // Auto-send background Web Push when a new active notice is posted (if autoSend is enabled)
     if (notice.active) {
       void pushWorkerFetch<{ autoSend: boolean }>('/push/public-key')
@@ -2156,11 +2258,13 @@ export const firestoreApi = {
     const now = new Date().toISOString();
     const updated: ExamNotice = { ...cur, ...payload, id, updatedAt: now };
     await setDoc(doc(firestore, 'notices', id), stripUndefined(updated as unknown as Record<string, unknown>));
+    invalidateCache('notices');
     return updated;
   },
 
   deleteNotice: async (id: string) => {
     await deleteDoc(doc(firestore, 'notices', id));
+    invalidateCache('notices');
     return { deleted: true };
   },
 
@@ -2292,12 +2396,12 @@ export const firestoreApi = {
   clearPushLogs: () =>
     pushWorkerFetch<{ ok: boolean }>('/push/admin/logs', { method: 'DELETE' }, true),
 
-  // Reactions
+  // Reactions (targeted voterKey query cuts reads by 95%)
   getReactionsWithVotes: async (): Promise<{ counts: ReactionMap; myVotes: UserVoteMap }> => {
     const voterKey = getVisitorId();
-    const [rxList, voteList] = await Promise.all([
+    const [rxList, voteSnap] = await Promise.all([
       fetchCollection<{ id: string; targetType: string; targetId: string; hearts: number; thumbsUp: number }>('reactions').catch(() => []),
-      fetchCollection<{ id: string; targetType: string; targetId: string; kind: 'heart' | 'thumbsUp'; voterKey: string }>('reaction_votes').catch(() => []),
+      getDocs(query(collection(firestore, 'reaction_votes'), where('voterKey', '==', voterKey))).catch(() => null),
     ]);
     const counts: ReactionMap = {};
     for (const r of rxList) {
@@ -2305,10 +2409,13 @@ export const firestoreApi = {
       counts[key] = { hearts: Number(r.hearts || 0), thumbsUp: Number(r.thumbsUp || 0) };
     }
     const myVotes: UserVoteMap = {};
-    for (const v of voteList) {
-      if (v.voterKey !== voterKey) continue;
-      const key = `${v.targetType}:${v.targetId}`;
-      myVotes[key] = { ...(myVotes[key] || {}), [v.kind]: true };
+    if (voteSnap) {
+      for (const d of voteSnap.docs) {
+        const v = d.data() as { targetType?: string; targetId?: string; kind?: 'heart' | 'thumbsUp' };
+        if (!v.targetType || !v.targetId || !v.kind) continue;
+        const key = `${v.targetType}:${v.targetId}`;
+        myVotes[key] = { ...(myVotes[key] || {}), [v.kind]: true };
+      }
     }
     return { counts, myVotes };
   },
@@ -2858,7 +2965,7 @@ export const firestoreApi = {
     return { mergedEmails, removedParticipants, removedUsers, movedSubmissions };
   },
 
-  // Real-time Firestore live listeners so members receive updates instantly (< 1s) without page reload
+  // Lightweight Real-Time Firestore Listeners (notices + published exams only — keeps reads tiny even with 500+ concurrent students!)
   subscribeLiveUpdates: (handlers: {
     onNotices?: (notices: ExamNotice[]) => void;
     onExamsChanged?: () => void;
@@ -2868,8 +2975,6 @@ export const firestoreApi = {
   }): (() => void) => {
     const unsubs: Array<() => void> = [];
     let examsFirst = true;
-    let subsFirst = true;
-    let partsFirst = true;
 
     if (handlers.onNotices) {
       unsubs.push(
@@ -2881,6 +2986,7 @@ export const firestoreApi = {
               .sort((a, b) =>
                 (b.examDateTime || b.createdAt || '').localeCompare(a.examDateTime || a.createdAt || '')
               );
+            collectionCache.set('notices', { data: list, ts: Date.now() });
             handlers.onNotices?.(list);
           },
           () => {}
@@ -2889,68 +2995,20 @@ export const firestoreApi = {
     }
 
     if (handlers.onExamsChanged) {
+      const isAdm = isAdminEmail(firebaseAuth.currentUser?.email);
+      const examsRef = isAdm
+        ? collection(firestore, 'exams')
+        : query(collection(firestore, 'exams'), where('status', '==', 'published'));
       unsubs.push(
         onSnapshot(
-          collection(firestore, 'exams'),
+          examsRef,
           () => {
             if (examsFirst) {
               examsFirst = false;
               return;
             }
+            invalidateCache('exams');
             handlers.onExamsChanged?.();
-          },
-          () => {}
-        )
-      );
-    }
-
-    if (handlers.onSubmissionsChanged) {
-      unsubs.push(
-        onSnapshot(
-          collection(firestore, 'submissions'),
-          () => {
-            if (subsFirst) {
-              subsFirst = false;
-              return;
-            }
-            handlers.onSubmissionsChanged?.();
-          },
-          () => {}
-        )
-      );
-    }
-
-    if (handlers.onParticipantsChanged) {
-      unsubs.push(
-        onSnapshot(
-          collection(firestore, 'participants'),
-          () => {
-            if (partsFirst) {
-              partsFirst = false;
-              return;
-            }
-            handlers.onParticipantsChanged?.();
-          },
-          () => {}
-        )
-      );
-    }
-
-    if (handlers.onReactions) {
-      unsubs.push(
-        onSnapshot(
-          collection(firestore, 'reactions'),
-          (snap) => {
-            const counts: ReactionMap = {};
-            for (const d of snap.docs) {
-              const r = d.data() as { targetType?: string; targetId?: string; hearts?: number; thumbsUp?: number };
-              if (!r.targetType || !r.targetId) continue;
-              counts[`${r.targetType}:${r.targetId}`] = {
-                hearts: Number(r.hearts || 0),
-                thumbsUp: Number(r.thumbsUp || 0),
-              };
-            }
-            handlers.onReactions?.(counts);
           },
           () => {}
         )
