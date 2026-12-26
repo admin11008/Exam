@@ -50,6 +50,7 @@ import type {
   ZionGroup,
 } from '../../shared/types';
 import { firebaseAuth, firestore } from './firebase';
+import { deleteOgFromWorker, syncExamOgToWorker, syncNoticeOgToWorker } from './ogShare';
 
 export interface ScoreboardQuery {
   filterMode?: 'all' | 'date' | 'week' | 'month' | 'range';
@@ -1739,6 +1740,7 @@ export const firestoreApi = {
     };
     await setDoc(doc(firestore, 'exams', id), stripUndefined(exam as unknown as Record<string, unknown>));
     invalidateCache('exams');
+    void syncExamOgToWorker(exam);
     return exam;
   },
 
@@ -1771,12 +1773,14 @@ export const firestoreApi = {
     };
     await setDoc(doc(firestore, 'exams', id), stripUndefined(updated as unknown as Record<string, unknown>));
     invalidateCache('exams');
+    void syncExamOgToWorker(updated);
     return updated;
   },
 
   deleteExam: async (id: string) => {
     await deleteDoc(doc(firestore, 'exams', id));
     invalidateCache('exams');
+    void deleteOgFromWorker('exam', id);
     return { deleted: true };
   },
 
@@ -2223,6 +2227,7 @@ export const firestoreApi = {
     };
     await setDoc(doc(firestore, 'notices', id), stripUndefined(notice as unknown as Record<string, unknown>));
     invalidateCache('notices');
+    void syncNoticeOgToWorker(notice);
     // Auto-send background Web Push when a new active notice is posted (if autoSend is enabled)
     if (notice.active) {
       void pushWorkerFetch<{ autoSend: boolean }>('/push/public-key')
@@ -2259,12 +2264,14 @@ export const firestoreApi = {
     const updated: ExamNotice = { ...cur, ...payload, id, updatedAt: now };
     await setDoc(doc(firestore, 'notices', id), stripUndefined(updated as unknown as Record<string, unknown>));
     invalidateCache('notices');
+    void syncNoticeOgToWorker(updated);
     return updated;
   },
 
   deleteNotice: async (id: string) => {
     await deleteDoc(doc(firestore, 'notices', id));
     invalidateCache('notices');
+    void deleteOgFromWorker('notice', id);
     return { deleted: true };
   },
 

@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import type { Exam, ExamLiveLink, ReactionMap, ReactionTargetType } from '../../shared/types';
 import { api } from '../lib/api';
+import { buildExamShareUrl } from '../lib/ogShare';
 import { formatDateTime, formatTargetCountdown, getExamWindowState } from '../lib/format';
 import {
   formatDateGroupHeader,
@@ -149,19 +150,19 @@ export function ExamsHub({
     }
   }
 
-  function buildLiveExamUrl(examId: string, token: string) {
-    return `${window.location.origin}/?exam=${encodeURIComponent(examId)}&live=${encodeURIComponent(token)}`;
+  function buildLiveExamUrl(examId: string, token: string, durationMinutes?: number) {
+    return buildExamShareUrl(examId, token, durationMinutes);
   }
 
-  function copyLiveUrl(examId: string, token: string) {
-    const url = buildLiveExamUrl(examId, token);
+  function copyLiveUrl(examId: string, token: string, durationMinutes?: number) {
+    const url = buildLiveExamUrl(examId, token, durationMinutes);
     navigator.clipboard?.writeText(url);
     setCopiedLiveToken(token);
     setTimeout(() => setCopiedLiveToken(null), 2000);
   }
 
   async function shareLiveUrl(exam: Exam, token: string, durationMinutes: number) {
-    const url = buildLiveExamUrl(exam.id, token);
+    const url = buildLiveExamUrl(exam.id, token, durationMinutes);
     if (navigator.share) {
       try {
         await navigator.share({
@@ -173,7 +174,7 @@ export function ExamsHub({
         // fallback to copy
       }
     }
-    copyLiveUrl(exam.id, token);
+    copyLiveUrl(exam.id, token, durationMinutes);
   }
 
   async function handleCreateLiveLink(e: React.FormEvent) {
@@ -265,7 +266,7 @@ export function ExamsHub({
   const todayKey = getTodayKey(nowMs);
 
   function copyLink(examId: string) {
-    const url = `${window.location.origin}/?exam=${examId}`;
+    const url = buildExamShareUrl(examId);
     navigator.clipboard?.writeText(url);
     setCopiedId(examId);
     setTimeout(() => setCopiedId(null), 2000);

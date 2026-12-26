@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { ExamNotice, ReactionMap, ReactionTargetType } from '../../shared/types';
 import { api } from '../lib/api';
+import { buildNoticeShareUrl } from '../lib/ogShare';
 import { formatDateTime, formatTargetCountdown } from '../lib/format';
 import { ZionBadge } from './Badge';
 import { ReactionBar } from './ReactionBar';
@@ -86,7 +87,7 @@ export function NoticeDetailView({
     };
   }, [noticeId, liveRevision]);
 
-  const shareUrl = `${window.location.origin}/?notice=${encodeURIComponent(noticeId)}`;
+  const shareUrl = buildNoticeShareUrl(noticeId);
 
   function handleCopy() {
     navigator.clipboard?.writeText(shareUrl);

@@ -1,0 +1,22 @@
+{
+  "name": "exam-sni",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-26",
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "d1_databases": [
+    {
+      "binding": "OG_DB",
+      "database_name": "exam-og-db",
+      "database_id": "e0b76e5b-005c-496c-911a-8b438474cae8"
+    }
+  ],
+  "vars": {
+    "FIREBASE_PROJECT_ID": "exam-sni-app",
+    "ADMIN_EMAIL": "admin11008@gmail.com"
+  }
+}
