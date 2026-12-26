@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import type { AppSettings, Management, Participant, UserAccount, ZionGroup } from '../../shared/types';
 import { api } from '../lib/api';
+import { OG_WORKER_URL } from '../lib/ogShare';
 import { ZionBadge } from './Badge';
 
 interface ParticipantsManagerProps {
@@ -213,7 +214,7 @@ export function ParticipantsManager({
     };
   }
 
-  const applyLinkUrl = `${window.location.origin}/?apply=1`;
+  const applyLinkUrl = `${OG_WORKER_URL}/apply`;
 
   function copyApplyLink() {
     navigator.clipboard?.writeText(applyLinkUrl);
