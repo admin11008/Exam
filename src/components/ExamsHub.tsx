@@ -108,7 +108,7 @@ export function ExamsHub({
   onPracticeExam,
   onViewExamScores,
 }: ExamsHubProps) {
-  const [viewMode, setViewMode] = useState<ViewMode>('grid');
+  const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [search, setSearch] = useState('');
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [sortOrder, setSortOrder] = useState<DateSortOrder>('desc');

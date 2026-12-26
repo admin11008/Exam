@@ -71,7 +71,7 @@ export function ScoreboardView({
   initialExamId,
   liveRevision = 0,
 }: ScoreboardViewProps) {
-  const [viewMode, setViewMode] = useState<ViewMode>('grid');
+  const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [todayKey, setTodayKey] = useState(() => getTodayKey());
   const hasExamOnToday = useMemo(
     () =>
