@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Bell, BellRing, Check, Loader2, X } from 'lucide-react';
 import {
-  getActivePushSubscription,
   getNotificationPermission,
+  isNotificationSubscribed,
   isPushSupported,
   subscribeDeviceToPush,
   syncExistingPushSubscription,
@@ -28,18 +28,17 @@ export function PushHeaderButton({ zion }: PushHeaderButtonProps) {
 
     let active = true;
     void (async () => {
-      const sub = await getActivePushSubscription();
-      const isGranted = getNotificationPermission() === 'granted';
-      if (active) setSubscribed(Boolean(sub && isGranted));
-      if (isGranted && sub) {
+      const subOk = await isNotificationSubscribed();
+      if (active) setSubscribed(subOk);
+      if (subOk) {
         void syncExistingPushSubscription({ zion });
       }
     })();
 
     const onChange = () => {
       void (async () => {
-        const sub = await getActivePushSubscription();
-        if (active) setSubscribed(Boolean(sub && getNotificationPermission() === 'granted'));
+        const subOk = await isNotificationSubscribed();
+        if (active) setSubscribed(subOk);
       })();
     };
     window.addEventListener('exam-push-changed', onChange);
