@@ -721,7 +721,8 @@ async function getAdminIdToken(): Promise<string | null> {
 
 export async function syncNoticeOgToWorker(
   notice: Pick<ExamNotice, 'id' | 'title' | 'message' | 'examDateTime' | 'zion' | 'priority' | 'updatedAt'>,
-  orgName = 'Exam'
+  orgName = 'Exam',
+  opts?: { ifMissing?: boolean }
 ): Promise<void> {
   const token = await getAdminIdToken();
   if (!token || !notice.id) return;
@@ -734,6 +735,7 @@ export async function syncNoticeOgToWorker(
         Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({
+        ifMissing: Boolean(opts?.ifMissing),
         meta: {
           title: notice.title,
           examDateTime: notice.examDateTime || '',
@@ -754,7 +756,8 @@ export async function syncNoticeOgToWorker(
 
 export async function syncExamOgToWorker(
   exam: Pick<Exam, 'id' | 'title' | 'subtitle' | 'note' | 'startDateTime' | 'endDateTime' | 'questions' | 'questionCount' | 'updatedAt'>,
-  orgName = 'Exam'
+  orgName = 'Exam',
+  opts?: { ifMissing?: boolean }
 ): Promise<void> {
   const token = await getAdminIdToken();
   if (!token || !exam.id) return;
@@ -767,6 +770,7 @@ export async function syncExamOgToWorker(
         Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({
+        ifMissing: Boolean(opts?.ifMissing),
         meta: {
           title: exam.title,
           subtitle: exam.subtitle || '',

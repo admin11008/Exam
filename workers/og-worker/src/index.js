@@ -378,6 +378,16 @@ export default {
 
         if (request.method === 'PUT' || request.method === 'POST') {
           const body = await request.json();
+          if (body?.ifMissing) {
+            const existing = await env.OG_DB.prepare(
+              'SELECT 1 AS ok FROM og_items WHERE kind = ? AND id = ? AND image_b64 IS NOT NULL AND image_b64 != ""'
+            )
+              .bind(kind, id)
+              .first();
+            if (existing) {
+              return json({ ok: true, id, kind, skipped: true }, request);
+            }
+          }
           const meta = body?.meta && typeof body.meta === 'object' ? body.meta : {};
           const rawB64 = typeof body?.imageBase64 === 'string' ? cleanBase64(body.imageBase64) : '';
           const imageB64 = rawB64 && rawB64.length < 1_800_000 ? rawB64 : null;

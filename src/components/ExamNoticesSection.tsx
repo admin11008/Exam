@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import type { Exam, ExamNotice, ReactionMap, ReactionTargetType, ZionGroup } from '../../shared/types';
 import { api } from '../lib/api';
-import { buildNoticeShareUrl } from '../lib/ogShare';
+import { buildNoticeShareUrl, syncNoticeOgToWorker } from '../lib/ogShare';
 import { formatDateTime, formatTargetCountdown, getExamWindowState } from '../lib/format';
 import {
   formatDateGroupHeader,
@@ -216,6 +216,7 @@ export function ExamNoticesSection({
   }
 
   function copyNoticeLink(n: ExamNotice) {
+    if (isAdmin) void syncNoticeOgToWorker(n, 'Exam', { ifMissing: true });
     const url = buildNoticeShareUrl(n.id);
     navigator.clipboard?.writeText(url);
     setCopiedNoticeId(n.id);
@@ -223,6 +224,7 @@ export function ExamNoticesSection({
   }
 
   async function shareNoticeLink(n: ExamNotice) {
+    if (isAdmin) void syncNoticeOgToWorker(n, 'Exam', { ifMissing: true });
     const url = buildNoticeShareUrl(n.id);
     if (navigator.share) {
       try {

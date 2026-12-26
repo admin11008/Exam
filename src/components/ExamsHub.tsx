@@ -26,7 +26,7 @@ import {
 } from 'lucide-react';
 import type { Exam, ExamLiveLink, ReactionMap, ReactionTargetType } from '../../shared/types';
 import { api } from '../lib/api';
-import { buildExamShareUrl } from '../lib/ogShare';
+import { buildExamShareUrl, syncExamOgToWorker } from '../lib/ogShare';
 import { formatDateTime, formatTargetCountdown, getExamWindowState } from '../lib/format';
 import {
   formatDateGroupHeader,
@@ -266,6 +266,10 @@ export function ExamsHub({
   const todayKey = getTodayKey(nowMs);
 
   function copyLink(examId: string) {
+    if (isAdmin) {
+      const target = exams.find((x) => x.id === examId);
+      if (target) void syncExamOgToWorker(target, 'Exam', { ifMissing: true });
+    }
     const url = buildExamShareUrl(examId);
     navigator.clipboard?.writeText(url);
     setCopiedId(examId);
