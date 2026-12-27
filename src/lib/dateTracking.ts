@@ -37,10 +37,17 @@ export function dateKeyToMidnightMs(dateKey: string): number {
   return new Date(y, m - 1, d).getTime();
 }
 
+export function isNoticeArchived(
+  notice: { status?: 'draft' | 'published' | 'archived' }
+): boolean {
+  return notice.status === 'archived';
+}
+
 export function isNoticeDraft(
-  notice: { status?: 'draft' | 'published'; publishAt?: string },
+  notice: { status?: 'draft' | 'published' | 'archived'; publishAt?: string },
   nowMs = Date.now()
 ): boolean {
+  if (notice.status === 'archived') return false;
   if (notice.status === 'draft') return true;
   if (notice.publishAt) {
     const ms = new Date(notice.publishAt).getTime();
@@ -50,16 +57,17 @@ export function isNoticeDraft(
 }
 
 export function isNoticeVisibleToMembers(
-  notice: { active: boolean; status?: 'draft' | 'published'; publishAt?: string },
+  notice: { active: boolean; status?: 'draft' | 'published' | 'archived'; publishAt?: string },
   nowMs = Date.now()
 ): boolean {
   if (!notice.active) return false;
+  if (notice.status === 'archived') return false;
   if (isNoticeDraft(notice, nowMs)) return false;
   return true;
 }
 
 export function isNoticeTodayOrUpcoming(
-  notice: { active: boolean; status?: 'draft' | 'published'; publishAt?: string; examDateTime?: string; createdAt: string },
+  notice: { active: boolean; status?: 'draft' | 'published' | 'archived'; publishAt?: string; examDateTime?: string; createdAt: string },
   nowMs = Date.now()
 ): boolean {
   if (!isNoticeVisibleToMembers(notice, nowMs)) return false;

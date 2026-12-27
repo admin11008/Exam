@@ -26,6 +26,7 @@ import {
   getLocalDateKey,
   getTodayKey,
   groupAndSortByDate,
+  isNoticeArchived,
   isNoticeDraft,
   isNoticeVisibleToMembers,
   type DateSortOrder,
@@ -38,6 +39,7 @@ import { ReactionBar } from './ReactionBar';
 import { RichContent } from './RichContent';
 import { RichTextEditor } from './RichTextEditor';
 import { RoyalDateTimePicker } from './RoyalDateTimePicker';
+import { ConfirmDeleteModal, RestoreChoiceModal } from './TrashConfirmModals';
 
 interface ExamNoticesSectionProps {
   exams: Exam[];
@@ -77,10 +79,13 @@ export function ExamNoticesSection({
   const [priority, setPriority] = useState<'normal' | 'important'>('normal');
   const [noticeStatus, setNoticeStatus] = useState<'published' | 'draft'>('published');
   const [publishAt, setPublishAt] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'published' | 'draft'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'published' | 'draft' | 'deleted'>('ALL');
   const [active, setActive] = useState(true);
   const [saving, setSaving] = useState(false);
   const [busyNoticeId, setBusyNoticeId] = useState<string | null>(null);
+  const [confirmDeleteNotice, setConfirmDeleteNotice] = useState<{ notice: ExamNotice; permanent: boolean } | null>(null);
+  const [restoreChoiceNotice, setRestoreChoiceNotice] = useState<ExamNotice | null>(null);
+  const [trashBusy, setTrashBusy] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -96,11 +101,17 @@ export function ExamNoticesSection({
     [exams, nowMs]
   );
 
+  const deletedNoticesCount = useMemo(
+    () => notices.filter((n) => isNoticeArchived(n)).length,
+    [notices]
+  );
+
   const visibleNotices = useMemo(() => {
     if (!isAdmin) return notices.filter((n) => isNoticeVisibleToMembers(n, nowMs));
+    if (statusFilter === 'deleted') return notices.filter((n) => isNoticeArchived(n));
     if (statusFilter === 'draft') return notices.filter((n) => isNoticeDraft(n, nowMs));
-    if (statusFilter === 'published') return notices.filter((n) => !isNoticeDraft(n, nowMs));
-    return notices;
+    if (statusFilter === 'published') return notices.filter((n) => !isNoticeArchived(n) && !isNoticeDraft(n, nowMs));
+    return notices.filter((n) => !isNoticeArchived(n));
   }, [notices, isAdmin, statusFilter, nowMs]);
 
   type NoticeFeedItem =
@@ -171,16 +182,16 @@ export function ExamNoticesSection({
     setModalOpen(true);
   }
 
-  function openEdit(n: ExamNotice) {
+  function openEdit(n: ExamNotice, forceRestore = false) {
     setEditingNotice(n);
     setTitle(n.title);
     setMessage(n.message || '');
     setExamDateTime(n.examDateTime || '');
     setZion(n.zion || 'ALL');
     setPriority(n.priority || 'normal');
-    setNoticeStatus(n.status === 'draft' ? 'draft' : 'published');
+    setNoticeStatus(forceRestore ? 'published' : n.status === 'draft' ? 'draft' : 'published');
     setPublishAt(n.publishAt || '');
-    setActive(n.active);
+    setActive(forceRestore ? true : n.active);
     setError('');
     setModalOpen(true);
   }
@@ -233,15 +244,57 @@ export function ExamNoticesSection({
     }
   }
 
-  async function handleDelete(n: ExamNotice) {
-    if (busyNoticeId === n.id) return;
-    if (!window.confirm(`Delete notice "${n.title}"?`)) return;
-    setBusyNoticeId(n.id);
+  function handleDelete(n: ExamNotice) {
+    setConfirmDeleteNotice({ notice: n, permanent: isNoticeArchived(n) });
+  }
+
+  async function executeConfirmDeleteNotice() {
+    if (!confirmDeleteNotice) return;
+    const { notice, permanent } = confirmDeleteNotice;
+    setTrashBusy(true);
     try {
-      await api.deleteNotice(n.id);
+      if (permanent) {
+        await api.deleteNotice(notice.id);
+      } else {
+        await api.updateNotice(notice.id, { status: 'archived', active: false });
+      }
+      setConfirmDeleteNotice(null);
       await onRefresh();
     } finally {
-      setBusyNoticeId(null);
+      setTrashBusy(false);
+    }
+  }
+
+  async function handleSameRestoreNotice(n: ExamNotice) {
+    setTrashBusy(true);
+    try {
+      await api.updateNotice(n.id, { status: 'published', active: true });
+      setRestoreChoiceNotice(null);
+      setStatusFilter('ALL');
+      await onRefresh();
+    } finally {
+      setTrashBusy(false);
+    }
+  }
+
+  async function handleCopyRestoreNotice(n: ExamNotice) {
+    setTrashBusy(true);
+    try {
+      await api.createNotice({
+        title: `${n.title} (Copy)`,
+        message: n.message || '',
+        examDateTime: n.examDateTime || '',
+        zion: n.zion || 'ALL',
+        priority: n.priority || 'normal',
+        status: 'published',
+        publishAt: '',
+        active: true,
+      });
+      setRestoreChoiceNotice(null);
+      setStatusFilter('ALL');
+      await onRefresh();
+    } finally {
+      setTrashBusy(false);
     }
   }
 
@@ -290,16 +343,26 @@ export function ExamNoticesSection({
         <div className="flex flex-wrap items-center gap-2">
           {isAdmin && (
             <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
-              {(['ALL', 'published', 'draft'] as const).map((st) => (
+              {(['ALL', 'published', 'draft', 'deleted'] as const).map((st) => (
                 <button
                   key={st}
                   type="button"
                   onClick={() => setStatusFilter(st)}
-                  className={`rounded-md px-2.5 py-1 text-[11px] font-semibold capitalize cursor-pointer transition ${
-                    statusFilter === st ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold capitalize cursor-pointer transition ${
+                    statusFilter === st
+                      ? st === 'deleted'
+                        ? 'bg-white text-rose-600 shadow-xs'
+                        : 'bg-white text-indigo-700 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
+                  {st === 'deleted' && <Trash2 className="h-3 w-3" />}
                   {st === 'ALL' ? 'All' : st}
+                  {st === 'deleted' && deletedNoticesCount > 0 && (
+                    <span className="rounded-full bg-rose-100 px-1.5 py-0.2 text-[10px] font-bold text-rose-700 font-mono-num">
+                      {deletedNoticesCount}
+                    </span>
+                  )}
                 </button>
               ))}
             </div>
@@ -572,7 +635,27 @@ export function ExamNoticesSection({
                                 <Share2 className="h-3.5 w-3.5" />
                               </button>
 
-                              {isAdmin && (
+                              {isAdmin && isNoticeArchived(n) ? (
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => setRestoreChoiceNotice(n)}
+                                    className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                                    title="Restore notice"
+                                  >
+                                    Restore
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDelete(n)}
+                                    className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                                    title="Permanently delete notice"
+                                  >
+                                    <Trash2 className="h-3 w-3" />
+                                    Permanent Delete
+                                  </button>
+                                </div>
+                              ) : isAdmin && (
                                 <>
                                   <button
                                     type="button"
@@ -770,6 +853,35 @@ export function ExamNoticesSection({
           </form>
         </div>
       )}
+
+      <ConfirmDeleteModal
+        open={Boolean(confirmDeleteNotice)}
+        itemLabel="Notice"
+        itemTitle={confirmDeleteNotice?.notice.title || ''}
+        permanent={Boolean(confirmDeleteNotice?.permanent)}
+        busy={trashBusy}
+        onConfirm={() => void executeConfirmDeleteNotice()}
+        onCancel={() => setConfirmDeleteNotice(null)}
+      />
+
+      <RestoreChoiceModal
+        open={Boolean(restoreChoiceNotice)}
+        itemLabel="Notice"
+        itemTitle={restoreChoiceNotice?.title || ''}
+        busy={trashBusy}
+        onEditRestore={() => {
+          const target = restoreChoiceNotice;
+          setRestoreChoiceNotice(null);
+          if (target) openEdit(target, true);
+        }}
+        onSameRestore={() => {
+          if (restoreChoiceNotice) void handleSameRestoreNotice(restoreChoiceNotice);
+        }}
+        onCopyRestore={() => {
+          if (restoreChoiceNotice) void handleCopyRestoreNotice(restoreChoiceNotice);
+        }}
+        onCancel={() => setRestoreChoiceNotice(null)}
+      />
     </div>
   );
 }

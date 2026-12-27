@@ -168,7 +168,7 @@ export interface ExamNotice {
   examDateTime?: string;
   zion: string; // 'ALL' or specific Zion name
   priority: 'normal' | 'important';
-  status?: 'draft' | 'published';
+  status?: 'draft' | 'published' | 'archived';
   publishAt?: string; // YYYY-MM-DDTHH:mm (optional scheduled release from draft to members)
   active: boolean;
   createdAt: string;

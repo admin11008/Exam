@@ -138,7 +138,7 @@ rules_version = '2';
 //   - examDateTime: string (optional, <= 64)
 //   - zion: string (required, 1..150)
 //   - priority: string (required, 'normal' | 'important')
-//   - status: string (optional, 'draft' | 'published')
+//   - status: string (optional, 'draft' | 'published' | 'archived')
 //   - publishAt: string (optional, <= 64)
 //   - active: bool (required)
 //   - createdAt: string (<= 64) | timestamp (optional)
@@ -462,7 +462,7 @@ service cloud.firestore {
              isOptionalString(data, 'examDateTime', 64) &&
              isValidString(data.zion, 1, 150) &&
              data.priority in ['normal', 'important'] &&
-             (!('status' in data) || data.status in ['draft', 'published']) &&
+             (!('status' in data) || data.status in ['draft', 'published', 'archived']) &&
              isOptionalString(data, 'publishAt', 64) &&
              data.active is bool &&
              isOptionalDateOrTimestamp(data, 'createdAt') &&

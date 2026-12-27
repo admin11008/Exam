@@ -884,11 +884,51 @@ export function App() {
     setTab('exams');
   }
 
-  async function handleDeleteExam(exam: Exam) {
-    if (!window.confirm(`Delete "${exam.title}" and all its recorded scores?`)) return;
-    setExams((prev) => prev.filter((x) => x.id !== exam.id));
+  async function handleDeleteExam(exam: Exam, permanent = false) {
+    if (permanent) {
+      setExams((prev) => prev.filter((x) => x.id !== exam.id));
+      try {
+        await api.deleteExam(exam.id);
+      } finally {
+        await loadAll();
+      }
+      return;
+    }
+    setExams((prev) => prev.map((x) => (x.id === exam.id ? { ...x, status: 'archived' } : x)));
     try {
-      await api.deleteExam(exam.id);
+      await api.updateExam(exam.id, { status: 'archived' });
+    } finally {
+      await loadAll();
+    }
+  }
+
+  async function handleRestoreExam(exam: Exam, mode: 'edit' | 'same' | 'copy') {
+    if (mode === 'edit') {
+      const full = await api.getExam(exam.id, false);
+      setRunningExamId(null);
+      setRunningExamPractice(false);
+      setRunningExamLiveToken(null);
+      setRunnerParticipantId(null);
+      setCompletedSessionExamIds([]);
+      setViewingNoticeId(null);
+      setBuildingExam({ ...full, status: 'published' });
+      setTab('exams');
+      return;
+    }
+    if (mode === 'copy') {
+      const full = await api.getExam(exam.id, false);
+      const { id: _oldId, createdAt: _oldCreated, updatedAt: _oldUpdated, submissionCount: _oldSubs, ...rest } = full;
+      await api.createExam({
+        ...rest,
+        title: `${full.title} (Copy)`,
+        status: 'published',
+      });
+      await loadAll();
+      return;
+    }
+    setExams((prev) => prev.map((x) => (x.id === exam.id ? { ...x, status: 'published' } : x)));
+    try {
+      await api.updateExam(exam.id, { status: 'published' });
     } finally {
       await loadAll();
     }
@@ -1587,6 +1627,7 @@ export function App() {
             onCreateNew={handleOpenNewExam}
             onEditExam={handleEditExam}
             onDeleteExam={handleDeleteExam}
+            onRestoreExam={handleRestoreExam}
             onTakeExam={handleTakeExam}
             onPracticeExam={handlePracticeExam}
             onViewExamScores={handleViewExamScores}

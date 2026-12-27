@@ -40,6 +40,7 @@ import { stripHtmlToText } from '../lib/richText';
 import { ExamStateBadge } from './Badge';
 import { DateCalendarFilter, type DateMarkerInfo } from './DateCalendarFilter';
 import { ReactionBar } from './ReactionBar';
+import { ConfirmDeleteModal, RestoreChoiceModal } from './TrashConfirmModals';
 
 interface ExamsHubProps {
   exams: Exam[];
@@ -49,14 +50,15 @@ interface ExamsHubProps {
   completedExamIds?: Set<string>;
   onCreateNew: () => void;
   onEditExam: (exam: Exam) => void;
-  onDeleteExam: (exam: Exam) => void;
+  onDeleteExam: (exam: Exam, permanent?: boolean) => Promise<void> | void;
+  onRestoreExam?: (exam: Exam, mode: 'edit' | 'same' | 'copy') => Promise<void> | void;
   onTakeExam: (exam: Exam) => void;
   onPracticeExam: (exam: Exam) => void;
   onViewExamScores: (examId: string) => void;
 }
 
 type ViewMode = 'grid' | 'list' | 'table';
-type ExamFilterState = 'ALL' | 'live' | 'upcoming' | 'ended' | 'draft';
+type ExamFilterState = 'ALL' | 'live' | 'upcoming' | 'ended' | 'draft' | 'deleted';
 
 const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
 
@@ -66,7 +68,9 @@ function computeAutoExamFilter(
   isAdmin: boolean
 ): 'ALL' | 'live' | 'upcoming' | 'ended' {
   const now = new Date(nowMs);
-  const visible = isAdmin ? exams : exams.filter((e) => e.status === 'published');
+  const visible = isAdmin
+    ? exams.filter((e) => e.status !== 'archived')
+    : exams.filter((e) => e.status === 'published');
 
   let hasLive = false;
   let hasUpcoming = false;
@@ -105,6 +109,7 @@ export function ExamsHub({
   onCreateNew,
   onEditExam,
   onDeleteExam,
+  onRestoreExam,
   onTakeExam,
   onPracticeExam,
   onViewExamScores,
@@ -128,6 +133,9 @@ export function ExamsHub({
   const [liveCreating, setLiveCreating] = useState(false);
   const [liveError, setLiveError] = useState('');
   const [copiedLiveToken, setCopiedLiveToken] = useState<string | null>(null);
+  const [pendingDeleteExam, setPendingDeleteExam] = useState<{ exam: Exam; permanent: boolean } | null>(null);
+  const [pendingRestoreExam, setPendingRestoreExam] = useState<Exam | null>(null);
+  const [trashBusy, setTrashBusy] = useState(false);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -207,13 +215,21 @@ export function ExamsHub({
     }
   }, [autoState]);
 
+  const deletedCount = useMemo(
+    () => (isAdmin ? exams.filter((e) => e.status === 'archived').length : 0),
+    [exams, isAdmin]
+  );
+
   const stateFilter: ExamFilterState =
-    manualFilter && (isAdmin || manualFilter !== 'draft') ? manualFilter : autoState;
+    manualFilter && (isAdmin || (manualFilter !== 'draft' && manualFilter !== 'deleted'))
+      ? manualFilter
+      : autoState;
 
   const dateMarkers = useMemo<Record<string, DateMarkerInfo>>(() => {
     const map: Record<string, DateMarkerInfo> = {};
     const now = new Date(nowMs);
     for (const e of exams) {
+      if (e.status === 'archived') continue;
       if (!isAdmin && e.status !== 'published') continue;
       const key = getLocalDateKey(e.startDateTime);
       if (key === 'undated') continue;
@@ -231,9 +247,14 @@ export function ExamsHub({
     const q = search.trim().toLowerCase();
     const now = new Date(nowMs);
     return exams.filter((e) => {
-      if (!isAdmin && e.status !== 'published') return false;
-      const st = getExamWindowState(e, now);
-      if (stateFilter !== 'ALL' && st !== stateFilter) return false;
+      if (stateFilter === 'deleted') {
+        if (!isAdmin || e.status !== 'archived') return false;
+      } else {
+        if (e.status === 'archived') return false;
+        if (!isAdmin && e.status !== 'published') return false;
+        const st = getExamWindowState(e, now);
+        if (stateFilter !== 'ALL' && st !== stateFilter) return false;
+      }
       if (selectedDate && getLocalDateKey(e.startDateTime) !== selectedDate) return false;
       if (
         q &&
@@ -292,8 +313,8 @@ export function ExamsHub({
             />
           </div>
 
-          <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
-            {(['ALL', 'live', 'upcoming', 'ended', ...(isAdmin ? ['draft'] : [])] as const).map((st) => (
+          <div className="inline-flex flex-wrap rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+            {(['ALL', 'live', 'upcoming', 'ended', ...(isAdmin ? ['draft', 'deleted'] : [])] as const).map((st) => (
               <button
                 key={st}
                 type="button"
@@ -301,11 +322,23 @@ export function ExamsHub({
                   const next = st as ExamFilterState;
                   setManualFilter(next === autoState ? null : next);
                 }}
-                className={`rounded-md px-2.5 py-1.5 text-xs font-semibold capitalize cursor-pointer transition ${
-                  stateFilter === st ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-semibold capitalize cursor-pointer transition ${
+                  stateFilter === st
+                    ? st === 'deleted'
+                      ? 'bg-rose-50 text-rose-700 shadow-xs ring-1 ring-rose-200'
+                      : 'bg-white text-indigo-700 shadow-xs'
+                    : st === 'deleted'
+                      ? 'text-rose-600 hover:text-rose-800'
+                      : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
+                {st === 'deleted' && <Trash2 className="h-3 w-3" />}
                 {st === 'ALL' ? 'All' : st}
+                {st === 'deleted' && deletedCount > 0 && (
+                  <span className="rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white leading-none font-mono-num">
+                    {deletedCount}
+                  </span>
+                )}
               </button>
             ))}
           </div>
@@ -377,18 +410,30 @@ export function ExamsHub({
 
       {filtered.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white py-16 text-center space-y-3">
-          <FileText className="h-10 w-10 text-slate-300 mx-auto" />
-          <div className="text-base font-semibold text-slate-700">No exams found</div>
-          <p className="text-sm text-slate-500">Create a new quiz or adjust your filters.</p>
-          {isAdmin && (
-            <button
-              type="button"
-              onClick={onCreateNew}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 cursor-pointer"
-            >
-              <Plus className="h-4 w-4" />
-              New Exam
-            </button>
+          {stateFilter === 'deleted' ? (
+            <>
+              <Trash2 className="h-10 w-10 text-slate-300 mx-auto" />
+              <div className="text-base font-semibold text-slate-700">Deleted bin is empty</div>
+              <p className="text-sm text-slate-500">
+                Deleted exams will appear here so you can restore or permanently delete them.
+              </p>
+            </>
+          ) : (
+            <>
+              <FileText className="h-10 w-10 text-slate-300 mx-auto" />
+              <div className="text-base font-semibold text-slate-700">No exams found</div>
+              <p className="text-sm text-slate-500">Create a new quiz or adjust your filters.</p>
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={onCreateNew}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 cursor-pointer"
+                >
+                  <Plus className="h-4 w-4" />
+                  New Exam
+                </button>
+              )}
+            </>
           )}
         </div>
       ) : (
@@ -489,7 +534,14 @@ export function ExamsHub({
                                       </div>
                                     </td>
                                     <td className="py-3 px-4">
-                                      <ExamStateBadge state={st} />
+                                      {exam.status === 'archived' ? (
+                                        <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[11px] font-bold text-rose-700">
+                                          <Trash2 className="h-3 w-3" />
+                                          Deleted
+                                        </span>
+                                      ) : (
+                                        <ExamStateBadge state={st} />
+                                      )}
                                     </td>
                                     <td className="py-3 px-4 text-xs text-slate-600 whitespace-nowrap">
                                       {formatDateTime(exam.startDateTime)}
@@ -511,6 +563,28 @@ export function ExamsHub({
                                       </button>
                                     </td>
                                     <td className="py-3 px-4 text-right whitespace-nowrap">
+                                      {isAdmin && exam.status === 'archived' ? (
+                                        <div className="inline-flex items-center gap-1.5">
+                                          <button
+                                            type="button"
+                                            onClick={() => setPendingRestoreExam(exam)}
+                                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 cursor-pointer"
+                                            title="Restore Exam"
+                                          >
+                                            <RotateCcw className="h-3 w-3" />
+                                            Restore
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => setPendingDeleteExam({ exam, permanent: true })}
+                                            className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 cursor-pointer"
+                                            title="Permanent Delete Exam"
+                                          >
+                                            <Trash2 className="h-3 w-3" />
+                                            Delete Forever
+                                          </button>
+                                        </div>
+                                      ) : (
                                       <div className="inline-flex items-center gap-1.5">
                                         {isAdmin && st === 'ended' && exam.status === 'published' && (
                                           <button
@@ -575,7 +649,7 @@ export function ExamsHub({
                                             </button>
                                             <button
                                               type="button"
-                                              onClick={() => onDeleteExam(exam)}
+                                              onClick={() => setPendingDeleteExam({ exam, permanent: false })}
                                               className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-600 cursor-pointer"
                                               title="Delete Exam"
                                             >
@@ -584,6 +658,7 @@ export function ExamsHub({
                                           </>
                                         )}
                                       </div>
+                                      )}
                                     </td>
                                   </tr>
                                 );
@@ -603,7 +678,14 @@ export function ExamsHub({
                             >
                               <div className="space-y-1.5">
                                 <div className="flex flex-wrap items-center gap-2">
-                                  <ExamStateBadge state={st} />
+                                  {exam.status === 'archived' ? (
+                                    <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[11px] font-bold text-rose-700">
+                                      <Trash2 className="h-3 w-3" />
+                                      Deleted
+                                    </span>
+                                  ) : (
+                                    <ExamStateBadge state={st} />
+                                  )}
                                   {isAdmin && exam.publishAt && new Date(exam.publishAt).getTime() > nowMs && (
                                     <span className="inline-flex items-center gap-1 rounded-full bg-violet-50 border border-violet-200 px-2.5 py-0.5 text-[11px] font-bold text-violet-800">
                                       <Clock className="h-3 w-3" />
@@ -655,6 +737,27 @@ export function ExamsHub({
                                   <Users className="h-3.5 w-3.5" />
                                   Scores ({exam.submissionCount ?? 0})
                                 </button>
+                                {isAdmin && exam.status === 'archived' ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => setPendingRestoreExam(exam)}
+                                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700 cursor-pointer"
+                                    >
+                                      <RotateCcw className="h-3.5 w-3.5" />
+                                      Restore
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setPendingDeleteExam({ exam, permanent: true })}
+                                      className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-rose-700 cursor-pointer"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                      Permanent Delete
+                                    </button>
+                                  </>
+                                ) : (
+                                  <>
                                 <button
                                   type="button"
                                   onClick={() => copyLink(exam.id)}
@@ -679,7 +782,7 @@ export function ExamsHub({
                                     </button>
                                     <button
                                       type="button"
-                                      onClick={() => onDeleteExam(exam)}
+                                      onClick={() => setPendingDeleteExam({ exam, permanent: false })}
                                       className="rounded-lg border border-slate-200 p-2 text-slate-500 hover:bg-red-50 hover:text-red-600 cursor-pointer"
                                       title="Delete"
                                     >
@@ -726,6 +829,8 @@ export function ExamsHub({
                                     </button>
                                   )
                                 )}
+                                  </>
+                                )}
                               </div>
                             </div>
                           );
@@ -749,7 +854,14 @@ export function ExamsHub({
                                 <div className="p-5 space-y-3">
                                   <div className="flex items-start justify-between gap-2">
                                     <div className="flex flex-wrap items-center gap-1.5">
-                                      <ExamStateBadge state={st} />
+                                      {exam.status === 'archived' ? (
+                                        <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-bold text-rose-700">
+                                          <Trash2 className="h-3 w-3" />
+                                          Deleted
+                                        </span>
+                                      ) : (
+                                        <ExamStateBadge state={st} />
+                                      )}
                                       <span
                                         className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[11px] font-bold text-emerald-800 font-mono-num"
                                         title={`${exam.submissionCount ?? 0} member(s) wrote this exam`}
@@ -819,40 +931,64 @@ export function ExamsHub({
                                     <Users className="h-3.5 w-3.5" />
                                     {exam.submissionCount ?? 0}
                                   </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => copyLink(exam.id)}
-                                    className="rounded-lg p-1.5 text-slate-500 hover:bg-white hover:text-indigo-700 cursor-pointer"
-                                    title="Copy Direct Exam Link"
-                                  >
-                                    {copiedId === exam.id ? (
-                                      <Check className="h-3.5 w-3.5 text-emerald-600" />
-                                    ) : (
-                                      <Copy className="h-3.5 w-3.5" />
-                                    )}
-                                  </button>
-                                  {isAdmin && (
+                                  {exam.status !== 'archived' && (
                                     <>
                                       <button
                                         type="button"
-                                        onClick={() => onEditExam(exam)}
+                                        onClick={() => copyLink(exam.id)}
                                         className="rounded-lg p-1.5 text-slate-500 hover:bg-white hover:text-indigo-700 cursor-pointer"
-                                        title="Edit"
+                                        title="Copy Direct Exam Link"
                                       >
-                                        <Edit3 className="h-3.5 w-3.5" />
+                                        {copiedId === exam.id ? (
+                                          <Check className="h-3.5 w-3.5 text-emerald-600" />
+                                        ) : (
+                                          <Copy className="h-3.5 w-3.5" />
+                                        )}
                                       </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => onDeleteExam(exam)}
-                                        className="rounded-lg p-1.5 text-slate-500 hover:bg-white hover:text-red-600 cursor-pointer"
-                                        title="Delete"
-                                      >
-                                        <Trash2 className="h-3.5 w-3.5" />
-                                      </button>
+                                      {isAdmin && (
+                                        <>
+                                          <button
+                                            type="button"
+                                            onClick={() => onEditExam(exam)}
+                                            className="rounded-lg p-1.5 text-slate-500 hover:bg-white hover:text-indigo-700 cursor-pointer"
+                                            title="Edit"
+                                          >
+                                            <Edit3 className="h-3.5 w-3.5" />
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => setPendingDeleteExam({ exam, permanent: false })}
+                                            className="rounded-lg p-1.5 text-slate-500 hover:bg-white hover:text-red-600 cursor-pointer"
+                                            title="Delete"
+                                          >
+                                            <Trash2 className="h-3.5 w-3.5" />
+                                          </button>
+                                        </>
+                                      )}
                                     </>
                                   )}
                                 </div>
 
+                                {isAdmin && exam.status === 'archived' ? (
+                                  <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => setPendingRestoreExam(exam)}
+                                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700 cursor-pointer"
+                                    >
+                                      <RotateCcw className="h-3.5 w-3.5" />
+                                      Restore
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setPendingDeleteExam({ exam, permanent: true })}
+                                      className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-rose-700 cursor-pointer"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                      Delete Forever
+                                    </button>
+                                  </div>
+                                ) : (
                                 <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0">
                                   {isAdmin && st === 'ended' && exam.status === 'published' && (
                                     <button
@@ -894,6 +1030,7 @@ export function ExamsHub({
                                     )
                                   )}
                                 </div>
+                                )}
                               </div>
                             </div>
                           );
@@ -1071,6 +1208,66 @@ export function ExamsHub({
           </div>
         </div>
       )}
+      <ConfirmDeleteModal
+        open={Boolean(pendingDeleteExam)}
+        itemLabel="Exam"
+        itemTitle={pendingDeleteExam?.exam.title || ''}
+        permanent={Boolean(pendingDeleteExam?.permanent)}
+        busy={trashBusy}
+        onCancel={() => {
+          if (!trashBusy) setPendingDeleteExam(null);
+        }}
+        onConfirm={async () => {
+          if (!pendingDeleteExam) return;
+          setTrashBusy(true);
+          try {
+            await onDeleteExam(pendingDeleteExam.exam, pendingDeleteExam.permanent);
+            setPendingDeleteExam(null);
+          } finally {
+            setTrashBusy(false);
+          }
+        }}
+      />
+
+      <RestoreChoiceModal
+        open={Boolean(pendingRestoreExam)}
+        itemLabel="Exam"
+        itemTitle={pendingRestoreExam?.title || ''}
+        busy={trashBusy}
+        onCancel={() => {
+          if (!trashBusy) setPendingRestoreExam(null);
+        }}
+        onEditRestore={async () => {
+          if (!pendingRestoreExam || !onRestoreExam) return;
+          setTrashBusy(true);
+          try {
+            await onRestoreExam(pendingRestoreExam, 'edit');
+            setPendingRestoreExam(null);
+          } finally {
+            setTrashBusy(false);
+          }
+        }}
+        onSameRestore={async () => {
+          if (!pendingRestoreExam || !onRestoreExam) return;
+          setTrashBusy(true);
+          try {
+            await onRestoreExam(pendingRestoreExam, 'same');
+            setPendingRestoreExam(null);
+          } finally {
+            setTrashBusy(false);
+          }
+        }}
+        onCopyRestore={async () => {
+          if (!pendingRestoreExam || !onRestoreExam) return;
+          setTrashBusy(true);
+          try {
+            await onRestoreExam(pendingRestoreExam, 'copy');
+            setPendingRestoreExam(null);
+          } finally {
+            setTrashBusy(false);
+          }
+        }}
+      />
     </div>
   );
 }
