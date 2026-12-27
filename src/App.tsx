@@ -1519,6 +1519,22 @@ export function App() {
               await loadAll();
               setTab('scoreboard');
             }}
+            onSwitchAccountLogout={() => {
+              api.userLogout();
+              setCurrentUser(null);
+              if (hasAdminSession) {
+                handleAdminLogout();
+              }
+              setRunningExamId(null);
+              setRunningExamPractice(false);
+              setRunningExamLiveToken(null);
+              setRunnerParticipantId(null);
+              setCompletedSessionExamIds([]);
+              if (window.location.search) {
+                window.history.replaceState({}, '', '/');
+              }
+              setUserAuthOpen(true);
+            }}
           />
         ) : viewingNoticeId ? (
           <NoticeDetailView

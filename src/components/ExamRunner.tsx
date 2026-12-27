@@ -43,6 +43,7 @@ interface ExamRunnerProps {
   onContinueNextExam?: (nextExam: Exam, completedExamId: string, participantId: string) => void;
   onBack: () => void;
   onViewScoreboard: () => void;
+  onSwitchAccountLogout?: () => void;
 }
 
 const CONFETTI_PARTICLES = Array.from({ length: 36 }, (_, i) => {
@@ -96,6 +97,7 @@ export function ExamRunner({
   onContinueNextExam,
   onBack,
   onViewScoreboard,
+  onSwitchAccountLogout,
 }: ExamRunnerProps) {
   const [exam, setExam] = useState<Exam | null>(null);
   const [loading, setLoading] = useState(true);
@@ -137,6 +139,7 @@ export function ExamRunner({
   const [identityConfirmed, setIdentityConfirmed] = useState(false);
   const [identityModalOpen, setIdentityModalOpen] = useState(false);
   const [voiceBlockedHint, setVoiceBlockedHint] = useState(false);
+  const [switchingAccount, setSwitchingAccount] = useState(false);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const teluguAudioRef = useRef<HTMLAudioElement | null>(null);
   const autoScrollTimerRef = useRef<number | null>(null);
@@ -339,6 +342,78 @@ export function ExamRunner({
       }
     } catch {
       speakTeluguSpeechFallback(phrase, queue);
+    }
+  }
+
+  function handleNotMeLogout() {
+    if (switchingAccount) return;
+    setSwitchingAccount(true);
+    let loggedOut = false;
+    const finishLogout = () => {
+      if (loggedOut) return;
+      loggedOut = true;
+      setIdentityModalOpen(false);
+      setSwitchingAccount(false);
+      if (onSwitchAccountLogout) onSwitchAccountLogout();
+      else onBack();
+    };
+
+    const phrase = 'మళ్ళీ లాగిన్ అవ్వండి, గాడ్ బ్లెస్ యు';
+    if (!soundEnabled) {
+      finishLogout();
+      return;
+    }
+
+    unlockAudio();
+    const safetyTimer = window.setTimeout(finishLogout, 3400);
+    const done = () => {
+      window.clearTimeout(safetyTimer);
+      finishLogout();
+    };
+
+    try {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+      if (teluguAudioRef.current) {
+        teluguAudioRef.current.pause();
+        teluguAudioRef.current = null;
+      }
+      const ttsUrl = `https://translate.googleapis.com/translate_tts?ie=UTF-8&tl=te&client=tw-ob&q=${encodeURIComponent(phrase)}`;
+      const audio = new Audio(ttsUrl);
+      audio.referrerPolicy = 'no-referrer';
+      audio.volume = 1.0;
+      teluguAudioRef.current = audio;
+      audio.onended = done;
+      audio.onerror = () => {
+        try {
+          if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+            const synth = window.speechSynthesis;
+            const voices = synth.getVoices ? synth.getVoices() : [];
+            const teVoice = voices.find((v) => v.lang.toLowerCase().startsWith('te')) || null;
+            const u = new SpeechSynthesisUtterance(phrase);
+            u.lang = teVoice?.lang || 'te-IN';
+            if (teVoice) u.voice = teVoice;
+            u.rate = 0.94;
+            u.onend = done;
+            u.onerror = done;
+            activeUtterancesRef.current.push(u);
+            synth.speak(u);
+            return;
+          }
+        } catch {
+          // fall through
+        }
+        done();
+      };
+      const p = audio.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => {
+          audio.onerror?.(new Event('error'));
+        });
+      }
+    } catch {
+      done();
     }
   }
 
@@ -1861,24 +1936,33 @@ export function ExamRunner({
                   <div className="flex flex-col gap-2">
                     <button
                       type="button"
+                      disabled={switchingAccount}
                       onClick={() => {
                         setIdentityConfirmed(true);
                         setIdentityModalOpen(false);
+                        if (soundEnabled) {
+                          unlockAudio();
+                          if (teluguAudioRef.current) {
+                            teluguAudioRef.current.pause();
+                            teluguAudioRef.current = null;
+                          }
+                          speakCountdown('All the best', false);
+                        }
                       }}
-                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
                     >
                       <CheckCircle2 className="h-4 w-4" />
                       అవును, ఇదే నా పేరు (Continue)
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        setIdentityModalOpen(false);
-                        onBack();
-                      }}
-                      className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                      disabled={switchingAccount}
+                      onClick={handleNotMeLogout}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
                     >
-                      కాదు, వేరే Account లో Login అవ్వాలి (Go Back)
+                      {switchingAccount
+                        ? 'మళ్ళీ లాగిన్ అవ్వండి, God bless you...'
+                        : 'కాదు, వేరే Account లో Login అవ్వాలి (Logout)'}
                     </button>
                   </div>
                 </div>
