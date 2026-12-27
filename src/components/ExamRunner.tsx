@@ -38,6 +38,7 @@ interface ExamRunnerProps {
   liveToken?: string | null;
   liveRevision?: number;
   preselectedParticipantId?: string | null;
+  fallbackUserName?: string | null;
   completedExamIdsInSession?: string[];
   onContinueNextExam?: (nextExam: Exam, completedExamId: string, participantId: string) => void;
   onBack: () => void;
@@ -90,6 +91,7 @@ export function ExamRunner({
   liveToken = null,
   liveRevision = 0,
   preselectedParticipantId = null,
+  fallbackUserName = null,
   completedExamIdsInSession = [],
   onContinueNextExam,
   onBack,
@@ -338,9 +340,10 @@ export function ExamRunner({
     }
   }
 
-  function triggerWelcomeAndIdentityPrompt(participant: Participant | null) {
-    if (!participant || isPracticeMode) return;
-    const key = `${examId}:${participant.id}`;
+  function triggerWelcomeAndIdentityPrompt(displayName: string, identityKey: string) {
+    const cleanName = displayName.trim();
+    if (!cleanName) return;
+    const key = `${examId}:${isPracticeMode ? 'practice' : liveToken ? 'live' : 'exam'}:${identityKey}`;
     if (welcomedParticipantRef.current === key) return;
     welcomedParticipantRef.current = key;
     setIdentityConfirmed(false);
@@ -353,7 +356,7 @@ export function ExamRunner({
     const runTeluguNow = () => {
       if (teluguTriggered) return;
       teluguTriggered = true;
-      speakTeluguIdentityCheck(participant.fullName, false);
+      speakTeluguIdentityCheck(cleanName, false);
     };
 
     try {
@@ -659,14 +662,22 @@ export function ExamRunner({
     liveToken && liveLinkStatus?.valid && liveLinkExpiresMs !== null && nowMs <= liveLinkExpiresMs
   );
 
-  // Trigger Welcome + Telugu Name Confirmation once exam & selected participant are ready
+  const identityDisplayName = (selectedParticipant?.fullName || fallbackUserName || '').trim();
+  const identityKey = selectedParticipant?.id || (fallbackUserName ? `fb:${fallbackUserName}` : '');
+
+  // Trigger Welcome + Telugu Name Confirmation in Regular Exam, Live Link, AND Practice Test modes
   useEffect(() => {
-    if (loading || !exam || result || isPracticeMode || !selectedParticipant) return;
-    if (getExamWindowState(exam, new Date(nowMs)) !== 'live' && !hasValidLiveLink && !isAdmin) return;
-    if (alreadySubmitted) return;
-    triggerWelcomeAndIdentityPrompt(selectedParticipant);
+    if (loading || !exam || result || !identityDisplayName) return;
+    if (liveToken && liveLinkStatus?.loading) return;
+    if (!isPracticeMode) {
+      const canRun = liveToken
+        ? Boolean(liveLinkStatus?.valid && liveLinkExpiresMs !== null && nowMs <= liveLinkExpiresMs)
+        : getExamWindowState(exam, new Date(nowMs)) === 'live' || isAdmin;
+      if (!canRun || alreadySubmitted) return;
+    }
+    triggerWelcomeAndIdentityPrompt(identityDisplayName, identityKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, exam?.id, selectedParticipant?.id, isPracticeMode, Boolean(alreadySubmitted), Boolean(result)]);
+  }, [loading, exam?.id, identityDisplayName, identityKey, isPracticeMode, liveToken, liveLinkStatus?.loading, liveLinkStatus?.valid, Boolean(alreadySubmitted), Boolean(result)]);
 
   const windowRemainingSeconds = useMemo(() => {
     if (isPracticeMode) return null;
@@ -792,7 +803,7 @@ export function ExamRunner({
     setStartedAt(new Date().toISOString());
     lastAlertSecondRef.current = null;
     lastFiveMinRef.current = null;
-    triggerWelcomeAndIdentityPrompt(p);
+    triggerWelcomeAndIdentityPrompt(p.fullName, p.id);
   }
 
   function selectOption(q: Question, optId: string) {
@@ -1776,8 +1787,8 @@ export function ExamRunner({
             </span>
           </button>
 
-          {/* Telugu Voice Identity Confirmation Modal ("<Name> గారూ, ఇది మీరే కదా?") */}
-          {identityModalOpen && selectedParticipant && !identityConfirmed && !isPracticeMode && (
+          {/* Telugu Voice Identity Confirmation Modal ("<Name> గారూ, మీరేనా ఇది?") — Live, Live Link & Practice Test */}
+          {identityModalOpen && identityDisplayName && !identityConfirmed && (
             <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-xs animate-modal-fade">
               <div className="w-full max-w-sm rounded-3xl border-2 border-amber-300/80 bg-white shadow-2xl overflow-hidden animate-modal-pop">
                 <div className="bg-gradient-to-r from-[#0e1836] via-[#1b2d5e] to-[#132044] px-5 py-4 text-amber-100 border-b border-amber-400/50 flex items-center justify-between gap-3">
@@ -1789,7 +1800,9 @@ export function ExamRunner({
                       <h3 className="font-royal text-base font-bold text-amber-100 leading-tight">
                         Confirm Your Name
                       </h3>
-                      <p className="text-[11px] text-amber-200/80">మీరేనా ఇది? — Double Check</p>
+                      <p className="text-[11px] text-amber-200/80">
+                        {isPracticeMode ? 'Practice Test · మీరేనా ఇది?' : liveToken ? 'Live Link · మీరేనా ఇది?' : 'మీరేనా ఇది? — Double Check'}
+                      </p>
                     </div>
                   </div>
                   <button
@@ -1797,7 +1810,7 @@ export function ExamRunner({
                     onClick={() => {
                       unlockAudio();
                       setVoiceBlockedHint(false);
-                      speakTeluguIdentityCheck(selectedParticipant.fullName, false);
+                      speakTeluguIdentityCheck(identityDisplayName, false);
                     }}
                     className="rounded-xl royal-btn-glass p-2 cursor-pointer"
                     title="Replay Telugu voice confirmation"
@@ -1813,13 +1826,13 @@ export function ExamRunner({
                     if (voiceBlockedHint) {
                       unlockAudio();
                       setVoiceBlockedHint(false);
-                      speakTeluguIdentityCheck(selectedParticipant.fullName, false);
+                      speakTeluguIdentityCheck(identityDisplayName, false);
                     }
                   }}
                 >
                   <div className="space-y-1">
                     <p className="text-lg font-extrabold text-slate-900">
-                      {selectedParticipant.fullName} గారూ,
+                      {identityDisplayName} గారూ,
                     </p>
                     <p className="text-sm font-bold text-indigo-700">
                       మీరేనా ఇది?
@@ -1831,7 +1844,7 @@ export function ExamRunner({
                           e.stopPropagation();
                           unlockAudio();
                           setVoiceBlockedHint(false);
-                          speakTeluguIdentityCheck(selectedParticipant.fullName, false);
+                          speakTeluguIdentityCheck(identityDisplayName, false);
                         }}
                         className="mt-1 inline-flex items-center gap-1 rounded-full bg-indigo-50 border border-indigo-200 px-3 py-1 text-[11px] font-bold text-indigo-700 hover:bg-indigo-100 cursor-pointer"
                       >
@@ -1841,28 +1854,30 @@ export function ExamRunner({
                     )}
                   </div>
 
-                  <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs text-slate-700 space-y-1 text-left">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-slate-500 font-medium">Name:</span>
-                      <span className="font-bold text-slate-900 truncate">{selectedParticipant.fullName}</span>
-                    </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-slate-500 font-medium">Zion:</span>
-                      <ZionBadge zion={selectedParticipant.zion} />
-                    </div>
-                    {selectedParticipant.memberCode && (
+                  {selectedParticipant && (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs text-slate-700 space-y-1 text-left">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-slate-500 font-medium">Member ID:</span>
-                        <span className="font-mono-num font-bold text-indigo-700">{selectedParticipant.memberCode}</span>
+                        <span className="text-slate-500 font-medium">Name:</span>
+                        <span className="font-bold text-slate-900 truncate">{selectedParticipant.fullName}</span>
                       </div>
-                    )}
-                    {selectedParticipant.email && (
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-slate-500 font-medium">Email:</span>
-                        <span className="font-medium text-slate-700 truncate max-w-[190px]">{selectedParticipant.email}</span>
+                        <span className="text-slate-500 font-medium">Zion:</span>
+                        <ZionBadge zion={selectedParticipant.zion} />
                       </div>
-                    )}
-                  </div>
+                      {selectedParticipant.memberCode && (
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-slate-500 font-medium">Member ID:</span>
+                          <span className="font-mono-num font-bold text-indigo-700">{selectedParticipant.memberCode}</span>
+                        </div>
+                      )}
+                      {selectedParticipant.email && (
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-slate-500 font-medium">Email:</span>
+                          <span className="font-medium text-slate-700 truncate max-w-[190px]">{selectedParticipant.email}</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   <p className="text-[11px] text-slate-500 leading-relaxed">
                     మీరు వేరే వారి Gmail/Account లో లాగిన్ అయి ఉంటే, marks వేరే account కి వెళ్ళిపోతాయి. దయచేసి verify చేసుకోండి.

@@ -927,6 +927,7 @@ export function App() {
   }
 
   function handlePracticeExam(exam: Exam) {
+    primeSpeechOnUserGesture();
     setBuildingExam(null);
     setViewingNoticeId(null);
     setRunningExamPractice(true);
@@ -1480,6 +1481,7 @@ export function App() {
             liveToken={runningExamLiveToken}
             liveRevision={liveRevision}
             preselectedParticipantId={runnerParticipantId || currentUser?.participantId || null}
+            fallbackUserName={currentUser?.fullName || null}
             completedExamIdsInSession={completedSessionExamIds}
             onContinueNextExam={(nextExam, completedExamId, participantId) => {
               setCompletedSessionExamIds((prev) =>
