@@ -10,8 +10,6 @@ import {
   ChevronDown,
   Clock,
   Info,
-  Mic,
-  MicOff,
   PartyPopper,
   RotateCcw,
   Search,
@@ -143,9 +141,8 @@ export function ExamRunner({
   const [voiceBlockedHint, setVoiceBlockedHint] = useState(false);
   const [switchingAccount, setSwitchingAccount] = useState(false);
   const [allTheBestBanner, setAllTheBestBanner] = useState(false);
-  const [listeningAnswer, setListeningAnswer] = useState(false);
-  const [heardTranscript, setHeardTranscript] = useState('');
-  const recognitionRef = useRef<{ stop: () => void; abort: () => void } | null>(null);
+  const preloadedYesAudioRef = useRef<HTMLAudioElement | null>(null);
+  const preloadedNoAudioRef = useRef<HTMLAudioElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const teluguAudioRef = useRef<HTMLAudioElement | null>(null);
   const autoScrollTimerRef = useRef<number | null>(null);
@@ -311,34 +308,78 @@ export function ExamRunner({
     }
   }
 
-  function stopVoiceListening() {
-    if (recognitionRef.current) {
-      try {
-        recognitionRef.current.abort();
-      } catch {
-        // ignore
+  function makeTtsUrl(phrase: string, lang: 'te' | 'en') {
+    return `https://translate.googleapis.com/translate_tts?ie=UTF-8&tl=${lang}&client=tw-ob&q=${encodeURIComponent(phrase)}`;
+  }
+
+  function preloadYesNoAudio() {
+    try {
+      if (!preloadedYesAudioRef.current) {
+        const a = new Audio(makeTtsUrl('All the best', 'en'));
+        a.referrerPolicy = 'no-referrer';
+        a.preload = 'auto';
+        a.load();
+        preloadedYesAudioRef.current = a;
       }
-      recognitionRef.current = null;
+      if (!preloadedNoAudioRef.current) {
+        const b = new Audio(makeTtsUrl('మళ్ళీ లాగిన్ అవ్వండి, గాడ్ బ్లెస్ యు', 'te'));
+        b.referrerPolicy = 'no-referrer';
+        b.preload = 'auto';
+        b.load();
+        preloadedNoAudioRef.current = b;
+      }
+    } catch {
+      // ignore preload errors
     }
-    setListeningAnswer(false);
+  }
+
+  function playSpeechFallback(phrase: string, lang: 'te' | 'en', onFinish?: () => void) {
+    try {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        const synth = window.speechSynthesis;
+        const voices = synth.getVoices ? synth.getVoices() : [];
+        const matchVoice =
+          voices.find((v) => v.lang.toLowerCase().startsWith(lang)) || null;
+        const u = new SpeechSynthesisUtterance(phrase);
+        u.lang = matchVoice?.lang || (lang === 'te' ? 'te-IN' : 'en-US');
+        if (matchVoice) u.voice = matchVoice;
+        u.rate = lang === 'te' ? 0.94 : 1.0;
+        u.volume = 1.0;
+        activeUtterancesRef.current.push(u);
+        const cleanup = () => {
+          activeUtterancesRef.current = activeUtterancesRef.current.filter((x) => x !== u);
+          onFinish?.();
+        };
+        u.onend = cleanup;
+        u.onerror = cleanup;
+        synth.speak(u);
+        return;
+      }
+    } catch {
+      // ignore
+    }
+    onFinish?.();
   }
 
   function playTtsMp3(
     phrase: string,
     lang: 'te' | 'en',
     onFinish?: () => void,
+    preloaded?: HTMLAudioElement | null,
     onAutoplayBlocked?: () => void
   ) {
     try {
-      if (teluguAudioRef.current) {
+      if (teluguAudioRef.current && teluguAudioRef.current !== preloaded) {
         teluguAudioRef.current.pause();
-        teluguAudioRef.current = null;
       }
-      const ttsUrl = `https://translate.googleapis.com/translate_tts?ie=UTF-8&tl=${lang}&client=tw-ob&q=${encodeURIComponent(phrase)}`;
-      const audio = new Audio(ttsUrl);
+      const audio = preloaded || new Audio(makeTtsUrl(phrase, lang));
       audio.referrerPolicy = 'no-referrer';
-      audio.preload = 'auto';
       audio.volume = 1.0;
+      try {
+        audio.currentTime = 0;
+      } catch {
+        // ignore seek before ready
+      }
       teluguAudioRef.current = audio;
       let finished = false;
       const done = () => {
@@ -350,31 +391,7 @@ export function ExamRunner({
       audio.onended = done;
       audio.onerror = () => {
         if (teluguAudioRef.current === audio) teluguAudioRef.current = null;
-        try {
-          if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-            const synth = window.speechSynthesis;
-            const voices = synth.getVoices ? synth.getVoices() : [];
-            const matchVoice =
-              voices.find((v) => v.lang.toLowerCase().startsWith(lang)) || null;
-            const u = new SpeechSynthesisUtterance(phrase);
-            u.lang = matchVoice?.lang || (lang === 'te' ? 'te-IN' : 'en-US');
-            if (matchVoice) u.voice = matchVoice;
-            u.rate = lang === 'te' ? 0.94 : 1.0;
-            u.volume = 1.0;
-            activeUtterancesRef.current.push(u);
-            const cleanup = () => {
-              activeUtterancesRef.current = activeUtterancesRef.current.filter((x) => x !== u);
-              done();
-            };
-            u.onend = cleanup;
-            u.onerror = cleanup;
-            synth.speak(u);
-            return;
-          }
-        } catch {
-          // ignore
-        }
-        done();
+        playSpeechFallback(phrase, lang, done);
       };
       const p = audio.play();
       if (p && typeof p.then === 'function') {
@@ -382,89 +399,27 @@ export function ExamRunner({
           setVoiceBlockedHint(false);
         }).catch(() => {
           setVoiceBlockedHint(true);
-          onAutoplayBlocked?.();
-          done();
+          if (onAutoplayBlocked) {
+            onAutoplayBlocked();
+          } else {
+            playSpeechFallback(phrase, lang, done);
+          }
         });
       }
     } catch {
-      onFinish?.();
-    }
-  }
-
-  function startVoiceListening() {
-    if (typeof window === 'undefined') return;
-    const SpeechRec =
-      (window as unknown as { SpeechRecognition?: new () => unknown; webkitSpeechRecognition?: new () => unknown })
-        .SpeechRecognition ||
-      (window as unknown as { webkitSpeechRecognition?: new () => unknown }).webkitSpeechRecognition;
-    if (!SpeechRec) return;
-
-    stopVoiceListening();
-    try {
-      const rec = new SpeechRec() as {
-        lang: string;
-        continuous: boolean;
-        interimResults: boolean;
-        maxAlternatives: number;
-        onstart: (() => void) | null;
-        onresult: ((ev: { results: ArrayLike<{ [index: number]: { transcript: string } }> }) => void) | null;
-        onerror: (() => void) | null;
-        onend: (() => void) | null;
-        start: () => void;
-        stop: () => void;
-        abort: () => void;
-      };
-      rec.lang = 'te-IN';
-      rec.continuous = false;
-      rec.interimResults = true;
-      rec.maxAlternatives = 3;
-      rec.onstart = () => setListeningAnswer(true);
-      rec.onresult = (ev) => {
-        let combined = '';
-        for (let i = 0; i < ev.results.length; i++) {
-          combined += ' ' + (ev.results[i]?.[0]?.transcript || '');
-        }
-        const raw = combined.trim();
-        const low = raw.toLowerCase();
-        setHeardTranscript(raw);
-        if (
-          /కాదు|లేదు|రాదు|కాదండి|వేరే|kadu|kaadu|kaadhu|ledu|ledhu|\bno\b|wrong|not me/i.test(raw) ||
-          /\b(kadu|kaadu|no|nope|wrong)\b/i.test(low)
-        ) {
-          stopVoiceListening();
-          handleNotMeLogout();
-          return;
-        }
-        if (
-          /అవును|అవునండి|నేనే|సరే|ఓకే|avunu|avnu|avun|nene|yes|yeah|yep|\bok\b|correct|right|\bha+\b/i.test(raw) ||
-          /\b(avunu|avnu|yes|yeah|ok|nene|correct)\b/i.test(low)
-        ) {
-          stopVoiceListening();
-          handleConfirmYes();
-        }
-      };
-      rec.onerror = () => setListeningAnswer(false);
-      rec.onend = () => {
-        if (recognitionRef.current === rec) recognitionRef.current = null;
-        setListeningAnswer(false);
-      };
-      recognitionRef.current = rec;
-      rec.start();
-    } catch {
-      setListeningAnswer(false);
+      playSpeechFallback(phrase, lang, onFinish);
     }
   }
 
   function handleConfirmYes() {
     if (switchingAccount) return;
-    stopVoiceListening();
     setIdentityConfirmed(true);
     setIdentityModalOpen(false);
     setAllTheBestBanner(true);
     window.setTimeout(() => setAllTheBestBanner(false), 3200);
     if (soundEnabled) {
       unlockAudio();
-      playTtsMp3('All the best', 'en');
+      playTtsMp3('All the best', 'en', undefined, preloadedYesAudioRef.current);
     }
   }
 
@@ -474,22 +429,13 @@ export function ExamRunner({
     const phrase = includeWelcome
       ? `పరీక్షకు స్వాగతం. ${cleanName} గారూ, ఇది మీరేనా?`
       : `${cleanName} గారూ, ఇది మీరేనా?`;
-    playTtsMp3(
-      phrase,
-      'te',
-      () => {
-        // After asking in Telugu, gently listen for "అవును" or "కాదు"
-        if (!switchingAccount) startVoiceListening();
-      },
-      () => {
-        speakTeluguSpeechFallback(phrase, false);
-      }
-    );
+    playTtsMp3(phrase, 'te', undefined, null, () => {
+      speakTeluguSpeechFallback(phrase, false);
+    });
   }
 
   function handleNotMeLogout() {
     if (switchingAccount) return;
-    stopVoiceListening();
     setSwitchingAccount(true);
     let loggedOut = false;
     const finishLogout = () => {
@@ -513,10 +459,8 @@ export function ExamRunner({
       window.clearTimeout(safetyTimer);
       finishLogout();
     };
-    playTtsMp3(phrase, 'te', done, () => {
-      // If MP3 blocked, fall back to SpeechSynthesis then logout
-      speakTeluguSpeechFallback(phrase, false);
-      window.setTimeout(done, 2600);
+    playTtsMp3(phrase, 'te', done, preloadedNoAudioRef.current, () => {
+      playSpeechFallback(phrase, 'te', done);
     });
   }
 
@@ -529,6 +473,7 @@ export function ExamRunner({
     setIdentityConfirmed(false);
     setVoiceBlockedHint(false);
     setIdentityModalOpen(true);
+    preloadYesNoAudio();
     if (!soundEnabled) return;
 
     unlockAudio();
@@ -873,7 +818,6 @@ export function ExamRunner({
 
   useEffect(() => {
     return () => {
-      stopVoiceListening();
       if (teluguAudioRef.current) {
         teluguAudioRef.current.pause();
         teluguAudioRef.current = null;
@@ -2038,23 +1982,6 @@ export function ExamRunner({
                   </p>
 
                   <div className="flex flex-col gap-2">
-                    <div className="flex items-center justify-center gap-2 text-[11px]">
-                      <button
-                        type="button"
-                        onClick={() => (listeningAnswer ? stopVoiceListening() : startVoiceListening())}
-                        className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-bold transition cursor-pointer ${
-                          listeningAnswer
-                            ? 'border-rose-300 bg-rose-50 text-rose-700 animate-pulse'
-                            : 'border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
-                        }`}
-                      >
-                        {listeningAnswer ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />}
-                        {listeningAnswer ? 'Listening... ("అవును" / "కాదు" అని చెప్పండి)' : 'Tap to speak "అవును" / "కాదు"'}
-                      </button>
-                    </div>
-                    {heardTranscript && (
-                      <div className="text-[11px] text-slate-500">Heard: &ldquo;{heardTranscript}&rdquo;</div>
-                    )}
                     <button
                       type="button"
                       disabled={switchingAccount}
