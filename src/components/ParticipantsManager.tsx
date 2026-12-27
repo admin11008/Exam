@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   ArrowUpDown,
@@ -11,7 +11,10 @@ import {
   ExternalLink,
   KeyRound,
   Link2,
+  Loader2,
   Lock,
+  Pin,
+  PinOff,
   Plus,
   Search,
   Sparkles,
@@ -94,6 +97,55 @@ export function ParticipantsManager({
   const [bulkTargetMgmtId, setBulkTargetMgmtId] = useState('');
   const [bulkTransferBusy, setBulkTransferBusy] = useState(false);
 
+  // Instant optimistic button states
+  const [busyRowId, setBusyRowId] = useState<string | null>(null);
+  const [hiddenDeletedIds, setHiddenDeletedIds] = useState<Set<string>>(() => new Set());
+
+  // Pin ANY column left (persisted in localStorage)
+  type ColKey = 'select' | 'index' | 'name' | 'zion' | 'branch' | 'contact' | 'memberCode' | 'joined' | 'status' | 'actions';
+  const PIN_STORAGE_KEY = 'exam_participants_pinned_cols';
+  const [pinnedCols, setPinnedCols] = useState<ColKey[]>(() => {
+    try {
+      const raw = localStorage.getItem(PIN_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed as ColKey[];
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return ['name'];
+  });
+  const headerRefs = useRef<Partial<Record<ColKey, HTMLTableCellElement | null>>>({});
+  const [stickyOffsets, setStickyOffsets] = useState<Partial<Record<ColKey, number>>>({});
+  const tableContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(PIN_STORAGE_KEY, JSON.stringify(pinnedCols));
+    } catch {
+      // ignore storage errors
+    }
+  }, [pinnedCols]);
+
+  const togglePinColumn = (col: ColKey) => {
+    setPinnedCols((prev) =>
+      prev.includes(col) ? prev.filter((c) => c !== col) : [...prev, col]
+    );
+  };
+
+  const mgmtNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const m of managements) map.set(m.id, m.name);
+    return map;
+  }, [managements]);
+
+  const getMgmtLabel = (p: Participant): string => {
+    if (p.managementName) return p.managementName;
+    const id = p.managementId || 'mgmt-default';
+    return mgmtNameMap.get(id) || (id === 'mgmt-default' ? 'Main Management' : '');
+  };
+
   useEffect(() => {
     if (managements.length > 0 && !bulkTargetMgmtId) {
       const other = activeManagementId
@@ -133,8 +185,8 @@ export function ParticipantsManager({
   // Only show joined/linked user accounts in the Participants tab.
   // Unlinked Old Status records stay safely untouched in the DB & Managements → Old Status for copying marks.
   const linkedParticipants = useMemo(
-    () => participants.filter((p) => Boolean(p.userId && p.userId.trim())),
-    [participants]
+    () => participants.filter((p) => Boolean(p.userId && p.userId.trim()) && !hiddenDeletedIds.has(p.id)),
+    [participants, hiddenDeletedIds]
   );
 
   const zionOptions = useMemo(() => {
@@ -230,15 +282,37 @@ export function ParticipantsManager({
   }
 
   async function handleApprove(id: string) {
-    await api.approveParticipant(id);
-    setSuccessMsg('Member application approved and added to Exam Full Name dropdown!');
-    await onRefresh();
+    if (busyRowId === id) return;
+    setBusyRowId(id);
+    try {
+      await api.approveParticipant(id);
+      setSuccessMsg('Member application approved and added to Exam Full Name dropdown!');
+      await onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to approve member');
+    } finally {
+      setBusyRowId(null);
+    }
   }
 
   async function handleReject(p: Participant) {
+    if (busyRowId === p.id) return;
     if (!window.confirm(`Reject and remove application from "${p.fullName}"?`)) return;
-    await api.rejectParticipant(p.id);
-    await onRefresh();
+    setBusyRowId(p.id);
+    setHiddenDeletedIds((prev) => new Set(prev).add(p.id));
+    try {
+      await api.rejectParticipant(p.id);
+      await onRefresh();
+    } catch (err) {
+      setHiddenDeletedIds((prev) => {
+        const next = new Set(prev);
+        next.delete(p.id);
+        return next;
+      });
+      setError(err instanceof Error ? err.message : 'Failed to reject member');
+    } finally {
+      setBusyRowId(null);
+    }
   }
 
   async function handleApproveAll() {
@@ -342,14 +416,40 @@ export function ParticipantsManager({
   }
 
   async function toggleActive(p: Participant) {
-    await api.updateParticipant(p.id, { active: !p.active });
-    await onRefresh();
+    if (busyRowId === p.id) return;
+    setBusyRowId(p.id);
+    try {
+      await api.updateParticipant(p.id, { active: !p.active });
+      await onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update status');
+    } finally {
+      setBusyRowId(null);
+    }
   }
 
   async function removeParticipant(p: Participant) {
+    if (busyRowId === p.id) return;
     if (!window.confirm(`Remove "${p.fullName}" and their submission history?`)) return;
-    await api.deleteParticipant(p.id);
-    await onRefresh();
+    setError('');
+    setBusyRowId(p.id);
+    // Immediately hide row so deletion feels instant
+    setHiddenDeletedIds((prev) => new Set(prev).add(p.id));
+    setSelectedIds((prev) => prev.filter((x) => x !== p.id));
+    try {
+      await api.deleteParticipant(p.id);
+      setSuccessMsg(`Deleted "${p.fullName}".`);
+      await onRefresh();
+    } catch (err) {
+      setHiddenDeletedIds((prev) => {
+        const next = new Set(prev);
+        next.delete(p.id);
+        return next;
+      });
+      setError(err instanceof Error ? err.message : 'Failed to delete participant');
+    } finally {
+      setBusyRowId(null);
+    }
   }
 
   async function handleAddZion(e: React.FormEvent) {
@@ -470,6 +570,69 @@ export function ParticipantsManager({
   }
 
   const activeMgmt = activeManagementId ? managements.find((m) => m.id === activeManagementId) || null : null;
+
+  const showSelectCol = isSuperAdmin && managements.length > 1;
+  const baseColOrder = useMemo<ColKey[]>(
+    () => [
+      ...(showSelectCol ? (['select'] as ColKey[]) : []),
+      'index',
+      'name',
+      'zion',
+      'branch',
+      'contact',
+      'memberCode',
+      'joined',
+      'status',
+      'actions',
+    ],
+    [showSelectCol]
+  );
+
+  const orderedCols = useMemo<ColKey[]>(() => {
+    const pinned = pinnedCols.filter((c) => baseColOrder.includes(c));
+    const unpinned = baseColOrder.filter((c) => !pinned.includes(c));
+    return [...pinned, ...unpinned];
+  }, [baseColOrder, pinnedCols]);
+
+  const activePinnedCols = useMemo(
+    () => pinnedCols.filter((c) => baseColOrder.includes(c)),
+    [pinnedCols, baseColOrder]
+  );
+
+  const lastPinnedCol = activePinnedCols.length > 0 ? activePinnedCols[activePinnedCols.length - 1] : null;
+
+  useLayoutEffect(() => {
+    const computeOffsets = () => {
+      const next: Partial<Record<ColKey, number>> = {};
+      let acc = 0;
+      for (const col of activePinnedCols) {
+        next[col] = acc;
+        const el = headerRefs.current[col];
+        acc += el ? el.getBoundingClientRect().width : 0;
+      }
+      setStickyOffsets(next);
+    };
+    computeOffsets();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(computeOffsets) : null;
+    if (ro && tableContainerRef.current) ro.observe(tableContainerRef.current);
+    window.addEventListener('resize', computeOffsets);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', computeOffsets);
+    };
+  }, [activePinnedCols, filteredParticipants.length]);
+
+  const getStickyHeaderStyle = (col: ColKey): React.CSSProperties | undefined => {
+    if (!activePinnedCols.includes(col)) return undefined;
+    return { position: 'sticky', left: `${stickyOffsets[col] ?? 0}px`, zIndex: 30 };
+  };
+
+  const getStickyCellStyle = (col: ColKey): React.CSSProperties | undefined => {
+    if (!activePinnedCols.includes(col)) return undefined;
+    return { position: 'sticky', left: `${stickyOffsets[col] ?? 0}px`, zIndex: 20 };
+  };
+
+  const isPinned = (col: ColKey) => activePinnedCols.includes(col);
 
   return (
     <div className="space-y-6">
@@ -699,82 +862,206 @@ export function ParticipantsManager({
             </div>
           )}
 
-          <div className="overflow-x-auto">
+          <div ref={tableContainerRef} className="overflow-x-auto sheet-scroll">
+            {activePinnedCols.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-1.5 bg-indigo-50/60 border-b border-slate-200 text-[11px]">
+                <span className="inline-flex items-center gap-1.5 text-indigo-800 font-semibold">
+                  <Pin className="h-3 w-3" />
+                  Pinned Left ({activePinnedCols.length}):{' '}
+                  <span className="font-normal text-slate-600">
+                    {activePinnedCols.map((c) => c === 'memberCode' ? 'Member ID' : c === 'index' ? '#' : c === 'select' ? 'Select' : c.charAt(0).toUpperCase() + c.slice(1)).join(', ')}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPinnedCols([])}
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold text-slate-600 hover:bg-white hover:text-rose-600 cursor-pointer"
+                >
+                  <PinOff className="h-3 w-3" />
+                  Unpin All
+                </button>
+              </div>
+            )}
             <table className="min-w-full text-left border-collapse text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500 whitespace-nowrap">
-                  {isSuperAdmin && managements.length > 1 && (
-                    <th className="py-3 px-3 w-9">
-                      <input
-                        type="checkbox"
-                        checked={allVisibleSelected}
-                        onChange={toggleSelectAllVisible}
-                        aria-label="Select all visible members"
-                        className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
-                      />
-                    </th>
-                  )}
-                  <th className="py-3 px-4">#</th>
-                  <th className="py-3 px-4">
-                    <button
-                      type="button"
-                      onClick={() => setSortBy(sortBy === 'name_asc' ? 'name_desc' : 'name_asc')}
-                      className="inline-flex items-center gap-1 hover:text-indigo-600 cursor-pointer uppercase"
-                    >
-                      Full Name (Dropdown Value)
-                      <ArrowUpDown className="h-3 w-3" />
-                    </button>
-                  </th>
-                  <th className="py-3 px-4">
-                    <button
-                      type="button"
-                      onClick={() => setSortBy('zion_asc')}
-                      className="inline-flex items-center gap-1 hover:text-indigo-600 cursor-pointer uppercase"
-                    >
-                      Zion
-                      <ArrowUpDown className="h-3 w-3" />
-                    </button>
-                  </th>
-                  <th className="py-3 px-4">Branch</th>
-                  <th className="py-3 px-4">Contact (Email / Phone)</th>
-                  <th className="py-3 px-4">
-                    <button
-                      type="button"
-                      onClick={() => setSortBy('id_asc')}
-                      className="inline-flex items-center gap-1 hover:text-indigo-600 cursor-pointer uppercase"
-                    >
-                      Member ID
-                      <ArrowUpDown className="h-3 w-3" />
-                    </button>
-                  </th>
-                  <th className="py-3 px-4">
-                    <button
-                      type="button"
-                      onClick={() => setSortBy(sortBy === 'joined_desc' ? 'joined_asc' : 'joined_desc')}
-                      className="inline-flex items-center gap-1 hover:text-indigo-600 cursor-pointer uppercase"
-                    >
-                      Joined
-                      <ArrowUpDown className="h-3 w-3" />
-                    </button>
-                  </th>
-                  <th className="py-3 px-4">Status</th>
-                  <th className="py-3 px-4 text-right">Actions</th>
+                  {orderedCols.map((col) => {
+                    const pinned = isPinned(col);
+                    const isLastPinned = col === lastPinnedCol;
+                    const cls = `py-2.5 px-3 bg-slate-50 ${
+                      isLastPinned ? 'border-r-2 border-amber-400/70 shadow-[4px_0_8px_-4px_rgba(15,23,42,0.18)]' : ''
+                    } ${col === 'actions' ? 'text-right' : ''}`;
+                    const pinBtn = (label: string) => (
+                      <button
+                        type="button"
+                        onClick={() => togglePinColumn(col)}
+                        title={pinned ? `Unpin ${label}` : `Pin ${label} to left`}
+                        aria-label={pinned ? `Unpin ${label}` : `Pin ${label} to left`}
+                        className={`rounded p-0.5 transition cursor-pointer shrink-0 ${
+                          pinned
+                            ? 'text-indigo-700 bg-indigo-100 hover:bg-indigo-200'
+                            : 'text-slate-400 hover:text-indigo-600 hover:bg-slate-200/70'
+                        }`}
+                      >
+                        <Pin className={`h-3 w-3 ${pinned ? 'fill-current' : ''}`} />
+                      </button>
+                    );
+                    if (col === 'select') {
+                      return (
+                        <th key={col} ref={(el) => { headerRefs.current[col] = el; }} style={getStickyHeaderStyle(col)} className={`${cls} w-12`}>
+                          <div className="inline-flex items-center gap-1">
+                            <input
+                              type="checkbox"
+                              checked={allVisibleSelected}
+                              onChange={toggleSelectAllVisible}
+                              aria-label="Select all visible members"
+                              className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                            />
+                            {pinBtn('Select')}
+                          </div>
+                        </th>
+                      );
+                    }
+                    if (col === 'index') {
+                      return (
+                        <th key={col} ref={(el) => { headerRefs.current[col] = el; }} style={getStickyHeaderStyle(col)} className={cls}>
+                          <div className="inline-flex items-center gap-1">
+                            <span>#</span>
+                            {pinBtn('#')}
+                          </div>
+                        </th>
+                      );
+                    }
+                    if (col === 'name') {
+                      return (
+                        <th key={col} ref={(el) => { headerRefs.current[col] = el; }} style={getStickyHeaderStyle(col)} className={cls}>
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setSortBy(sortBy === 'name_asc' ? 'name_desc' : 'name_asc')}
+                              className="inline-flex items-center gap-1 hover:text-indigo-600 cursor-pointer uppercase"
+                            >
+                              Full Name (Dropdown Value)
+                              <ArrowUpDown className="h-3 w-3" />
+                            </button>
+                            {pinBtn('Full Name')}
+                          </div>
+                        </th>
+                      );
+                    }
+                    if (col === 'zion') {
+                      return (
+                        <th key={col} ref={(el) => { headerRefs.current[col] = el; }} style={getStickyHeaderStyle(col)} className={cls}>
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setSortBy('zion_asc')}
+                              className="inline-flex items-center gap-1 hover:text-indigo-600 cursor-pointer uppercase"
+                            >
+                              Zion
+                              <ArrowUpDown className="h-3 w-3" />
+                            </button>
+                            {pinBtn('Zion')}
+                          </div>
+                        </th>
+                      );
+                    }
+                    if (col === 'branch') {
+                      return (
+                        <th key={col} ref={(el) => { headerRefs.current[col] = el; }} style={getStickyHeaderStyle(col)} className={cls}>
+                          <div className="inline-flex items-center gap-1.5">
+                            <span>Branch</span>
+                            {pinBtn('Branch')}
+                          </div>
+                        </th>
+                      );
+                    }
+                    if (col === 'contact') {
+                      return (
+                        <th key={col} ref={(el) => { headerRefs.current[col] = el; }} style={getStickyHeaderStyle(col)} className={cls}>
+                          <div className="inline-flex items-center gap-1.5">
+                            <span>Contact (Email / Phone)</span>
+                            {pinBtn('Contact')}
+                          </div>
+                        </th>
+                      );
+                    }
+                    if (col === 'memberCode') {
+                      return (
+                        <th key={col} ref={(el) => { headerRefs.current[col] = el; }} style={getStickyHeaderStyle(col)} className={cls}>
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setSortBy('id_asc')}
+                              className="inline-flex items-center gap-1 hover:text-indigo-600 cursor-pointer uppercase"
+                            >
+                              Member ID
+                              <ArrowUpDown className="h-3 w-3" />
+                            </button>
+                            {pinBtn('Member ID')}
+                          </div>
+                        </th>
+                      );
+                    }
+                    if (col === 'joined') {
+                      return (
+                        <th key={col} ref={(el) => { headerRefs.current[col] = el; }} style={getStickyHeaderStyle(col)} className={cls}>
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setSortBy(sortBy === 'joined_desc' ? 'joined_asc' : 'joined_desc')}
+                              className="inline-flex items-center gap-1 hover:text-indigo-600 cursor-pointer uppercase"
+                            >
+                              Joined
+                              <ArrowUpDown className="h-3 w-3" />
+                            </button>
+                            {pinBtn('Joined')}
+                          </div>
+                        </th>
+                      );
+                    }
+                    if (col === 'status') {
+                      return (
+                        <th key={col} ref={(el) => { headerRefs.current[col] = el; }} style={getStickyHeaderStyle(col)} className={cls}>
+                          <div className="inline-flex items-center gap-1.5">
+                            <span>Status</span>
+                            {pinBtn('Status')}
+                          </div>
+                        </th>
+                      );
+                    }
+                    return (
+                      <th key={col} ref={(el) => { headerRefs.current[col] = el; }} style={getStickyHeaderStyle(col)} className={cls}>
+                        <div className="inline-flex items-center justify-end gap-1.5 w-full">
+                          <span>Actions</span>
+                          {pinBtn('Actions')}
+                        </div>
+                      </th>
+                    );
+                  })}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredParticipants.length === 0 ? (
                   <tr>
-                    <td colSpan={isSuperAdmin && managements.length > 1 ? 10 : 9} className="py-12 text-center text-slate-500 text-sm">
+                    <td colSpan={orderedCols.length} className="py-12 text-center text-slate-500 text-sm">
                       No joined members match your filter. Old Status records &amp; marks are safely kept in <strong>Managements → Old Status</strong> to copy when new members join.
                     </td>
                   </tr>
                 ) : (
                   filteredParticipants.map((p, idx) => {
                     const isEditing = editingId === p.id;
+                    const rowBusy = busyRowId === p.id;
+                    const mgmtLabel = getMgmtLabel(p);
+                    const rowBgClass = selectedIds.includes(p.id)
+                      ? 'bg-indigo-50'
+                      : !p.active
+                        ? 'bg-slate-50'
+                        : 'bg-white';
                     return (
                       <tr
                         key={p.id}
-                        className={`hover:bg-slate-50/80 ${
+                        className={`group hover:bg-slate-50/80 ${
                           selectedIds.includes(p.id)
                             ? 'bg-indigo-50/60'
                             : !p.active
@@ -782,202 +1069,254 @@ export function ParticipantsManager({
                               : ''
                         }`}
                       >
-                        {isSuperAdmin && managements.length > 1 && (
-                          <td className="py-3 px-3">
-                            <input
-                              type="checkbox"
-                              checked={selectedIds.includes(p.id)}
-                              onChange={() => toggleSelectOne(p.id)}
-                              aria-label={`Select ${p.fullName}`}
-                              className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
-                            />
-                          </td>
-                        )}
-                        <td className="py-3 px-4 text-xs text-slate-400 font-mono-num">{idx + 1}</td>
-                        <td className="py-3 px-4">
-                          {isEditing ? (
-                            <input
-                              type="text"
-                              value={editName}
-                              onChange={(e) => setEditName(e.target.value)}
-                              className="w-full rounded border border-indigo-400 px-2 py-1 text-sm"
-                            />
-                          ) : (
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-semibold text-slate-900">{p.fullName}</span>
-                              {(p.submissionCount ?? 0) > 0 ? (
-                                <span
-                                  className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-bold text-indigo-700 ring-1 ring-indigo-200 font-mono-num whitespace-nowrap"
-                                  title={`${p.submissionCount} exam(s) submitted`}
-                                >
-                                  {p.totalScore ?? 0}/{p.maxScore ?? 0}
-                                  <span className="text-[10px] font-medium text-indigo-500">
-                                    ({p.submissionCount})
-                                  </span>
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-400 font-mono-num whitespace-nowrap">
-                                  0 marks
-                                </span>
-                              )}
-                            </div>
-                          )}
-                        </td>
-                        <td className="py-3 px-4">
-                          {isEditing ? (
-                            <input
-                              type="text"
-                              value={editZion}
-                              onChange={(e) => setEditZion(e.target.value)}
-                              className="w-full rounded border border-indigo-400 px-2 py-1 text-sm"
-                            />
-                          ) : (
-                            <ZionBadge zion={p.zion} />
-                          )}
-                        </td>
-                        <td className="py-3 px-4 text-xs text-slate-700 whitespace-nowrap">
-                          {p.branch?.trim() ? (
-                            <span>{p.branch}</span>
-                          ) : (
-                            <span className="text-slate-300">—</span>
-                          )}
-                        </td>
-                        <td className="py-3 px-4 text-xs text-slate-600">
-                          {p.email || p.phone ? (
-                            <div className="space-y-0.5 leading-tight">
-                              {p.email && (
-                                <div className="flex items-center gap-1.5 text-slate-700 font-medium">
-                                  <span className="truncate max-w-[200px]" title={p.email}>{p.email}</span>
-                                  {p.hasGoogle && (
-                                    <span className="shrink-0 rounded bg-sky-50 border border-sky-200 px-1.5 py-0.2 text-[9px] font-bold text-sky-700">
-                                      Google
-                                    </span>
-                                  )}
-                                </div>
-                              )}
-                              {p.phone && (
-                                <div className="font-mono-num text-[11px] text-slate-500">{p.phone}</div>
-                              )}
-                            </div>
-                          ) : (
-                            <span className="text-slate-300">—</span>
-                          )}
-                        </td>
-                        <td className="py-3 px-4 text-xs text-slate-600">
-                          {isEditing ? (
-                            <input
-                              type="text"
-                              value={editCode}
-                              onChange={(e) => setEditCode(e.target.value)}
-                              placeholder="Member ID"
-                              className="w-24 rounded border border-indigo-400 px-1.5 py-1 text-xs"
-                            />
-                          ) : p.memberCode ? (
-                            <div className="font-mono-num text-slate-700">{p.memberCode}</div>
-                          ) : (
-                            <span className="text-slate-300">—</span>
-                          )}
-                        </td>
-                        <td className="py-3 px-4 whitespace-nowrap">
-                          {(() => {
+                        {orderedCols.map((col) => {
+                          const pinned = isPinned(col);
+                          const isLastPinned = col === lastPinnedCol;
+                          const stickyCls = pinned
+                            ? `${rowBgClass} group-hover:bg-slate-50 ${
+                                isLastPinned ? 'border-r-2 border-amber-400/70 shadow-[4px_0_8px_-4px_rgba(15,23,42,0.16)]' : ''
+                              }`
+                            : '';
+                          const stickyStyle = getStickyCellStyle(col);
+
+                          if (col === 'select') {
+                            return (
+                              <td key={col} style={stickyStyle} className={`py-2.5 px-3 ${stickyCls}`}>
+                                <input
+                                  type="checkbox"
+                                  checked={selectedIds.includes(p.id)}
+                                  onChange={() => toggleSelectOne(p.id)}
+                                  aria-label={`Select ${p.fullName}`}
+                                  className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                                />
+                              </td>
+                            );
+                          }
+                          if (col === 'index') {
+                            return (
+                              <td key={col} style={stickyStyle} className={`py-2.5 px-3 text-xs text-slate-400 font-mono-num ${stickyCls}`}>
+                                {idx + 1}
+                              </td>
+                            );
+                          }
+                          if (col === 'name') {
+                            return (
+                              <td key={col} style={stickyStyle} className={`py-2.5 px-3 ${stickyCls}`}>
+                                {isEditing ? (
+                                  <input
+                                    type="text"
+                                    value={editName}
+                                    onChange={(e) => setEditName(e.target.value)}
+                                    className="w-full min-w-[160px] rounded border border-indigo-400 px-2 py-1 text-sm"
+                                  />
+                                ) : (
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="font-semibold text-slate-900 whitespace-nowrap">{p.fullName}</span>
+                                    {(p.submissionCount ?? 0) > 0 ? (
+                                      <span
+                                        className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-bold text-indigo-700 ring-1 ring-indigo-200 font-mono-num whitespace-nowrap"
+                                        title={`${p.submissionCount} exam(s) submitted`}
+                                      >
+                                        {p.totalScore ?? 0}/{p.maxScore ?? 0}
+                                        <span className="text-[10px] font-medium text-indigo-500">
+                                          ({p.submissionCount})
+                                        </span>
+                                      </span>
+                                    ) : (
+                                      <span className="inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-400 font-mono-num whitespace-nowrap">
+                                        0 marks
+                                      </span>
+                                    )}
+                                    {mgmtLabel && (
+                                      <span
+                                        className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-800 whitespace-nowrap"
+                                        title={`Management: ${mgmtLabel}`}
+                                      >
+                                        <Building2 className="h-2.5 w-2.5 text-amber-600 shrink-0" />
+                                        {mgmtLabel}
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                              </td>
+                            );
+                          }
+                          if (col === 'zion') {
+                            return (
+                              <td key={col} style={stickyStyle} className={`py-2.5 px-3 ${stickyCls}`}>
+                                {isEditing ? (
+                                  <input
+                                    type="text"
+                                    value={editZion}
+                                    onChange={(e) => setEditZion(e.target.value)}
+                                    className="w-full min-w-[110px] rounded border border-indigo-400 px-2 py-1 text-sm"
+                                  />
+                                ) : (
+                                  <ZionBadge zion={p.zion} />
+                                )}
+                              </td>
+                            );
+                          }
+                          if (col === 'branch') {
+                            return (
+                              <td key={col} style={stickyStyle} className={`py-2.5 px-3 text-xs text-slate-700 whitespace-nowrap ${stickyCls}`}>
+                                {p.branch?.trim() ? <span>{p.branch}</span> : <span className="text-slate-300">—</span>}
+                              </td>
+                            );
+                          }
+                          if (col === 'contact') {
+                            return (
+                              <td key={col} style={stickyStyle} className={`py-2.5 px-3 text-xs text-slate-600 ${stickyCls}`}>
+                                {p.email || p.phone ? (
+                                  <div className="space-y-0.5 leading-tight">
+                                    {p.email && (
+                                      <div className="flex items-center gap-1.5 text-slate-700 font-medium">
+                                        <span className="truncate max-w-[200px]" title={p.email}>{p.email}</span>
+                                        {p.hasGoogle && (
+                                          <span className="shrink-0 rounded bg-sky-50 border border-sky-200 px-1.5 py-0.2 text-[9px] font-bold text-sky-700">
+                                            Google
+                                          </span>
+                                        )}
+                                      </div>
+                                    )}
+                                    {p.phone && (
+                                      <div className="font-mono-num text-[11px] text-slate-500">{p.phone}</div>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <span className="text-slate-300">—</span>
+                                )}
+                              </td>
+                            );
+                          }
+                          if (col === 'memberCode') {
+                            return (
+                              <td key={col} style={stickyStyle} className={`py-2.5 px-3 text-xs text-slate-600 whitespace-nowrap ${stickyCls}`}>
+                                {isEditing ? (
+                                  <input
+                                    type="text"
+                                    value={editCode}
+                                    onChange={(e) => setEditCode(e.target.value)}
+                                    placeholder="Member ID"
+                                    className="w-24 rounded border border-indigo-400 px-1.5 py-1 text-xs"
+                                  />
+                                ) : p.memberCode ? (
+                                  <div className="font-mono-num text-slate-700">{p.memberCode}</div>
+                                ) : (
+                                  <span className="text-slate-300">—</span>
+                                )}
+                              </td>
+                            );
+                          }
+                          if (col === 'joined') {
                             const { date, time } = formatJoinedParts(p.createdAt);
                             return (
-                              <div className="leading-tight">
-                                <div className="text-xs font-semibold text-slate-700 font-mono-num">{date}</div>
-                                {time && <div className="text-[11px] text-slate-400 font-mono-num">{time}</div>}
-                              </div>
+                              <td key={col} style={stickyStyle} className={`py-2.5 px-3 whitespace-nowrap ${stickyCls}`}>
+                                <div className="leading-tight">
+                                  <div className="text-xs font-semibold text-slate-700 font-mono-num">{date}</div>
+                                  {time && <div className="text-[11px] text-slate-400 font-mono-num">{time}</div>}
+                                </div>
+                              </td>
                             );
-                          })()}
-                        </td>
-                        <td className="py-3 px-4">
-                          <button
-                            type="button"
-                            onClick={() => toggleActive(p)}
-                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium cursor-pointer ${
-                              p.active
-                                ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-600/20'
-                                : 'bg-slate-100 text-slate-600 ring-1 ring-slate-300'
-                            }`}
-                          >
-                            <UserCheck className="h-3 w-3" />
-                            {p.active ? 'Active' : 'Inactive'}
-                          </button>
-                        </td>
-                        <td className="py-3 px-4 text-right">
-                          {isEditing ? (
-                            <div className="inline-flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => saveEdit(p.id)}
-                                className="rounded bg-emerald-600 p-1.5 text-white hover:bg-emerald-700 cursor-pointer"
-                                title="Save"
-                              >
-                                <Check className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setEditingId(null)}
-                                className="rounded bg-slate-200 p-1.5 text-slate-700 hover:bg-slate-300 cursor-pointer"
-                                title="Cancel"
-                              >
-                                <X className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          ) : (
-                            <div className="inline-flex items-center gap-1">
-                              {isSuperAdmin && !p.userId && (
+                          }
+                          if (col === 'status') {
+                            return (
+                              <td key={col} style={stickyStyle} className={`py-2.5 px-3 whitespace-nowrap ${stickyCls}`}>
                                 <button
                                   type="button"
-                                  onClick={() => void openLinkUserModal(p)}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100 cursor-pointer"
-                                  title="Link & merge this old member's exam scores into a logged-in user account"
+                                  disabled={rowBusy}
+                                  onClick={() => void toggleActive(p)}
+                                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium cursor-pointer disabled:opacity-60 ${
+                                    p.active
+                                      ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-600/20'
+                                      : 'bg-slate-100 text-slate-600 ring-1 ring-slate-300'
+                                  }`}
                                 >
-                                  <Link2 className="h-3.5 w-3.5" />
-                                  Merge
+                                  {rowBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <UserCheck className="h-3 w-3" />}
+                                  {p.active ? 'Active' : 'Inactive'}
                                 </button>
+                              </td>
+                            );
+                          }
+                          return (
+                            <td key={col} style={stickyStyle} className={`py-2.5 px-3 text-right whitespace-nowrap ${stickyCls}`}>
+                              {isEditing ? (
+                                <div className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => void saveEdit(p.id)}
+                                    className="rounded bg-emerald-600 p-1.5 text-white hover:bg-emerald-700 cursor-pointer"
+                                    title="Save"
+                                  >
+                                    <Check className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingId(null)}
+                                    className="rounded bg-slate-200 p-1.5 text-slate-700 hover:bg-slate-300 cursor-pointer"
+                                    title="Cancel"
+                                  >
+                                    <X className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="inline-flex items-center gap-1">
+                                  {isSuperAdmin && !p.userId && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void openLinkUserModal(p)}
+                                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                                      title="Link & merge this old member's exam scores into a logged-in user account"
+                                    >
+                                      <Link2 className="h-3.5 w-3.5" />
+                                      Merge
+                                    </button>
+                                  )}
+                                  {p.userId && (
+                                    <span
+                                      className="inline-flex items-center gap-1 rounded-full bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[10px] font-bold text-indigo-700"
+                                      title="Linked to a logged-in user account"
+                                    >
+                                      <Check className="h-3 w-3" />
+                                      Linked
+                                    </span>
+                                  )}
+                                  {isSuperAdmin && managements.length > 1 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setTransferringParticipant(p);
+                                        const other = managements.find((m) => m.id !== (p.managementId || 'mgmt-default'));
+                                        setTransferTargetId(other?.id || managements[0]?.id || '');
+                                      }}
+                                      className="rounded p-1.5 text-indigo-600 hover:bg-indigo-50 cursor-pointer"
+                                      title="Transfer to another management"
+                                    >
+                                      <ArrowLeftRight className="h-4 w-4" />
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => startEdit(p)}
+                                    className="rounded p-1.5 text-slate-500 hover:bg-slate-100 hover:text-indigo-600 cursor-pointer"
+                                    title="Edit"
+                                  >
+                                    <Edit3 className="h-4 w-4" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={rowBusy}
+                                    onClick={() => void removeParticipant(p)}
+                                    className="rounded p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-600 cursor-pointer disabled:opacity-50"
+                                    title="Delete"
+                                  >
+                                    {rowBusy ? <Loader2 className="h-4 w-4 animate-spin text-red-500" /> : <Trash2 className="h-4 w-4" />}
+                                  </button>
+                                </div>
                               )}
-                              {p.userId && (
-                                <span
-                                  className="inline-flex items-center gap-1 rounded-full bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[10px] font-bold text-indigo-700"
-                                  title="Linked to a logged-in user account"
-                                >
-                                  <Check className="h-3 w-3" />
-                                  Linked
-                                </span>
-                              )}
-                              {isSuperAdmin && managements.length > 1 && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setTransferringParticipant(p);
-                                    const other = managements.find((m) => m.id !== (p.managementId || 'mgmt-default'));
-                                    setTransferTargetId(other?.id || managements[0]?.id || '');
-                                  }}
-                                  className="rounded p-1.5 text-indigo-600 hover:bg-indigo-50 cursor-pointer"
-                                  title="Transfer to another management"
-                                >
-                                  <ArrowLeftRight className="h-4 w-4" />
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => startEdit(p)}
-                                className="rounded p-1.5 text-slate-500 hover:bg-slate-100 hover:text-indigo-600 cursor-pointer"
-                                title="Edit"
-                              >
-                                <Edit3 className="h-4 w-4" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => removeParticipant(p)}
-                                className="rounded p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-600 cursor-pointer"
-                                title="Delete"
-                              >
-                                <Trash2 className="h-4 w-4" />
-                              </button>
-                            </div>
-                          )}
-                        </td>
+                            </td>
+                          );
+                        })}
                       </tr>
                     );
                   })

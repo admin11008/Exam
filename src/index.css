@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 /* ============================================================
    ROYAL IMPERIAL THEME — Deep Navy, Burnished Gold & Warm Ivory
@@ -797,4 +798,283 @@
 
 .animate-celebration-ring {
   animation: celebrationPulseRing 1.3s ease-out infinite;
+}
+
+/* ============================================================
+   ROYAL MIDNIGHT DARK MODE — Deep Sapphire & Antique Gold
+   ============================================================ */
+html.dark {
+  color-scheme: dark;
+}
+
+html.dark body {
+  background-color: #091022;
+  color: #f1f5f9;
+}
+
+html.dark .royal-canvas {
+  background-color: #091022;
+  background-image:
+    radial-gradient(ellipse 80% 50% at 15% -10%, rgba(198, 151, 56, 0.14), transparent 60%),
+    radial-gradient(ellipse 70% 50% at 88% 0%, rgba(79, 70, 229, 0.16), transparent 58%),
+    linear-gradient(180deg, #091022 0%, #0d162e 100%);
+  color: #f1f5f9;
+}
+
+html.dark .royal-header {
+  background: linear-gradient(135deg, #060b19 0%, #101d3f 52%, #0a1228 100%);
+  border-bottom-color: rgba(215, 173, 86, 0.45);
+}
+
+html.dark .royal-card,
+html.dark main div.rounded-xl.bg-white.border,
+html.dark main div.rounded-2xl.bg-white.border,
+html.dark main div.rounded-3xl.bg-white.border,
+html.dark main section.rounded-xl.bg-white.border,
+html.dark main section.rounded-2xl.bg-white.border,
+html.dark main article.rounded-xl.bg-white.border,
+html.dark main article.rounded-2xl.bg-white.border,
+html.dark div.rounded-2xl.bg-white.border,
+html.dark div.rounded-3xl.bg-white.border {
+  background: linear-gradient(180deg, #111b36 0%, #0e162d 100%) !important;
+  border-color: rgba(212, 168, 72, 0.34) !important;
+  box-shadow:
+    0 8px 24px -6px rgba(0, 0, 0, 0.52),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05) !important;
+}
+
+html.dark .bg-white,
+html.dark .bg-white\/80,
+html.dark .bg-white\/70,
+html.dark .bg-white\/90 {
+  background-color: #111b36 !important;
+}
+
+html.dark .bg-slate-50,
+html.dark .bg-slate-50\/80,
+html.dark .bg-slate-50\/70,
+html.dark .bg-slate-50\/60,
+html.dark .bg-slate-50\/50,
+html.dark .bg-slate-50\/40 {
+  background-color: #162242 !important;
+}
+
+html.dark .bg-slate-100 {
+  background-color: #1d2b52 !important;
+}
+
+html.dark .bg-slate-200 {
+  background-color: #263663 !important;
+}
+
+html.dark .from-amber-50\/80,
+html.dark .from-amber-50\/90,
+html.dark .via-white,
+html.dark .to-indigo-50\/40,
+html.dark .to-emerald-50\/70 {
+  --tw-gradient-from: #131e3b !important;
+  --tw-gradient-via: #111b36 !important;
+  --tw-gradient-to: #0e172f !important;
+}
+
+html.dark .bg-indigo-50,
+html.dark .bg-indigo-50\/70,
+html.dark .bg-indigo-50\/60,
+html.dark .bg-indigo-50\/40 {
+  background-color: rgba(55, 84, 160, 0.24) !important;
+}
+
+html.dark .bg-indigo-100 {
+  background-color: rgba(66, 98, 184, 0.34) !important;
+}
+
+html.dark .bg-amber-50,
+html.dark .bg-amber-50\/70 {
+  background-color: rgba(184, 132, 31, 0.16) !important;
+}
+
+html.dark .bg-amber-100 {
+  background-color: rgba(184, 132, 31, 0.28) !important;
+}
+
+html.dark .bg-emerald-50,
+html.dark .bg-emerald-50\/70,
+html.dark .bg-emerald-50\/40 {
+  background-color: rgba(16, 135, 101, 0.18) !important;
+}
+
+html.dark .bg-emerald-100 {
+  background-color: rgba(16, 135, 101, 0.3) !important;
+}
+
+html.dark .bg-rose-50,
+html.dark .bg-red-50 {
+  background-color: rgba(190, 44, 76, 0.18) !important;
+}
+
+html.dark .bg-teal-50,
+html.dark .bg-teal-50\/70 {
+  background-color: rgba(13, 148, 136, 0.18) !important;
+}
+
+html.dark .bg-violet-50 {
+  background-color: rgba(119, 75, 191, 0.22) !important;
+}
+
+html.dark .bg-sky-50 {
+  background-color: rgba(14, 165, 233, 0.18) !important;
+}
+
+html.dark .text-slate-900,
+html.dark .text-slate-950,
+html.dark .text-slate-800 {
+  color: #f8fafc !important;
+}
+
+html.dark .text-slate-700 {
+  color: #e2e8f0 !important;
+}
+
+html.dark .text-slate-600 {
+  color: #cbd5e1 !important;
+}
+
+html.dark .text-slate-500,
+html.dark .text-slate-400 {
+  color: #94a3b8 !important;
+}
+
+html.dark .text-indigo-950,
+html.dark .text-indigo-900,
+html.dark .text-indigo-800,
+html.dark .text-indigo-700,
+html.dark .text-indigo-600 {
+  color: #93b4ff !important;
+}
+
+html.dark .text-amber-950,
+html.dark .text-amber-900,
+html.dark .text-amber-800,
+html.dark .text-amber-700 {
+  color: #fcd36c !important;
+}
+
+html.dark .text-emerald-900,
+html.dark .text-emerald-800,
+html.dark .text-emerald-700,
+html.dark .text-emerald-600 {
+  color: #6ee7b7 !important;
+}
+
+html.dark .text-rose-700,
+html.dark .text-red-700,
+html.dark .text-red-600 {
+  color: #fda4af !important;
+}
+
+html.dark .text-teal-900,
+html.dark .text-teal-800,
+html.dark .text-teal-700 {
+  color: #5eead4 !important;
+}
+
+html.dark .text-violet-800 {
+  color: #ddd6fe !important;
+}
+
+html.dark .text-sky-700 {
+  color: #7dd3fc !important;
+}
+
+html.dark main .border-slate-100,
+html.dark main .border-slate-200,
+html.dark main .border-slate-300,
+html.dark main .divide-slate-100 > :not([hidden]) ~ :not([hidden]),
+html.dark main .divide-slate-200 > :not([hidden]) ~ :not([hidden]),
+html.dark .border-slate-200,
+html.dark .border-slate-100,
+html.dark main th,
+html.dark main td {
+  border-color: rgba(198, 151, 56, 0.25) !important;
+}
+
+html.dark main div.inline-flex.rounded-lg.border {
+  border-color: rgba(198, 151, 56, 0.38) !important;
+  background-color: #0b1328 !important;
+}
+
+html.dark main input:not([type="checkbox"]):not([type="radio"]),
+html.dark main select,
+html.dark main textarea,
+html.dark form input:not([type="checkbox"]):not([type="radio"]),
+html.dark form select,
+html.dark form textarea {
+  background-color: #0d1630 !important;
+  border-color: rgba(212, 168, 72, 0.42) !important;
+  color: #f8fafc !important;
+}
+
+html.dark input::placeholder,
+html.dark textarea::placeholder {
+  color: #64748b !important;
+}
+
+html.dark button.bg-white.border,
+html.dark a.bg-white.border,
+html.dark button.border-slate-200,
+html.dark button.border-slate-300 {
+  background: linear-gradient(180deg, #172447 0%, #111b36 100%) !important;
+  border-color: rgba(212, 168, 72, 0.4) !important;
+  color: #f1f5f9 !important;
+}
+
+html.dark button.bg-white.border:hover:not(:disabled),
+html.dark button.border-slate-200:hover:not(:disabled),
+html.dark button.border-slate-300:hover:not(:disabled) {
+  background: linear-gradient(180deg, #1f305c 0%, #172447 100%) !important;
+  border-color: rgba(235, 198, 114, 0.72) !important;
+}
+
+html.dark tr:hover > td {
+  background-color: rgba(38, 56, 102, 0.65) !important;
+}
+
+html.dark .rich-content {
+  color: #e2e8f0;
+}
+
+html.dark .rich-content strong,
+html.dark .rich-content b,
+html.dark .rich-content h1,
+html.dark .rich-content h2,
+html.dark .rich-content h3 {
+  color: #f8fafc;
+}
+
+html.dark .rich-content a {
+  color: #93b4ff;
+}
+
+html.dark .rich-content blockquote {
+  background: rgba(184, 132, 31, 0.14);
+  color: #f8fafc;
+}
+
+html.dark .rich-content .rt-embed-card-link {
+  background: #14203f;
+  border-color: rgba(212, 168, 72, 0.35);
+  color: #f8fafc;
+}
+
+html.dark .rich-content .rt-embed-card-title {
+  color: #f8fafc;
+}
+
+html.dark .sheet-scroll::-webkit-scrollbar-track {
+  background: #0d152a;
+}
+
+html.dark .sheet-scroll::-webkit-scrollbar-thumb {
+  background: #8d6d28;
+  border-color: #0d152a;
 }

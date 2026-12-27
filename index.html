@@ -29,6 +29,15 @@
     <meta name="twitter:title" content="Exam — Official Exam Portal" />
     <meta name="twitter:description" content="Official Exam Portal: Online Quizzes, Upcoming Exam Notices, Practice Tests & Date-by-Date Score Portal." />
     <meta name="twitter:image" content="https://exam.sni.org.in/og-image.png?v=2" />
+    <script>
+      (function () {
+        try {
+          if (localStorage.getItem('exam_theme') === 'dark') {
+            document.documentElement.classList.add('dark');
+          }
+        } catch (e) {}
+      })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+Telugu:wght@400;600;700&family=Playfair+Display:wght@600;700;800&display=swap" rel="stylesheet" />

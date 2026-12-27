@@ -135,7 +135,7 @@ export function NoticeDetailView({
   const countdown = notice.examDateTime ? formatTargetCountdown(notice.examDateTime, nowMs) : null;
 
   return (
-    <div className="max-w-3xl mx-auto space-y-5 pb-16">
+    <div className="w-full lg:max-w-5xl mx-auto space-y-5 pb-16">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <button
           type="button"

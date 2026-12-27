@@ -261,12 +261,15 @@ export function ManagementsManager({
   async function handleDeleteManagement(mgmt: Management) {
     if (!window.confirm(`Delete management "${mgmt.name}"?`)) return;
     setError('');
+    setAssignBusyId(mgmt.id);
     try {
       await api.deleteManagement(mgmt.id);
       setSuccess(`Deleted "${mgmt.name}".`);
       await onRefresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not delete management');
+    } finally {
+      setAssignBusyId(null);
     }
   }
 
@@ -322,9 +325,17 @@ export function ManagementsManager({
   }
 
   async function handleRemoveWaiting(user: UserAccount) {
+    if (assignBusyId === user.id) return;
     if (!window.confirm(`Remove waiting user "${user.fullName}"?`)) return;
-    await api.deleteWaitingUser(user.id);
-    await onRefresh();
+    setAssignBusyId(user.id);
+    try {
+      await api.deleteWaitingUser(user.id);
+      await onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to remove waiting user');
+    } finally {
+      setAssignBusyId(null);
+    }
   }
 
   async function handleApproveClaim(user: UserAccount) {
@@ -554,10 +565,15 @@ export function ManagementsManager({
                   {/* Stats + Actions */}
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                     <div className="flex items-center gap-3 text-xs font-semibold text-slate-600">
-                      <span className="inline-flex items-center gap-1">
+                      <span className="inline-flex items-center gap-1" title="Joined & linked members">
                         <Users className="h-3.5 w-3.5 text-slate-400" />
-                        {mgmt.memberCount ?? 0} members
+                        {mgmt.memberCount ?? 0} joined
                       </span>
+                      {(mgmt.oldStatusCount ?? 0) > 0 && (
+                        <span className="inline-flex items-center gap-1 text-slate-400" title="Unlinked Old Status records">
+                          ({mgmt.oldStatusCount} old)
+                        </span>
+                      )}
                       <span className="inline-flex items-center gap-1">
                         <ShieldCheck className="h-3.5 w-3.5 text-slate-400" />
                         {mgmt.hostCount ?? 0} hosts
@@ -1072,8 +1088,9 @@ export function ManagementsManager({
                     </button>
                     <button
                       type="button"
+                      disabled={assignBusyId === u.id}
                       onClick={() => handleRemoveWaiting(u)}
-                      className="rounded-lg p-2 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                      className="rounded-lg p-2 text-slate-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-50 cursor-pointer"
                       title="Remove user"
                     >
                       <Trash2 className="h-4 w-4" />

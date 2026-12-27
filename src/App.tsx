@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowUp,
   Building2,
   Check,
   CheckCheck,
@@ -14,11 +15,13 @@ import {
   Lock,
   LogOut,
   Megaphone,
+  Moon,
   Plus,
   Settings,
   Share,
   Shield,
   Smartphone,
+  Sun,
   Unlock,
   User as UserIcon,
   UserPlus,
@@ -125,6 +128,34 @@ export function App() {
   });
   const myVotesRef = useRef<UserVoteMap>(myVotes);
   const [welcomePopupOpen, setWelcomePopupOpen] = useState(false);
+  const [darkMode, setDarkMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('exam_theme') === 'dark';
+    } catch {
+      return false;
+    }
+  });
+  const [showScrollTop, setShowScrollTop] = useState(false);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (darkMode) root.classList.add('dark');
+    else root.classList.remove('dark');
+    try {
+      localStorage.setItem('exam_theme', darkMode ? 'dark' : 'light');
+    } catch {
+      // ignore storage errors
+    }
+  }, [darkMode]);
+
+  useEffect(() => {
+    const onScroll = () => {
+      setShowScrollTop(window.scrollY > 180);
+    };
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const reactionBatchRef = useRef<
@@ -855,8 +886,12 @@ export function App() {
 
   async function handleDeleteExam(exam: Exam) {
     if (!window.confirm(`Delete "${exam.title}" and all its recorded scores?`)) return;
-    await api.deleteExam(exam.id);
-    await loadAll();
+    setExams((prev) => prev.filter((x) => x.id !== exam.id));
+    try {
+      await api.deleteExam(exam.id);
+    } finally {
+      await loadAll();
+    }
   }
 
   function handleTakeExam(exam: Exam) {
@@ -1068,7 +1103,7 @@ export function App() {
     <div className="min-h-screen flex flex-col royal-canvas text-slate-900">
       {/* Top Navbar — Royal Imperial Navy & Burnished Gold */}
       <header className="sticky top-0 z-30 royal-header">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-4">
+        <div className="w-full lg:max-w-[1680px] mx-auto px-3 sm:px-5 lg:px-6 xl:px-8 h-16 flex items-center justify-between gap-2 sm:gap-4">
           <div className="flex items-center gap-3 lg:gap-6 min-w-0">
             <button
               type="button"
@@ -1199,6 +1234,20 @@ export function App() {
           <div className="flex items-center gap-1.5 sm:gap-2">
             <PushHeaderButton zion={currentUser?.zion} />
 
+            <button
+              type="button"
+              onClick={() => setDarkMode((d) => !d)}
+              className="inline-flex items-center justify-center rounded-xl royal-btn-glass p-2 cursor-pointer transition"
+              title={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              aria-label={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            >
+              {darkMode ? (
+                <Sun className="h-4 w-4 text-amber-300" />
+              ) : (
+                <Moon className="h-4 w-4 text-amber-200" />
+              )}
+            </button>
+
             {!isStandalone && (
               <button
                 type="button"
@@ -1278,7 +1327,7 @@ export function App() {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 pb-24 lg:pb-8">
+      <main className="flex-1 w-full lg:max-w-[1680px] mx-auto px-3 sm:px-5 lg:px-6 xl:px-8 py-5 pb-24 lg:pb-8">
         {!runningExamId && <PushPermissionBanner zion={currentUser?.zion} />}
         {examStartedAlert && runningExamId !== examStartedAlert.id && (
           <div className="mb-4 rounded-2xl border border-emerald-300 bg-emerald-50 px-4 py-3 shadow-sm flex flex-wrap items-center justify-between gap-3 animate-pulse">
@@ -1991,6 +2040,19 @@ export function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Global Floating Scroll-to-Top Arrow Button (Royal Navy & Gold) */}
+      {showScrollTop && (
+        <button
+          type="button"
+          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+          aria-label="Scroll to top"
+          title="Go to top"
+          className="fixed right-4 bottom-20 lg:bottom-6 z-40 flex h-11 w-11 items-center justify-center rounded-full royal-crest shadow-[0_8px_22px_rgba(14,24,54,0.34)] ring-2 ring-[#16244b]/30 hover:scale-105 active:scale-95 transition cursor-pointer"
+        >
+          <ArrowUp className="h-5 w-5 stroke-[2.6]" />
+        </button>
       )}
 
       {/* Admin Login Modal */}

@@ -834,6 +834,7 @@ export const firestoreApi = {
       status: 'joined',
       updatedAt: now,
     });
+    invalidateCache('participants', 'users', 'managements');
 
     const updatedUser = await enrichUserAccount({
       ...cur,
@@ -852,6 +853,7 @@ export const firestoreApi = {
     if (!cur) throw new Error('Please sign in first.');
     const now = new Date().toISOString();
     await updateDoc(doc(firestore, 'users', cur.id), { status: 'waiting', updatedAt: now });
+    invalidateCache('users');
     return { ok: true, user: await enrichUserAccount({ ...cur, status: 'waiting', updatedAt: now }) };
   },
 
@@ -975,6 +977,7 @@ export const firestoreApi = {
       status: 'joined',
       updatedAt: now,
     });
+    invalidateCache('participants', 'users', 'managements');
 
     const updatedUser = await enrichUserAccount({
       ...user,
@@ -1000,6 +1003,7 @@ export const firestoreApi = {
       claimedParticipantId: '',
       updatedAt: new Date().toISOString(),
     });
+    invalidateCache('users');
     return { ok: true };
   },
 
@@ -1131,6 +1135,7 @@ export const firestoreApi = {
       copiedAt: new Date().toISOString(),
     });
     await batch.commit();
+    invalidateCache('submissions', 'old_status_transfers', 'participants');
     return {
       ok: true,
       oldName: oldPart.fullName,
@@ -1145,6 +1150,7 @@ export const firestoreApi = {
     const pSnap = await getDoc(doc(firestore, 'participants', participantId));
     const name = pSnap.exists() ? String(pSnap.data().fullName || '') : undefined;
     await deleteDoc(doc(firestore, 'participants', participantId));
+    invalidateCache('participants', 'managements');
     return { deleted: true, name };
   },
 
@@ -1177,6 +1183,7 @@ export const firestoreApi = {
       claimStatus: 'approved',
       updatedAt: now,
     });
+    invalidateCache('participants', 'users', 'managements');
 
     const totalSubmissions = submissions.filter((s) => s.participantId === participantId).length;
     return {
@@ -1203,16 +1210,28 @@ export const firestoreApi = {
     if (!isAdm) {
       return mgmts.sort((a, b) => (b.isDefault ? 1 : 0) - (a.isDefault ? 1 : 0) || a.name.localeCompare(b.name));
     }
-    const [participants, hosts] = await Promise.all([
+    const [participants, hosts, users] = await Promise.all([
       fetchCollection<Participant>('participants'),
       fetchCollection<HostAccount>('hosts').catch(() => []),
+      fetchCollection<UserAccount>('users').catch(() => []),
     ]);
+    const linkedPids = new Set(users.map((u) => u.participantId).filter(Boolean));
     return mgmts
-      .map((m) => ({
-        ...m,
-        memberCount: participants.filter((p) => (p.managementId || DEFAULT_MANAGEMENT_ID) === m.id).length,
-        hostCount: hosts.filter((h) => h.managementId === m.id).length,
-      }))
+      .map((m) => {
+        const inMgmt = participants.filter((p) => (p.managementId || DEFAULT_MANAGEMENT_ID) === m.id);
+        const joinedCount = inMgmt.filter(
+          (p) => Boolean((p.userId && p.userId.trim()) || linkedPids.has(p.id)) && p.approvalStatus !== 'pending'
+        ).length;
+        const oldStatusCount = inMgmt.filter(
+          (p) => !(p.userId && p.userId.trim()) && !linkedPids.has(p.id)
+        ).length;
+        return {
+          ...m,
+          memberCount: joinedCount,
+          oldStatusCount,
+          hostCount: hosts.filter((h) => h.managementId === m.id).length,
+        };
+      })
       .sort((a, b) => (b.isDefault ? 1 : 0) - (a.isDefault ? 1 : 0) || a.name.localeCompare(b.name));
   },
 
@@ -1229,6 +1248,7 @@ export const firestoreApi = {
       createdAt: new Date().toISOString(),
     };
     await setDoc(doc(firestore, 'managements', id), stripUndefined(mgmt as unknown as Record<string, unknown>));
+    invalidateCache('managements');
     return mgmt;
   },
 
@@ -1249,11 +1269,13 @@ export const firestoreApi = {
           : {}),
     };
     await updateDoc(doc(firestore, 'managements', id), stripUndefined(next as Record<string, unknown>));
+    invalidateCache('managements');
     return { ...cur, ...next };
   },
 
   deleteManagement: async (id: string) => {
     await deleteDoc(doc(firestore, 'managements', id));
+    invalidateCache('managements');
     return { deleted: true };
   },
 
@@ -1276,6 +1298,7 @@ export const firestoreApi = {
       createdAt: new Date().toISOString(),
     };
     await setDoc(doc(firestore, 'hosts', id), stripUndefined(host as unknown as Record<string, unknown>));
+    invalidateCache('hosts', 'managements');
     return host;
   },
 
@@ -1288,11 +1311,13 @@ export const firestoreApi = {
       ...(payload.active !== undefined ? { active: payload.active } : {}),
     };
     await updateDoc(doc(firestore, 'hosts', hostId), stripUndefined(next as Record<string, unknown>));
+    invalidateCache('hosts', 'managements');
     return { ...cur, ...next };
   },
 
   deleteHost: async (hostId: string) => {
     await deleteDoc(doc(firestore, 'hosts', hostId));
+    invalidateCache('hosts', 'managements');
     return { deleted: true };
   },
 
@@ -1335,6 +1360,7 @@ export const firestoreApi = {
       status: 'joined',
       updatedAt: now,
     });
+    invalidateCache('participants', 'users', 'managements');
     return {
       ok: true,
       user: await enrichUserAccount({
@@ -1350,6 +1376,7 @@ export const firestoreApi = {
 
   deleteWaitingUser: async (userId: string) => {
     await deleteDoc(doc(firestore, 'users', userId));
+    invalidateCache('users');
     return { deleted: true };
   },
 
@@ -1385,6 +1412,7 @@ export const firestoreApi = {
       ...(patch.googleClientId !== undefined ? { googleClientId: patch.googleClientId } : {}),
     };
     await setDoc(doc(firestore, 'settings', 'app'), stripUndefined(next as unknown as Record<string, unknown>), { merge: true });
+    invalidateCache('settings');
     return next;
   },
 
@@ -1404,11 +1432,13 @@ export const firestoreApi = {
       createdAt: new Date().toISOString(),
     };
     await setDoc(doc(firestore, 'zions', id), stripUndefined(zion as unknown as Record<string, unknown>));
+    invalidateCache('zions');
     return zion;
   },
 
   deleteZion: async (id: string) => {
     await deleteDoc(doc(firestore, 'zions', id));
+    invalidateCache('zions');
     return { deleted: true };
   },
 
@@ -1440,10 +1470,13 @@ export const firestoreApi = {
         .sort((a, b) => a.fullName.localeCompare(b.fullName));
     }
 
-    const [submissions, users] = await Promise.all([
+    const [submissions, users, mgmts] = await Promise.all([
       fetchCollection<Submission>('submissions'),
       fetchCollection<UserAccount>('users').catch(() => []),
+      fetchCollection<Management>('managements').catch(() => []),
     ]);
+    const mgmtNameById = new Map<string, string>();
+    for (const m of mgmts) mgmtNameById.set(m.id, m.name);
     const userByPid = new Map<string, UserAccount>();
     for (const u of users) {
       if (u.participantId) userByPid.set(u.participantId, u);
@@ -1469,12 +1502,15 @@ export const firestoreApi = {
       .map((p) => {
         const st = stats.get(p.id);
         const u = userByPid.get(p.id);
+        const resolvedMgmtId = p.managementId || DEFAULT_MANAGEMENT_ID;
         return {
           ...p,
           branch: p.branch || u?.branch,
           email: p.email || u?.email,
           hasGoogle: p.hasGoogle ?? u?.hasGoogle,
           userId: p.userId || u?.id,
+          managementId: resolvedMgmtId,
+          managementName: mgmtNameById.get(resolvedMgmtId) || undefined,
           totalScore: st?.total ?? 0,
           maxScore: st?.max ?? 0,
           submissionCount: st?.count ?? 0,
@@ -1511,6 +1547,7 @@ export const firestoreApi = {
       }
     }
     await batch.commit();
+    invalidateCache('participants', 'users', 'managements', 'submissions');
     return { ok: true, participant, movedSubmissions, targetManagement };
   },
 
@@ -1551,6 +1588,7 @@ export const firestoreApi = {
       createdAt: new Date().toISOString(),
     };
     await setDoc(doc(firestore, 'participants', id), stripUndefined(participant as unknown as Record<string, unknown>));
+    invalidateCache('participants', 'managements');
     return participant;
   },
 
@@ -1584,11 +1622,13 @@ export const firestoreApi = {
     if (!snap.exists()) throw new Error('Participant not found');
     const cur = { id: snap.id, ...(snap.data() as Record<string, unknown>) } as Participant;
     await updateDoc(doc(firestore, 'participants', id), { approvalStatus: 'approved', active: true });
+    invalidateCache('participants', 'managements');
     return { ...cur, approvalStatus: 'approved' as const, active: true };
   },
 
   rejectParticipant: async (id: string) => {
     await deleteDoc(doc(firestore, 'participants', id));
+    invalidateCache('participants', 'managements');
     return { deleted: true };
   },
 
@@ -1600,6 +1640,7 @@ export const firestoreApi = {
       batch.update(doc(firestore, 'participants', p.id), { approvalStatus: 'approved', active: true });
     }
     if (pending.length > 0) await batch.commit();
+    invalidateCache('participants', 'managements');
     return { approvedCount: pending.length };
   },
 
@@ -1646,6 +1687,7 @@ export const firestoreApi = {
       existingNames.add(name.toLowerCase());
     }
     if (added.length > 0) await batch.commit();
+    invalidateCache('participants', 'managements');
     return { added, skipped };
   },
 
@@ -1656,17 +1698,30 @@ export const firestoreApi = {
     const clean = stripUndefined({ ...payload } as Record<string, unknown>);
     delete clean.id;
     await updateDoc(doc(firestore, 'participants', id), clean);
+    invalidateCache('participants', 'managements');
     return { ...cur, ...payload };
   },
 
   deleteParticipant: async (id: string) => {
     await deleteDoc(doc(firestore, 'participants', id));
+    invalidateCache('participants', 'managements', 'users', 'submissions');
     return { deleted: true };
   },
 
   // Exams (fast: uses filtered published query for members to satisfy firestore.rules and avoid unnecessary reads)
   getExams: async (): Promise<Exam[]> => {
-    const exams = await fetchExamsSafe();
+    const fbUser = await waitForAuthReady();
+    const isAdm = isAdminEmail(fbUser?.email);
+    const [exams, submissions] = await Promise.all([
+      fetchExamsSafe(),
+      isAdm ? fetchCollection<Submission>('submissions').catch(() => [] as Submission[]) : Promise.resolve([] as Submission[]),
+    ]);
+    const subCountsByExam = new Map<string, number>();
+    if (isAdm) {
+      for (const s of submissions) {
+        subCountsByExam.set(s.examId, (subCountsByExam.get(s.examId) || 0) + 1);
+      }
+    }
     return exams
       .map((e) => {
         const qs = e.questions || [];
@@ -1676,6 +1731,7 @@ export const firestoreApi = {
           ...e,
           questionCount: e.questionCount ?? qs.length,
           totalPoints,
+          submissionCount: isAdm ? (subCountsByExam.get(e.id) ?? 0) : (e.submissionCount ?? 0),
         };
       })
       .sort((a, b) => (b.startDateTime || b.createdAt || '').localeCompare(a.startDateTime || a.createdAt || ''));
@@ -1732,6 +1788,7 @@ export const firestoreApi = {
       scorePolicy: payload.scorePolicy || 'highest',
       showResultImmediately: payload.showResultImmediately !== false,
       status: payload.status || 'published',
+      ...(payload.publishAt ? { publishAt: payload.publishAt.trim() } : {}),
       questions,
       questionCount: questions.length,
       totalPoints,
@@ -1766,6 +1823,7 @@ export const firestoreApi = {
       ...cur,
       ...payload,
       id,
+      publishAt: payload.publishAt !== undefined ? payload.publishAt.trim() : cur.publishAt,
       questions,
       questionCount: questions.length,
       totalPoints,
@@ -1856,7 +1914,7 @@ export const firestoreApi = {
       ...(payload.clientSubmissionId ? { clientSubmissionId: payload.clientSubmissionId } : {}),
     };
     await setDoc(doc(firestore, 'submissions', id), stripUndefined(sub as unknown as Record<string, unknown>));
-    invalidateCache('submissions');
+    invalidateCache('submissions', 'exams', 'participants');
 
     const locked = isResultLocked(exam, Boolean(payload.adminOverride));
     return {
@@ -1928,11 +1986,13 @@ export const firestoreApi = {
       createdAt: now.toISOString(),
     };
     await setDoc(doc(firestore, 'exam_live_links', id), stripUndefined(link as unknown as Record<string, unknown>));
+    invalidateCache('exam_live_links');
     return link;
   },
 
   deleteExamLiveLink: async (_examId: string, linkId: string) => {
     await deleteDoc(doc(firestore, 'exam_live_links', linkId));
+    invalidateCache('exam_live_links');
     return { deleted: true };
   },
 
@@ -2004,16 +2064,19 @@ export const firestoreApi = {
 
   deleteSubmission: async (id: string) => {
     await deleteDoc(doc(firestore, 'submissions', id));
-    invalidateCache('submissions');
+    invalidateCache('submissions', 'exams', 'participants');
     return { deleted: true };
   },
 
   getScoreboard: async (query: ScoreboardQuery = {}): Promise<ScoreMatrixResponse> => {
-    const [allExams, allParticipants, allSubmissions] = await Promise.all([
+    const [allExams, allParticipants, allSubmissions, allMgmts] = await Promise.all([
       fetchExamsSafe(),
       fetchCollection<Participant>('participants'),
       fetchCollection<Submission>('submissions'),
+      fetchCollection<Management>('managements').catch(() => [] as Management[]),
     ]);
+    const mgmtNameById = new Map<string, string>();
+    for (const m of allMgmts) mgmtNameById.set(m.id, m.name);
 
     const filteredExams = allExams
       .filter((e) => {
@@ -2102,7 +2165,10 @@ export const firestoreApi = {
           : 0;
 
       return {
-        participant: p,
+        participant: {
+          ...p,
+          managementName: mgmtNameById.get(p.managementId || DEFAULT_MANAGEMENT_ID) || undefined,
+        },
         cells,
         totalScore,
         totalPossibleOnAttempted,
@@ -2221,15 +2287,21 @@ export const firestoreApi = {
       message: payload.message || '',
       zion: payload.zion || 'ALL',
       priority: payload.priority || 'normal',
+      status: payload.status || 'published',
+      ...(payload.publishAt ? { publishAt: payload.publishAt.trim() } : {}),
       active: payload.active !== false,
       createdAt: now,
       updatedAt: now,
     };
     await setDoc(doc(firestore, 'notices', id), stripUndefined(notice as unknown as Record<string, unknown>));
     invalidateCache('notices');
-    void syncNoticeOgToWorker(notice);
-    // Auto-send background Web Push when a new active notice is posted (if autoSend is enabled)
-    if (notice.active) {
+    const isScheduledFuture =
+      Boolean(notice.publishAt) && new Date(notice.publishAt!).getTime() > Date.now();
+    if (notice.status !== 'draft' && !isScheduledFuture) {
+      void syncNoticeOgToWorker(notice);
+    }
+    // Auto-send background Web Push only when immediately published & active (not draft / scheduled)
+    if (notice.active && notice.status !== 'draft' && !isScheduledFuture) {
       void pushWorkerFetch<{ autoSend: boolean }>('/push/public-key')
         .then((cfg) => {
           if (!cfg.autoSend) return;
@@ -2261,7 +2333,14 @@ export const firestoreApi = {
     if (!snap.exists()) throw new Error('Notice not found');
     const cur = { id: snap.id, ...(snap.data() as Record<string, unknown>) } as ExamNotice;
     const now = new Date().toISOString();
-    const updated: ExamNotice = { ...cur, ...payload, id, updatedAt: now };
+    const updated: ExamNotice = {
+      ...cur,
+      ...payload,
+      id,
+      status: payload.status ?? cur.status ?? 'published',
+      publishAt: payload.publishAt !== undefined ? payload.publishAt.trim() : cur.publishAt,
+      updatedAt: now,
+    };
     await setDoc(doc(firestore, 'notices', id), stripUndefined(updated as unknown as Record<string, unknown>));
     invalidateCache('notices');
     void syncNoticeOgToWorker(updated);
@@ -2967,6 +3046,9 @@ export const firestoreApi = {
         await batch.commit();
         mergedEmails.push(em);
       }
+    }
+    if (mergedEmails.length > 0) {
+      invalidateCache('participants', 'users', 'managements', 'submissions');
     }
 
     return { mergedEmails, removedParticipants, removedUsers, movedSubmissions };

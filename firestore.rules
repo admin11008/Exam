@@ -92,6 +92,7 @@ rules_version = '2';
 //   - scorePolicy: string (optional, 'highest' | 'latest')
 //   - showResultImmediately: bool (optional)
 //   - status: string (required, 'draft' | 'published' | 'archived')
+//   - publishAt: string (optional, <= 64)
 //   - questions: list (optional, <= 500)
 //   - questionCount: number (optional, 0..500)
 //   - totalPoints: number (optional, 0..100000)
@@ -137,6 +138,8 @@ rules_version = '2';
 //   - examDateTime: string (optional, <= 64)
 //   - zion: string (required, 1..150)
 //   - priority: string (required, 'normal' | 'important')
+//   - status: string (optional, 'draft' | 'published')
+//   - publishAt: string (optional, <= 64)
 //   - active: bool (required)
 //   - createdAt: string (<= 64) | timestamp (optional)
 //   - updatedAt: string (<= 64) | timestamp (optional)
@@ -374,7 +377,7 @@ service cloud.firestore {
                'id', 'title', 'subtitle', 'note', 'startDateTime', 'endDateTime',
                'resultDateTime', 'defaultPoints', 'timeLimitMinutes', 'passingPercent',
                'shuffleQuestions', 'shuffleOptions', 'allowRetake', 'scorePolicy',
-               'showResultImmediately', 'status', 'questions', 'questionCount',
+               'showResultImmediately', 'status', 'publishAt', 'questions', 'questionCount',
                'totalPoints', 'submissionCount', 'createdAt', 'updatedAt'
              ]) &&
              hasRequiredFields(data, ['title', 'startDateTime', 'endDateTime', 'status']) &&
@@ -394,6 +397,7 @@ service cloud.firestore {
              (!('scorePolicy' in data) || data.scorePolicy in ['highest', 'latest']) &&
              isOptionalBool(data, 'showResultImmediately') &&
              data.status in ['draft', 'published', 'archived'] &&
+             isOptionalString(data, 'publishAt', 64) &&
              (!('questions' in data) || (data.questions is list && data.questions.size() <= 500)) &&
              isOptionalNumber(data, 'questionCount', 0, 500) &&
              isOptionalNumber(data, 'totalPoints', 0, 100000) &&
@@ -449,7 +453,7 @@ service cloud.firestore {
     function isValidNotice(data) {
       return hasOnlyAllowedFields(data, [
                'id', 'title', 'message', 'examDateTime', 'zion',
-               'priority', 'active', 'createdAt', 'updatedAt'
+               'priority', 'status', 'publishAt', 'active', 'createdAt', 'updatedAt'
              ]) &&
              hasRequiredFields(data, ['title', 'zion', 'priority', 'active']) &&
              isOptionalString(data, 'id', 128) &&
@@ -458,6 +462,8 @@ service cloud.firestore {
              isOptionalString(data, 'examDateTime', 64) &&
              isValidString(data.zion, 1, 150) &&
              data.priority in ['normal', 'important'] &&
+             (!('status' in data) || data.status in ['draft', 'published']) &&
+             isOptionalString(data, 'publishAt', 64) &&
              data.active is bool &&
              isOptionalDateOrTimestamp(data, 'createdAt') &&
              isOptionalDateOrTimestamp(data, 'updatedAt');

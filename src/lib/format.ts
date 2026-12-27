@@ -64,8 +64,17 @@ export function getCurrentIsoWeekInput(): string {
 
 export type ExamWindowState = 'live' | 'upcoming' | 'ended' | 'draft';
 
+export function isExamScheduledDraft(exam: { status?: string; publishAt?: string }, now = new Date()): boolean {
+  if (exam.status === 'draft') return true;
+  if (exam.publishAt) {
+    const pub = new Date(exam.publishAt);
+    if (!Number.isNaN(pub.getTime()) && now < pub) return true;
+  }
+  return false;
+}
+
 export function getExamWindowState(exam: Exam, now = new Date()): ExamWindowState {
-  if (exam.status === 'draft') return 'draft';
+  if (isExamScheduledDraft(exam, now)) return 'draft';
   const start = new Date(exam.startDateTime);
   const end = new Date(exam.endDateTime);
   if (!Number.isNaN(start.getTime()) && now < start) return 'upcoming';

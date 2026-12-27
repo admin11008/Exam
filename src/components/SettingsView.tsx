@@ -110,7 +110,7 @@ export function SettingsView({
   }
 
   return (
-    <div className="max-w-3xl mx-auto space-y-4">
+    <div className="w-full lg:max-w-5xl mx-auto space-y-4">
       <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-2xs">
         <button
           type="button"

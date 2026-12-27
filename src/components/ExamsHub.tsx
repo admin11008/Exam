@@ -604,7 +604,20 @@ export function ExamsHub({
                               <div className="space-y-1.5">
                                 <div className="flex flex-wrap items-center gap-2">
                                   <ExamStateBadge state={st} />
+                                  {isAdmin && exam.publishAt && new Date(exam.publishAt).getTime() > nowMs && (
+                                    <span className="inline-flex items-center gap-1 rounded-full bg-violet-50 border border-violet-200 px-2.5 py-0.5 text-[11px] font-bold text-violet-800">
+                                      <Clock className="h-3 w-3" />
+                                      Publishes {formatDateTime(exam.publishAt)}
+                                    </span>
+                                  )}
                                   <h3 className="text-base font-bold text-slate-900">{exam.title}</h3>
+                                  <span
+                                    className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800 font-mono-num"
+                                    title={`${exam.submissionCount ?? 0} member(s) wrote this exam`}
+                                  >
+                                    <Users className="h-3 w-3" />
+                                    {exam.submissionCount ?? 0} wrote
+                                  </span>
                                 </div>
                                 {exam.subtitle && <p className="text-sm text-slate-600">{exam.subtitle}</p>}
                                 <div className="flex flex-wrap items-center gap-4 text-xs text-slate-500 pt-1">
@@ -735,7 +748,16 @@ export function ExamsHub({
                                 />
                                 <div className="p-5 space-y-3">
                                   <div className="flex items-start justify-between gap-2">
-                                    <ExamStateBadge state={st} />
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <ExamStateBadge state={st} />
+                                      <span
+                                        className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[11px] font-bold text-emerald-800 font-mono-num"
+                                        title={`${exam.submissionCount ?? 0} member(s) wrote this exam`}
+                                      >
+                                        <Users className="h-3 w-3" />
+                                        {exam.submissionCount ?? 0}
+                                      </span>
+                                    </div>
                                     <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-bold text-indigo-700 font-mono-num">
                                       {exam.totalPoints ?? 0} pts
                                     </span>

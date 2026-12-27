@@ -37,11 +37,32 @@ export function dateKeyToMidnightMs(dateKey: string): number {
   return new Date(y, m - 1, d).getTime();
 }
 
-export function isNoticeTodayOrUpcoming(
-  notice: { active: boolean; examDateTime?: string; createdAt: string },
+export function isNoticeDraft(
+  notice: { status?: 'draft' | 'published'; publishAt?: string },
+  nowMs = Date.now()
+): boolean {
+  if (notice.status === 'draft') return true;
+  if (notice.publishAt) {
+    const ms = new Date(notice.publishAt).getTime();
+    if (!Number.isNaN(ms) && ms > nowMs) return true;
+  }
+  return false;
+}
+
+export function isNoticeVisibleToMembers(
+  notice: { active: boolean; status?: 'draft' | 'published'; publishAt?: string },
   nowMs = Date.now()
 ): boolean {
   if (!notice.active) return false;
+  if (isNoticeDraft(notice, nowMs)) return false;
+  return true;
+}
+
+export function isNoticeTodayOrUpcoming(
+  notice: { active: boolean; status?: 'draft' | 'published'; publishAt?: string; examDateTime?: string; createdAt: string },
+  nowMs = Date.now()
+): boolean {
+  if (!isNoticeVisibleToMembers(notice, nowMs)) return false;
   const todayKey = getTodayKey(nowMs);
   if (notice.examDateTime) {
     const dateKey = getLocalDateKey(notice.examDateTime);

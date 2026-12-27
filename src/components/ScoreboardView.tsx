@@ -578,7 +578,14 @@ export function ScoreboardView({
                     </td>
 
                     <td className="sticky left-[44px] z-20 bg-white group-hover:bg-indigo-50 border-b border-r-2 border-slate-300 py-2.5 px-3 font-semibold text-slate-900 min-w-[140px] sm:min-w-[175px] box-border shadow-[3px_0_6px_-2px_rgba(0,0,0,0.08)] whitespace-nowrap">
-                      <div>{row.participant.fullName}</div>
+                      <div className="flex items-center gap-1.5">
+                        <span>{row.participant.fullName}</span>
+                        {row.participant.managementName && (
+                          <span className="rounded-full bg-amber-50 border border-amber-200 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                            {row.participant.managementName}
+                          </span>
+                        )}
+                      </div>
                       <div className="mt-1">
                         <ReactionBar
                           targetType="participant"
@@ -744,7 +751,14 @@ export function ScoreboardView({
                       {row.examsAttended > 0 ? `#${row.rank}` : '—'}
                     </div>
                     <div>
-                      <div className="font-bold text-slate-900 text-sm">{row.participant.fullName}</div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-bold text-slate-900 text-sm">{row.participant.fullName}</span>
+                        {row.participant.managementName && (
+                          <span className="rounded-full bg-amber-50 border border-amber-200 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                            {row.participant.managementName}
+                          </span>
+                        )}
+                      </div>
                       <div className="mt-0.5 flex flex-wrap items-center gap-2">
                         <ZionBadge zion={row.participant.zion} />
                         {row.participant.memberCode && (
@@ -874,8 +888,13 @@ export function ScoreboardView({
             >
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <h3 className="text-base font-bold text-slate-900">{row.participant.fullName}</h3>
+                    {row.participant.managementName && (
+                      <span className="rounded-full bg-amber-50 border border-amber-200 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                        {row.participant.managementName}
+                      </span>
+                    )}
                   </div>
                   <div className="mt-1 flex items-center gap-2">
                     <ZionBadge zion={row.participant.zion} />

@@ -26,6 +26,8 @@ import {
   getLocalDateKey,
   getTodayKey,
   groupAndSortByDate,
+  isNoticeDraft,
+  isNoticeVisibleToMembers,
   type DateSortOrder,
   type DateTrackedEntry,
 } from '../lib/dateTracking';
@@ -73,8 +75,12 @@ export function ExamNoticesSection({
   const [examDateTime, setExamDateTime] = useState('');
   const [zion, setZion] = useState('ALL');
   const [priority, setPriority] = useState<'normal' | 'important'>('normal');
+  const [noticeStatus, setNoticeStatus] = useState<'published' | 'draft'>('published');
+  const [publishAt, setPublishAt] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'published' | 'draft'>('ALL');
   const [active, setActive] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [busyNoticeId, setBusyNoticeId] = useState<string | null>(null);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -90,10 +96,12 @@ export function ExamNoticesSection({
     [exams, nowMs]
   );
 
-  const visibleNotices = useMemo(
-    () => (isAdmin ? notices : notices.filter((n) => n.active)),
-    [notices, isAdmin]
-  );
+  const visibleNotices = useMemo(() => {
+    if (!isAdmin) return notices.filter((n) => isNoticeVisibleToMembers(n, nowMs));
+    if (statusFilter === 'draft') return notices.filter((n) => isNoticeDraft(n, nowMs));
+    if (statusFilter === 'published') return notices.filter((n) => !isNoticeDraft(n, nowMs));
+    return notices;
+  }, [notices, isAdmin, statusFilter, nowMs]);
 
   type NoticeFeedItem =
     | { kind: 'notice'; notice: ExamNotice }
@@ -156,6 +164,8 @@ export function ExamNoticesSection({
     setExamDateTime('');
     setZion('ALL');
     setPriority('important');
+    setNoticeStatus('published');
+    setPublishAt('');
     setActive(true);
     setError('');
     setModalOpen(true);
@@ -168,13 +178,14 @@ export function ExamNoticesSection({
     setExamDateTime(n.examDateTime || '');
     setZion(n.zion || 'ALL');
     setPriority(n.priority || 'normal');
+    setNoticeStatus(n.status === 'draft' ? 'draft' : 'published');
+    setPublishAt(n.publishAt || '');
     setActive(n.active);
     setError('');
     setModalOpen(true);
   }
 
-  async function handleSave(e: React.FormEvent) {
-    e.preventDefault();
+  async function saveWithStatus(targetStatus: 'published' | 'draft') {
     setError('');
     if (!title.trim()) {
       setError('Notice title is required');
@@ -188,6 +199,8 @@ export function ExamNoticesSection({
         examDateTime: examDateTime.trim(),
         zion,
         priority,
+        status: targetStatus,
+        publishAt: publishAt.trim(),
         active,
       };
       if (editingNotice) {
@@ -204,15 +217,32 @@ export function ExamNoticesSection({
     }
   }
 
+  async function handleSave(e: React.FormEvent) {
+    e.preventDefault();
+    await saveWithStatus(noticeStatus);
+  }
+
   async function toggleNoticeActive(n: ExamNotice) {
-    await api.updateNotice(n.id, { active: !n.active });
-    await onRefresh();
+    if (busyNoticeId === n.id) return;
+    setBusyNoticeId(n.id);
+    try {
+      await api.updateNotice(n.id, { active: !n.active });
+      await onRefresh();
+    } finally {
+      setBusyNoticeId(null);
+    }
   }
 
   async function handleDelete(n: ExamNotice) {
+    if (busyNoticeId === n.id) return;
     if (!window.confirm(`Delete notice "${n.title}"?`)) return;
-    await api.deleteNotice(n.id);
-    await onRefresh();
+    setBusyNoticeId(n.id);
+    try {
+      await api.deleteNotice(n.id);
+      await onRefresh();
+    } finally {
+      setBusyNoticeId(null);
+    }
   }
 
   function copyNoticeLink(n: ExamNotice) {
@@ -258,6 +288,23 @@ export function ExamNoticesSection({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {isAdmin && (
+            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+              {(['ALL', 'published', 'draft'] as const).map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setStatusFilter(st)}
+                  className={`rounded-md px-2.5 py-1 text-[11px] font-semibold capitalize cursor-pointer transition ${
+                    statusFilter === st ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {st === 'ALL' ? 'All' : st}
+                </button>
+              ))}
+            </div>
+          )}
+
           <DateCalendarFilter
             selectedDate={selectedDate}
             onSelectDate={setSelectedDate}
@@ -438,6 +485,14 @@ export function ExamNoticesSection({
                                   Hidden
                                 </span>
                               )}
+                              {isNoticeDraft(n, nowMs) && (
+                                <span className="inline-flex items-center gap-1 rounded-md bg-violet-50 border border-violet-200 px-2 py-0.5 text-[10px] font-bold text-violet-800">
+                                  <Clock className="h-2.5 w-2.5" />
+                                  {n.publishAt && new Date(n.publishAt).getTime() > nowMs
+                                    ? `Scheduled: ${formatDateTime(n.publishAt)}`
+                                    : 'Draft'}
+                                </span>
+                              )}
                             </div>
 
                             {countdown && (
@@ -595,7 +650,7 @@ export function ExamNoticesSection({
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Exam Date &amp; Time (Optional)
@@ -607,6 +662,20 @@ export function ExamNoticesSection({
                   allowClear
                   compact
                   placeholder="Pick Date & Time (Optional)"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Auto-Publish Time (Optional)
+                </label>
+                <RoyalDateTimePicker
+                  value={publishAt}
+                  onChange={setPublishAt}
+                  mode="datetime"
+                  allowClear
+                  compact
+                  placeholder="Publish immediately (or schedule)"
                 />
               </div>
 
@@ -626,6 +695,12 @@ export function ExamNoticesSection({
                 </select>
               </div>
             </div>
+
+            {publishAt && new Date(publishAt).getTime() > Date.now() && (
+              <div className="rounded-xl border border-violet-200 bg-violet-50 px-3 py-2 text-[11px] font-medium text-violet-800">
+                Stays in <strong>Draft</strong> until <strong>{formatDateTime(publishAt)}</strong>, then automatically becomes visible to all members.
+              </div>
+            )}
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
@@ -662,7 +737,7 @@ export function ExamNoticesSection({
                 </label>
               </div>
 
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={() => setModalOpen(false)}
@@ -671,11 +746,24 @@ export function ExamNoticesSection({
                   Cancel
                 </button>
                 <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void saveWithStatus('draft')}
+                  className="rounded-lg border border-violet-300 bg-violet-50 px-3.5 py-1.5 text-xs font-semibold text-violet-800 hover:bg-violet-100 disabled:opacity-50 cursor-pointer"
+                >
+                  Save Draft
+                </button>
+                <button
                   type="submit"
                   disabled={saving}
+                  onClick={() => setNoticeStatus('published')}
                   className="rounded-lg bg-amber-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50 cursor-pointer"
                 >
-                  {saving ? 'Saving...' : 'Save Notice'}
+                  {saving
+                    ? 'Saving...'
+                    : publishAt && new Date(publishAt).getTime() > Date.now()
+                      ? 'Schedule Notice'
+                      : 'Publish Notice'}
                 </button>
               </div>
             </div>

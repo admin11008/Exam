@@ -73,6 +73,7 @@ export function ExamBuilder({
   const [startDateTime, setStartDateTime] = useState(initialExam?.startDateTime || toLocalDateTimeInput(now));
   const [endDateTime, setEndDateTime] = useState(initialExam?.endDateTime || toLocalDateTimeInput(defaultEnd));
   const [resultDateTime, setResultDateTime] = useState(initialExam?.resultDateTime || '');
+  const [publishAt, setPublishAt] = useState(initialExam?.publishAt || '');
   const [defaultPoints, setDefaultPoints] = useState<number>(initialExam?.defaultPoints ?? defaultQuestionPoints ?? 5);
 
   const [timeLimitMinutes, setTimeLimitMinutes] = useState<string>(
@@ -290,6 +291,7 @@ export function ExamBuilder({
         startDateTime,
         endDateTime,
         resultDateTime: resultDateTime.trim(),
+        publishAt: publishAt.trim(),
         defaultPoints: Math.max(1, Number(defaultPoints) || 5),
         timeLimitMinutes: timeLimitMinutes ? Math.max(1, Number(timeLimitMinutes)) : null,
         passingPercent: Math.min(100, Math.max(0, Number(passingPercent) || 0)),
@@ -320,7 +322,7 @@ export function ExamBuilder({
   }
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6 pb-24">
+    <div className="w-full lg:max-w-[1440px] mx-auto space-y-6 pb-24">
       {/* Top Action Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-xs sticky top-16 z-20">
         <div className="flex items-center gap-3">
@@ -417,7 +419,7 @@ export function ExamBuilder({
               />
             </div>
 
-            <div className="md:col-span-2 grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <div>
                 <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1.5">
                   Exam Start Date and Time <span className="text-red-500">*</span>
@@ -461,6 +463,30 @@ export function ExamBuilder({
                   mode="datetime"
                   allowClear
                   placeholder="Instant (or pick release time)"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-violet-700">
+                    Auto-Publish From Draft
+                  </label>
+                  {publishAt && (
+                    <button
+                      type="button"
+                      onClick={() => setPublishAt('')}
+                      className="text-[11px] font-semibold text-violet-600 hover:text-violet-800 cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+                <RoyalDateTimePicker
+                  value={publishAt}
+                  onChange={setPublishAt}
+                  mode="datetime"
+                  allowClear
+                  placeholder="Show immediately (or schedule)"
                 />
               </div>
             </div>

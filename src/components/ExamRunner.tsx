@@ -7,6 +7,7 @@ import {
   Calendar,
   Check,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Info,
   PartyPopper,
@@ -17,6 +18,7 @@ import {
   SkipForward,
   Sparkles,
   Trophy,
+  UserCheck,
   Volume2,
   VolumeX,
   XCircle,
@@ -123,7 +125,18 @@ export function ExamRunner({
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [autoScrollEnabled, setAutoScrollEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('exam_auto_scroll') !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const [identityConfirmed, setIdentityConfirmed] = useState(false);
+  const [identityModalOpen, setIdentityModalOpen] = useState(false);
   const audioCtxRef = useRef<AudioContext | null>(null);
+  const autoScrollTimerRef = useRef<number | null>(null);
+  const welcomedParticipantRef = useRef<string>('');
   const lastAlertSecondRef = useRef<number | null>(null);
   const lastFiveMinRef = useRef<number | null>(null);
   const activeUtterancesRef = useRef<SpeechSynthesisUtterance[]>([]);
@@ -241,6 +254,87 @@ export function ExamRunner({
     ]);
   }
 
+  function speakTeluguIdentityCheck(name: string, queue = false) {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window) || !name.trim()) return;
+    try {
+      const synth = window.speechSynthesis;
+      const runSpeak = () => {
+        if (!queue && (synth.speaking || synth.pending)) {
+          synth.cancel();
+        }
+        const voices = synth.getVoices ? synth.getVoices() : [];
+        const teluguVoice =
+          voices.find((v) => v.lang.toLowerCase() === 'te-in' && /google|microsoft|natural|neural/i.test(v.name)) ||
+          voices.find((v) => v.lang.toLowerCase().startsWith('te')) ||
+          voices.find((v) => v.lang.toLowerCase() === 'en-in') ||
+          null;
+        const utter = new SpeechSynthesisUtterance(`${name.trim()} గారూ, ఇది మీరే కదా?`);
+        utter.lang = teluguVoice?.lang || 'te-IN';
+        if (teluguVoice) utter.voice = teluguVoice;
+        utter.rate = 0.94;
+        utter.pitch = 1.02;
+        utter.volume = 1.0;
+        activeUtterancesRef.current.push(utter);
+        const cleanup = () => {
+          activeUtterancesRef.current = activeUtterancesRef.current.filter((u) => u !== utter);
+        };
+        utter.onend = cleanup;
+        utter.onerror = cleanup;
+        synth.speak(utter);
+      };
+      if (synth.getVoices().length === 0 && 'onvoiceschanged' in synth) {
+        const timer = window.setTimeout(runSpeak, 350);
+        const handler = () => {
+          window.clearTimeout(timer);
+          synth.removeEventListener('voiceschanged', handler);
+          runSpeak();
+        };
+        synth.addEventListener('voiceschanged', handler);
+      } else {
+        runSpeak();
+      }
+    } catch {
+      // ignore speech synthesis errors
+    }
+  }
+
+  function triggerWelcomeAndIdentityPrompt(participant: Participant | null) {
+    if (!participant || isPracticeMode) return;
+    const key = `${examId}:${participant.id}`;
+    if (welcomedParticipantRef.current === key) return;
+    welcomedParticipantRef.current = key;
+    setIdentityConfirmed(false);
+    setIdentityModalOpen(true);
+    if (soundEnabled) {
+      unlockAudio();
+      speakCountdown('Welcome, All the best');
+      // After welcome, automatically ask in Telugu with the member's name
+      window.setTimeout(() => {
+        speakTeluguIdentityCheck(participant.fullName, true);
+      }, 650);
+    }
+  }
+
+  function toggleAutoScroll() {
+    setAutoScrollEnabled((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('exam_auto_scroll', next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }
+
+  function scrollToQuestionEl(questionId: string) {
+    const el = document.getElementById(`exam-question-${questionId}`);
+    if (!el) return;
+    const headerOffset = 84;
+    const y = el.getBoundingClientRect().top + window.scrollY - headerOffset;
+    window.scrollTo({ top: Math.max(0, y), behavior: 'smooth' });
+  }
+
   function speakCountdown(text: string, queue = false) {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     try {
@@ -320,10 +414,9 @@ export function ExamRunner({
           qs = qs.map((q) => ({ ...q, options: shuffleArray(q.options) }));
         }
         setExam({ ...data, questions: qs });
-        if (preselectedParticipantId && soundEnabled && !initialPracticeMode) {
-          unlockAudio();
-          speakCountdown('Welcome, All the best');
-        }
+        setIdentityConfirmed(false);
+        setIdentityModalOpen(false);
+        welcomedParticipantRef.current = '';
       })
       .catch((err) => {
         if (active) setLoadError(err instanceof Error ? err.message : 'Failed to load exam');
@@ -499,6 +592,15 @@ export function ExamRunner({
     liveToken && liveLinkStatus?.valid && liveLinkExpiresMs !== null && nowMs <= liveLinkExpiresMs
   );
 
+  // Trigger Welcome + Telugu Name Confirmation once exam & selected participant are ready
+  useEffect(() => {
+    if (loading || !exam || result || isPracticeMode || !selectedParticipant) return;
+    if (getExamWindowState(exam, new Date(nowMs)) !== 'live' && !hasValidLiveLink && !isAdmin) return;
+    if (alreadySubmitted) return;
+    triggerWelcomeAndIdentityPrompt(selectedParticipant);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, exam?.id, selectedParticipant?.id, isPracticeMode, Boolean(alreadySubmitted), Boolean(result)]);
+
   const windowRemainingSeconds = useMemo(() => {
     if (isPracticeMode) return null;
     if (liveToken) {
@@ -619,9 +721,7 @@ export function ExamRunner({
     setStartedAt(new Date().toISOString());
     lastAlertSecondRef.current = null;
     lastFiveMinRef.current = null;
-    if (soundEnabled && !isPracticeMode) {
-      speakCountdown('Welcome, All the best');
-    }
+    triggerWelcomeAndIdentityPrompt(p);
   }
 
   function selectOption(q: Question, optId: string) {
@@ -636,17 +736,38 @@ export function ExamRunner({
       else if (prevSelected[0] !== optId) playChangeCue();
     }
 
-    setAnswers((prev) => {
-      if (q.type === 'multiple') {
-        const cur = prev[q.id] || [];
-        const exists = cur.includes(optId);
-        return {
-          ...prev,
-          [q.id]: exists ? cur.filter((id) => id !== optId) : [...cur, optId],
-        };
+    const nextSelected =
+      q.type === 'multiple'
+        ? prevSelected.includes(optId)
+          ? prevSelected.filter((id) => id !== optId)
+          : [...prevSelected, optId]
+        : [optId];
+
+    setAnswers((prev) => ({
+      ...prev,
+      [q.id]: nextSelected,
+    }));
+
+    // Auto-scroll smoothly to next unanswered question (or submit bar) on single/boolean answers
+    if (autoScrollEnabled && q.type !== 'multiple' && exam?.questions) {
+      if (autoScrollTimerRef.current !== null) {
+        window.clearTimeout(autoScrollTimerRef.current);
       }
-      return { ...prev, [q.id]: [optId] };
-    });
+      autoScrollTimerRef.current = window.setTimeout(() => {
+        autoScrollTimerRef.current = null;
+        const qs = exam.questions || [];
+        const curIdx = qs.findIndex((item) => item.id === q.id);
+        if (curIdx === -1) return;
+        const nextUnansweredAfter = qs.slice(curIdx + 1).find((item) => !(answers[item.id]?.length));
+        const nextInOrder = qs[curIdx + 1];
+        const target = nextUnansweredAfter || nextInOrder;
+        if (target) {
+          scrollToQuestionEl(target.id);
+        } else {
+          document.getElementById('exam-submit-bar')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }, 240);
+    }
   }
 
   function resetForPracticeRetry() {
@@ -835,6 +956,7 @@ export function ExamRunner({
   const questions = exam.questions || [];
   const totalPoints = questions.reduce((s, q) => s + q.points, 0);
   const answeredCount = questions.filter((q) => (answers[q.id]?.length ?? 0) > 0).length;
+  const progressPercent = questions.length > 0 ? Math.round((answeredCount / questions.length) * 100) : 0;
   const hasExpiredLiveLink = Boolean(liveToken && liveLinkStatus && !liveLinkStatus.loading && !hasValidLiveLink);
   const isBlockedByWindow =
     !isPracticeMode &&
@@ -1167,9 +1289,9 @@ export function ExamRunner({
   }
 
   return (
-    <div className="max-w-3xl mx-auto space-y-5 pb-20">
+    <div className="w-full lg:max-w-5xl mx-auto space-y-5 pb-24">
       {/* Top Bar */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <button
           type="button"
           onClick={onBack}
@@ -1180,6 +1302,21 @@ export function ExamRunner({
         </button>
 
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={toggleAutoScroll}
+            title={autoScrollEnabled ? 'Auto-scroll to next question is ON (click to switch to manual)' : 'Auto-scroll is OFF (click to enable automatic scroll)'}
+            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1.5 text-[11px] font-bold transition cursor-pointer ${
+              autoScrollEnabled
+                ? 'border-indigo-300 bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
+                : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'
+            }`}
+          >
+            <ChevronDown className={`h-3.5 w-3.5 ${autoScrollEnabled ? 'text-indigo-600' : 'text-slate-400'}`} />
+            <span className="hidden sm:inline">Auto-Scroll</span>
+            <span>{autoScrollEnabled ? 'ON' : 'OFF'}</span>
+          </button>
+
           <button
             type="button"
             onClick={() => {
@@ -1436,7 +1573,7 @@ export function ExamRunner({
           </div>
 
           {/* Last Lo Submit Option (Bottom Submit Bar) */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
+          <div id="exam-submit-bar" className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
             {submitError && (
               <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">
                 {submitError}
@@ -1528,6 +1665,140 @@ export function ExamRunner({
               </button>
             </div>
           </div>
+
+          {/* Floating Bottom-Left Circular Progress Percentage Button */}
+          <button
+            type="button"
+            onClick={() => {
+              const firstUnanswered = questions.find((q) => !(answers[q.id]?.length));
+              if (firstUnanswered) scrollToQuestionEl(firstUnanswered.id);
+              else document.getElementById('exam-submit-bar')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }}
+            title={`${answeredCount}/${questions.length} answered (${progressPercent}%). Tap to jump to next unanswered question.`}
+            aria-label={`Exam progress ${progressPercent} percent`}
+            className="fixed left-4 bottom-20 lg:bottom-6 z-40 group flex h-14 w-14 items-center justify-center rounded-full bg-[#0f1a38] shadow-[0_8px_24px_rgba(10,15,31,0.38)] hover:scale-105 active:scale-95 transition cursor-pointer"
+          >
+            <svg className="h-14 w-14 -rotate-90" viewBox="0 0 56 56">
+              <circle
+                cx="28"
+                cy="28"
+                r="23"
+                fill="none"
+                stroke="rgba(229,196,115,0.22)"
+                strokeWidth="4.5"
+              />
+              <circle
+                cx="28"
+                cy="28"
+                r="23"
+                fill="none"
+                stroke={progressPercent >= 100 ? '#10b981' : '#e5c473'}
+                strokeWidth="4.5"
+                strokeLinecap="round"
+                strokeDasharray={2 * Math.PI * 23}
+                strokeDashoffset={2 * Math.PI * 23 * (1 - progressPercent / 100)}
+                className="transition-all duration-300 ease-out"
+              />
+            </svg>
+            <span className={`absolute text-[11px] font-extrabold font-mono-num leading-none ${progressPercent >= 100 ? 'text-emerald-300' : 'text-amber-200'}`}>
+              {progressPercent}%
+            </span>
+          </button>
+
+          {/* Telugu Voice Identity Confirmation Modal ("<Name> గారూ, ఇది మీరే కదా?") */}
+          {identityModalOpen && selectedParticipant && !identityConfirmed && !isPracticeMode && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-xs animate-modal-fade">
+              <div className="w-full max-w-sm rounded-3xl border-2 border-amber-300/80 bg-white shadow-2xl overflow-hidden animate-modal-pop">
+                <div className="bg-gradient-to-r from-[#0e1836] via-[#1b2d5e] to-[#132044] px-5 py-4 text-amber-100 border-b border-amber-400/50 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex h-9 w-9 items-center justify-center rounded-xl royal-crest shrink-0">
+                      <UserCheck className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <h3 className="font-royal text-base font-bold text-amber-100 leading-tight">
+                        Confirm Your Name
+                      </h3>
+                      <p className="text-[11px] text-amber-200/80">ఇది మీరే కదా? — Double Check</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      unlockAudio();
+                      speakTeluguIdentityCheck(selectedParticipant.fullName, false);
+                    }}
+                    className="rounded-xl royal-btn-glass p-2 cursor-pointer"
+                    title="Replay Telugu voice confirmation"
+                    aria-label="Replay Telugu voice confirmation"
+                  >
+                    <Volume2 className="h-4 w-4 text-amber-300" />
+                  </button>
+                </div>
+
+                <div className="p-5 space-y-4 text-center">
+                  <div className="space-y-1">
+                    <p className="text-lg font-extrabold text-slate-900">
+                      {selectedParticipant.fullName} గారూ,
+                    </p>
+                    <p className="text-sm font-bold text-indigo-700">
+                      ఇది మీరే కదా?
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs text-slate-700 space-y-1 text-left">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-500 font-medium">Name:</span>
+                      <span className="font-bold text-slate-900 truncate">{selectedParticipant.fullName}</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-500 font-medium">Zion:</span>
+                      <ZionBadge zion={selectedParticipant.zion} />
+                    </div>
+                    {selectedParticipant.memberCode && (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-slate-500 font-medium">Member ID:</span>
+                        <span className="font-mono-num font-bold text-indigo-700">{selectedParticipant.memberCode}</span>
+                      </div>
+                    )}
+                    {selectedParticipant.email && (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-slate-500 font-medium">Email:</span>
+                        <span className="font-medium text-slate-700 truncate max-w-[190px]">{selectedParticipant.email}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                    మీరు వేరే వారి Gmail/Account లో లాగిన్ అయి ఉంటే, marks వేరే account కి వెళ్ళిపోతాయి. దయచేసి verify చేసుకోండి.
+                  </p>
+
+                  <div className="flex flex-col gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIdentityConfirmed(true);
+                        setIdentityModalOpen(false);
+                      }}
+                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                    >
+                      <CheckCircle2 className="h-4 w-4" />
+                      అవును, ఇదే నా పేరు (Continue)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIdentityModalOpen(false);
+                        onBack();
+                      }}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      కాదు, వేరే Account లో Login అవ్వాలి (Go Back)
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
           </>
           )}
         </>

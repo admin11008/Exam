@@ -37,6 +37,7 @@ export interface Exam {
   scorePolicy: ScorePolicy;
   showResultImmediately: boolean;
   status: ExamStatus;
+  publishAt?: string; // YYYY-MM-DDTHH:mm (optional scheduled release from draft to members)
   createdAt: string;
   updatedAt: string;
   questions?: Question[];
@@ -55,6 +56,7 @@ export interface Management {
   joinCode: string;
   isDefault: boolean;
   memberCount?: number;
+  oldStatusCount?: number;
   hostCount?: number;
   createdAt: string;
 }
@@ -140,6 +142,7 @@ export interface Participant {
   email?: string;
   hasGoogle?: boolean;
   managementId?: string;
+  managementName?: string;
   userId?: string;
   active: boolean;
   approvalStatus?: ApprovalStatus;
@@ -165,6 +168,8 @@ export interface ExamNotice {
   examDateTime?: string;
   zion: string; // 'ALL' or specific Zion name
   priority: 'normal' | 'important';
+  status?: 'draft' | 'published';
+  publishAt?: string; // YYYY-MM-DDTHH:mm (optional scheduled release from draft to members)
   active: boolean;
   createdAt: string;
   updatedAt: string;
