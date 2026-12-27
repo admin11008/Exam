@@ -143,7 +143,7 @@ export function ParticipantsManager({
   const getMgmtLabel = (p: Participant): string => {
     if (p.managementName) return p.managementName;
     const id = p.managementId || 'mgmt-default';
-    return mgmtNameMap.get(id) || (id === 'mgmt-default' ? 'Main Management' : '');
+    return mgmtNameMap.get(id) || (id === 'mgmt-default' ? 'Individual' : '');
   };
 
   useEffect(() => {

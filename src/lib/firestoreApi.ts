@@ -431,6 +431,19 @@ async function ensureUserDocForFirebaseUser(fbUser: FirebaseUser, preferredFullN
   return enrichUserAccount(newUser);
 }
 
+function resolveManagementName(name?: string, id?: string): string {
+  const clean = (name || '').trim();
+  if (id === DEFAULT_MANAGEMENT_ID && (!clean || clean.toLowerCase() === 'main management')) {
+    return 'Individual';
+  }
+  return clean;
+}
+
+function displayMgmtName(m: Management): Management {
+  const nextName = resolveManagementName(m.name, m.id);
+  return nextName === m.name ? m : { ...m, name: nextName };
+}
+
 async function enrichUserAccount(user: UserAccount): Promise<UserAccount> {
   let managementName = user.managementName;
   if (user.managementId && !managementName) {
@@ -1248,8 +1261,15 @@ export const firestoreApi = {
     const fbUser = await waitForAuthReady();
     const isAdm = isAdminEmail(fbUser?.email);
     const mgmts = await fetchCollection<Management>('managements');
+    const defaultDoc = mgmts.find((m) => m.id === DEFAULT_MANAGEMENT_ID);
+    if (isAdm && defaultDoc && (defaultDoc.name || '').trim().toLowerCase() === 'main management') {
+      void updateDoc(doc(firestore, 'managements', DEFAULT_MANAGEMENT_ID), { name: 'Individual' })
+        .then(() => invalidateCache('managements'))
+        .catch(() => {});
+    }
+    const normalizedMgmts = mgmts.map(displayMgmtName);
     if (!isAdm) {
-      return mgmts.sort((a, b) => (b.isDefault ? 1 : 0) - (a.isDefault ? 1 : 0) || a.name.localeCompare(b.name));
+      return normalizedMgmts.sort((a, b) => (b.isDefault ? 1 : 0) - (a.isDefault ? 1 : 0) || a.name.localeCompare(b.name));
     }
     const [participants, hosts, users] = await Promise.all([
       fetchCollection<Participant>('participants'),
@@ -1257,7 +1277,7 @@ export const firestoreApi = {
       fetchCollection<UserAccount>('users').catch(() => []),
     ]);
     const linkedPids = new Set(users.map((u) => u.participantId).filter(Boolean));
-    return mgmts
+    return normalizedMgmts
       .map((m) => {
         const inMgmt = participants.filter((p) => (p.managementId || DEFAULT_MANAGEMENT_ID) === m.id);
         const joinedCount = inMgmt.filter(
@@ -1518,7 +1538,7 @@ export const firestoreApi = {
       fetchCollection<Management>('managements').catch(() => []),
     ]);
     const mgmtNameById = new Map<string, string>();
-    for (const m of mgmts) mgmtNameById.set(m.id, m.name);
+    for (const m of mgmts) mgmtNameById.set(m.id, resolveManagementName(m.name, m.id));
     const userByPid = new Map<string, UserAccount>();
     for (const u of users) {
       if (u.participantId) userByPid.set(u.participantId, u);
@@ -2121,7 +2141,7 @@ export const firestoreApi = {
       fetchCollection<Management>('managements').catch(() => [] as Management[]),
     ]);
     const mgmtNameById = new Map<string, string>();
-    for (const m of allMgmts) mgmtNameById.set(m.id, m.name);
+    for (const m of allMgmts) mgmtNameById.set(m.id, resolveManagementName(m.name, m.id));
 
     const filteredExams = allExams
       .filter((e) => {

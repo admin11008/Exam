@@ -396,7 +396,7 @@ function ensureDefaultManagement() {
       'INSERT INTO managements (id, name, description, joinCode, isDefault, createdAt) VALUES (?, ?, ?, ?, ?, ?)'
     ).run(
       DEFAULT_MANAGEMENT_ID,
-      'Main Management',
+      'Individual',
       'Default management containing existing members and scores.',
       'MAIN2026',
       1,

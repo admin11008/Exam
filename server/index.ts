@@ -1801,7 +1801,7 @@ app.get('/api/admin/old-status', requireAdmin, (_req, res) => {
         zion: String(r.zion),
         memberCode: r.memberCode ? String(r.memberCode) : '',
         managementId: r.managementId ? String(r.managementId) : DEFAULT_MANAGEMENT_ID,
-        managementName: r.managementName ? String(r.managementName) : 'Main Management',
+        managementName: r.managementName ? String(r.managementName) : 'Individual',
         submissionCount: Number(r.submissionCount ?? 0),
         totalScore,
         maxScore,
