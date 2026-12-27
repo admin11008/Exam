@@ -1481,7 +1481,7 @@ export function App() {
             liveToken={runningExamLiveToken}
             liveRevision={liveRevision}
             preselectedParticipantId={runnerParticipantId || currentUser?.participantId || null}
-            fallbackUserName={currentUser?.fullName || null}
+            fallbackUserName={currentUser?.fullName || (isAdmin ? 'Admin' : null)}
             completedExamIdsInSession={completedSessionExamIds}
             onContinueNextExam={(nextExam, completedExamId, participantId) => {
               setCompletedSessionExamIds((prev) =>
