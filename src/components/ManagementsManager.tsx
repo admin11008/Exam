@@ -9,10 +9,14 @@ import {
   Copy,
   FolderArchive,
   KeyRound,
+  LayoutGrid,
+  LayoutList,
+  List,
   Plus,
   RefreshCw,
   Search,
   ShieldCheck,
+  Table2,
   Trash2,
   UserCheck,
   UserPlus,
@@ -40,6 +44,26 @@ export function ManagementsManager({
   onRefresh,
 }: ManagementsManagerProps) {
   const [subTab, setSubTab] = useState<'managements' | 'waiting' | 'claims' | 'old-status'>('managements');
+  const [mgmtViewMode, setMgmtViewMode] = useState<'table' | 'list' | 'grid' | 'compact'>(() => {
+    try {
+      const saved = localStorage.getItem('exam_mgmt_view_mode');
+      if (saved === 'table' || saved === 'list' || saved === 'grid' || saved === 'compact') {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'table';
+  });
+  const [mgmtSearch, setMgmtSearch] = useState('');
+  const setViewModePersist = (mode: 'table' | 'list' | 'grid' | 'compact') => {
+    setMgmtViewMode(mode);
+    try {
+      localStorage.setItem('exam_mgmt_view_mode', mode);
+    } catch {
+      // ignore storage errors
+    }
+  };
   const [claimBusyId, setClaimBusyId] = useState<string | null>(null);
   const [oldStatusList, setOldStatusList] = useState<OldStatusEntry[]>([]);
   const [oldStatusLoading, setOldStatusLoading] = useState(false);
@@ -376,8 +400,108 @@ export function ManagementsManager({
     setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1800);
   }
 
+  const filteredManagements = managements.filter((m) => {
+    const q = mgmtSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      m.name.toLowerCase().includes(q) ||
+      (m.description || '').toLowerCase().includes(q) ||
+      (m.joinCode || '').toLowerCase().includes(q)
+    );
+  });
+
+  function renderHostsDrawer(mgmt: Management) {
+    const hosts = hostsByMgmt[mgmt.id] || [];
+    return (
+      <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-xs font-bold text-slate-800">Host Accounts for {mgmt.name}</div>
+          <button
+            type="button"
+            onClick={() => setExpandedHostsId(null)}
+            className="rounded p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700 cursor-pointer"
+            aria-label="Close hosts drawer"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+        {hosts.length === 0 ? (
+          <p className="text-[11px] text-slate-500">
+            No hosts assigned yet. Add a Host below — they get full admin control for this management only.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
+            {hosts.map((h) => (
+              <div
+                key={h.id}
+                className="flex items-center justify-between gap-2 rounded-lg bg-white border border-slate-200 px-2.5 py-1.5 text-xs"
+              >
+                <div className="min-w-0">
+                  <div className="font-bold text-slate-800 truncate">{h.displayName || h.username}</div>
+                  <div className="text-[10px] font-mono text-slate-500 truncate">@{h.username}</div>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleToggleHost(h)}
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold cursor-pointer ${
+                      h.active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'
+                    }`}
+                  >
+                    {h.active ? 'Active' : 'Disabled'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteHost(h)}
+                    className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <form onSubmit={(e) => handleAddHost(e, mgmt.id)} className="grid grid-cols-1 sm:grid-cols-4 gap-2 pt-0.5">
+          <input
+            type="text"
+            required
+            value={hostUsername}
+            onChange={(e) => setHostUsername(e.target.value)}
+            placeholder="Host ID"
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-indigo-500 focus:outline-none"
+          />
+          <input
+            type="text"
+            value={hostDisplayName}
+            onChange={(e) => setHostDisplayName(e.target.value)}
+            placeholder="Name (optional)"
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-indigo-500 focus:outline-none"
+          />
+          <input
+            type="password"
+            required
+            minLength={4}
+            value={hostPassword}
+            onChange={(e) => setHostPassword(e.target.value)}
+            placeholder="Password"
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-indigo-500 focus:outline-none"
+          />
+          <button
+            type="submit"
+            disabled={hostBusy}
+            className="rounded-lg bg-slate-900 py-1.5 px-3 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-60 cursor-pointer"
+          >
+            {hostBusy ? 'Adding...' : '+ Add Host Login'}
+          </button>
+        </form>
+      </div>
+    );
+  }
+
   return (
-    <div className="space-y-5">
+    <div className="space-y-3.5">
       {/* Sub-navigation */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="inline-flex rounded-xl bg-slate-100 p-1 text-xs font-bold">
@@ -447,246 +571,554 @@ export function ManagementsManager({
 
       {subTab === 'managements' && (
         <>
-          {/* Create Management Form */}
-          <form
-            onSubmit={handleCreateManagement}
-            className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-3"
-          >
-            <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
-              <Plus className="h-4 w-4 text-indigo-600" />
-              Add New Management
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-              <input
-                type="text"
-                required
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                placeholder="Management Name (e.g. Branch B)"
-                className="sm:col-span-1 rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-indigo-500 focus:outline-none"
-              />
+          {/* Compact Create Management Bar + View Switcher */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs space-y-3">
+            <form onSubmit={handleCreateManagement} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+              <div className="sm:col-span-3 flex items-center gap-1.5 text-xs font-bold text-slate-800">
+                <Plus className="h-3.5 w-3.5 text-indigo-600 shrink-0" />
+                <input
+                  type="text"
+                  required
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  placeholder="New management name..."
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-normal focus:border-indigo-500 focus:outline-none"
+                />
+              </div>
               <input
                 type="text"
                 value={newDesc}
                 onChange={(e) => setNewDesc(e.target.value)}
                 placeholder="Description (optional)"
-                className="sm:col-span-1 rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                className="sm:col-span-4 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs focus:border-indigo-500 focus:outline-none"
               />
               <input
                 type="text"
                 value={newCode}
                 onChange={(e) => setNewCode(e.target.value.toUpperCase())}
                 placeholder="Join Code (auto if empty)"
-                className="sm:col-span-1 rounded-xl border border-slate-300 px-3.5 py-2 text-sm font-mono uppercase focus:border-indigo-500 focus:outline-none"
+                className="sm:col-span-3 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-mono uppercase focus:border-indigo-500 focus:outline-none"
               />
               <button
                 type="submit"
                 disabled={creating}
-                className="sm:col-span-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-60"
+                className="sm:col-span-2 inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-60 cursor-pointer"
               >
-                <Plus className="h-4 w-4" />
+                <Plus className="h-3.5 w-3.5" />
                 {creating ? 'Creating...' : 'Create'}
               </button>
-            </div>
-          </form>
+            </form>
 
-          {/* Management Cards */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {managements.map((mgmt) => {
-              const isExpanded = expandedHostsId === mgmt.id;
-              const hosts = hostsByMgmt[mgmt.id] || [];
-              const isCurrentRoom = activeManagementId === mgmt.id;
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+              <div className="relative flex-1 min-w-[180px] max-w-xs">
+                <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={mgmtSearch}
+                  onChange={(e) => setMgmtSearch(e.target.value)}
+                  placeholder="Search name, join code..."
+                  className="w-full rounded-lg border border-slate-300 bg-white pl-8 pr-3 py-1 text-xs focus:border-indigo-500 focus:outline-none"
+                />
+              </div>
 
-              return (
-                <div
-                  key={mgmt.id}
-                  className={`rounded-2xl border bg-white p-5 shadow-xs space-y-4 transition ${
-                    isCurrentRoom ? 'border-indigo-400 ring-2 ring-indigo-100' : 'border-slate-200'
+              <div className="inline-flex flex-wrap items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-semibold">
+                <button
+                  type="button"
+                  onClick={() => setViewModePersist('table')}
+                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 cursor-pointer transition ${
+                    mgmtViewMode === 'table' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'
                   }`}
+                  title="Table View"
                 >
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <h3 className="text-base font-bold text-slate-900">{mgmt.name}</h3>
-                        {mgmt.isDefault && (
-                          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
-                            Default
-                          </span>
-                        )}
-                        {isCurrentRoom && (
-                          <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
-                            Active Room
-                          </span>
-                        )}
-                      </div>
-                      {mgmt.description && <p className="text-xs text-slate-500 mt-0.5">{mgmt.description}</p>}
-                    </div>
-                    {!mgmt.isDefault && (
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteManagement(mgmt)}
-                        className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
-                        title="Delete management"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    )}
-                  </div>
+                  <Table2 className="h-3.5 w-3.5" />
+                  Table
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewModePersist('list')}
+                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 cursor-pointer transition ${
+                    mgmtViewMode === 'list' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                  title="List View"
+                >
+                  <List className="h-3.5 w-3.5" />
+                  List
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewModePersist('grid')}
+                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 cursor-pointer transition ${
+                    mgmtViewMode === 'grid' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                  title="Grid View"
+                >
+                  <LayoutGrid className="h-3.5 w-3.5" />
+                  Grid
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewModePersist('compact')}
+                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 cursor-pointer transition ${
+                    mgmtViewMode === 'compact' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                  title="Compact Tiles"
+                >
+                  <LayoutList className="h-3.5 w-3.5" />
+                  Compact
+                </button>
+              </div>
+            </div>
+          </div>
 
-                  {/* Join Code Bar */}
-                  <div className="flex items-center justify-between gap-2 rounded-xl border border-indigo-100 bg-indigo-50/60 px-3.5 py-2.5">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <KeyRound className="h-4 w-4 text-indigo-600 shrink-0" />
-                      <span className="text-[11px] font-semibold text-indigo-900">Join Code:</span>
-                      <span className="font-mono text-sm font-extrabold tracking-wider text-indigo-700 truncate">
-                        {mgmt.joinCode}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => copyCode(mgmt.id, mgmt.joinCode)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-bold text-indigo-700 border border-indigo-200 hover:bg-indigo-100"
-                      >
-                        {copiedId === mgmt.id ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                        {copiedId === mgmt.id ? 'Copied' : 'Copy'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleRegenerateCode(mgmt)}
-                        className="rounded-lg bg-white p-1.5 text-slate-500 border border-slate-200 hover:text-indigo-700"
-                        title="Generate new join code"
-                      >
-                        <RefreshCw className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Stats + Actions */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                    <div className="flex items-center gap-3 text-xs font-semibold text-slate-600">
-                      <span className="inline-flex items-center gap-1" title="Joined & linked members">
-                        <Users className="h-3.5 w-3.5 text-slate-400" />
-                        {mgmt.memberCount ?? 0} joined
-                      </span>
-                      {(mgmt.oldStatusCount ?? 0) > 0 && (
-                        <span className="inline-flex items-center gap-1 text-slate-400" title="Unlinked Old Status records">
-                          ({mgmt.oldStatusCount} old)
-                        </span>
-                      )}
-                      <span className="inline-flex items-center gap-1">
-                        <ShieldCheck className="h-3.5 w-3.5 text-slate-400" />
-                        {mgmt.hostCount ?? 0} hosts
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (isExpanded) {
-                            setExpandedHostsId(null);
-                          } else {
-                            setExpandedHostsId(mgmt.id);
-                            void loadHosts(mgmt.id);
-                          }
-                        }}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
-                      >
-                        <UserPlus className="h-3.5 w-3.5" />
-                        Hosts
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onEnterHostRoom(mgmt)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700"
-                      >
-                        Host Room
-                        <ArrowRight className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Hosts Drawer */}
-                  {isExpanded && (
-                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-3">
-                      <div className="text-xs font-bold text-slate-800">Host Accounts for {mgmt.name}</div>
-                      {hosts.length === 0 ? (
-                        <p className="text-[11px] text-slate-500">
-                          No hosts assigned yet. Add a Host below — they get full admin control for this management only.
-                        </p>
-                      ) : (
-                        <div className="space-y-1.5">
-                          {hosts.map((h) => (
-                            <div
-                              key={h.id}
-                              className="flex items-center justify-between gap-2 rounded-lg bg-white border border-slate-200 px-3 py-2 text-xs"
-                            >
-                              <div>
-                                <div className="font-bold text-slate-800">{h.displayName || h.username}</div>
-                                <div className="text-[11px] font-mono text-slate-500">@{h.username}</div>
+          {filteredManagements.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-300 bg-white py-10 text-center text-xs text-slate-500">
+              No managements match &ldquo;{mgmtSearch}&rdquo;.
+            </div>
+          ) : mgmtViewMode === 'table' ? (
+            <div className="rounded-2xl border border-slate-200 bg-white shadow-xs overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="min-w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500 whitespace-nowrap">
+                      <th className="py-2.5 px-3.5 w-10">#</th>
+                      <th className="py-2.5 px-3.5">Management</th>
+                      <th className="py-2.5 px-3.5">Join Code</th>
+                      <th className="py-2.5 px-3.5">Members</th>
+                      <th className="py-2.5 px-3.5">Hosts</th>
+                      <th className="py-2.5 px-3.5 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredManagements.map((mgmt, idx) => {
+                      const isExpanded = expandedHostsId === mgmt.id;
+                      const isCurrentRoom = activeManagementId === mgmt.id;
+                      return (
+                        <React.Fragment key={mgmt.id}>
+                          <tr
+                            className={`transition hover:bg-slate-50/70 ${
+                              isCurrentRoom ? 'bg-indigo-50/40' : ''
+                            }`}
+                          >
+                            <td className="py-2.5 px-3.5 font-mono-num text-slate-400 font-semibold">{idx + 1}</td>
+                            <td className="py-2.5 px-3.5">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="font-bold text-slate-900 text-sm">{mgmt.name}</span>
+                                {mgmt.isDefault && (
+                                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                                    Default
+                                  </span>
+                                )}
+                                {isCurrentRoom && (
+                                  <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
+                                    Active Room
+                                  </span>
+                                )}
                               </div>
-                              <div className="flex items-center gap-1.5">
+                              {mgmt.description && (
+                                <div className="text-[11px] text-slate-500 mt-0.5 line-clamp-1">{mgmt.description}</div>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3.5 whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-100 bg-indigo-50/60 px-2 py-1">
+                                <KeyRound className="h-3 w-3 text-indigo-600 shrink-0" />
+                                <span className="font-mono text-xs font-extrabold tracking-wider text-indigo-700">
+                                  {mgmt.joinCode}
+                                </span>
                                 <button
                                   type="button"
-                                  onClick={() => handleToggleHost(h)}
-                                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                                    h.active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'
+                                  onClick={() => copyCode(mgmt.id, mgmt.joinCode)}
+                                  className="rounded bg-white px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 border border-indigo-200 hover:bg-indigo-100 inline-flex items-center gap-0.5 cursor-pointer"
+                                  title="Copy join code"
+                                >
+                                  {copiedId === mgmt.id ? <Check className="h-2.5 w-2.5" /> : <Copy className="h-2.5 w-2.5" />}
+                                  {copiedId === mgmt.id ? 'Copied' : 'Copy'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRegenerateCode(mgmt)}
+                                  className="rounded bg-white p-0.5 text-slate-500 border border-slate-200 hover:text-indigo-700 cursor-pointer"
+                                  title="Generate new join code"
+                                >
+                                  <RefreshCw className="h-3 w-3" />
+                                </button>
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-3.5 whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
+                                <Users className="h-3.5 w-3.5 text-slate-400" />
+                                <span>{mgmt.memberCount ?? 0} joined</span>
+                                {(mgmt.oldStatusCount ?? 0) > 0 && (
+                                  <span className="text-[11px] text-slate-400 font-normal">({mgmt.oldStatusCount} old)</span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-3.5 whitespace-nowrap">
+                              <span className="inline-flex items-center gap-1 font-semibold text-slate-600">
+                                <ShieldCheck className="h-3.5 w-3.5 text-slate-400" />
+                                {mgmt.hostCount ?? 0}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-3.5 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (isExpanded) setExpandedHostsId(null);
+                                    else {
+                                      setExpandedHostsId(mgmt.id);
+                                      void loadHosts(mgmt.id);
+                                    }
+                                  }}
+                                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
+                                    isExpanded
+                                      ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
+                                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
                                   }`}
                                 >
-                                  {h.active ? 'Active' : 'Disabled'}
+                                  <UserPlus className="h-3 w-3" />
+                                  Hosts
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => handleDeleteHost(h)}
-                                  className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                                  onClick={() => onEnterHostRoom(mgmt)}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-indigo-700 cursor-pointer"
                                 >
-                                  <Trash2 className="h-3.5 w-3.5" />
+                                  Host Room
+                                  <ArrowRight className="h-3 w-3" />
                                 </button>
+                                {!mgmt.isDefault && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteManagement(mgmt)}
+                                    disabled={assignBusyId === mgmt.id}
+                                    className="rounded-lg p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-50 cursor-pointer"
+                                    title="Delete management"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                )}
                               </div>
-                            </div>
-                          ))}
+                            </td>
+                          </tr>
+                          {isExpanded && (
+                            <tr>
+                              <td colSpan={6} className="p-2.5 bg-slate-50/50">
+                                {renderHostsDrawer(mgmt)}
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : mgmtViewMode === 'list' ? (
+            <div className="space-y-2">
+              {filteredManagements.map((mgmt) => {
+                const isExpanded = expandedHostsId === mgmt.id;
+                const isCurrentRoom = activeManagementId === mgmt.id;
+                return (
+                  <div
+                    key={mgmt.id}
+                    className={`rounded-xl border bg-white px-3.5 py-2.5 shadow-xs space-y-2.5 transition ${
+                      isCurrentRoom ? 'border-indigo-400 ring-1 ring-indigo-200' : 'border-slate-200'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2.5">
+                      <div className="min-w-[180px] flex-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-bold text-sm text-slate-900">{mgmt.name}</span>
+                          {mgmt.isDefault && (
+                            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                              Default
+                            </span>
+                          )}
+                          {isCurrentRoom && (
+                            <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
+                              Active Room
+                            </span>
+                          )}
                         </div>
-                      )}
+                        {mgmt.description && <p className="text-[11px] text-slate-500 line-clamp-1">{mgmt.description}</p>}
+                      </div>
 
-                      <form onSubmit={(e) => handleAddHost(e, mgmt.id)} className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
-                        <input
-                          type="text"
-                          required
-                          value={hostUsername}
-                          onChange={(e) => setHostUsername(e.target.value)}
-                          placeholder="Host ID"
-                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-indigo-500 focus:outline-none"
-                        />
-                        <input
-                          type="text"
-                          value={hostDisplayName}
-                          onChange={(e) => setHostDisplayName(e.target.value)}
-                          placeholder="Name (optional)"
-                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-indigo-500 focus:outline-none"
-                        />
-                        <input
-                          type="password"
-                          required
-                          minLength={4}
-                          value={hostPassword}
-                          onChange={(e) => setHostPassword(e.target.value)}
-                          placeholder="Password"
-                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-indigo-500 focus:outline-none"
-                        />
-                        <button
-                          type="submit"
-                          disabled={hostBusy}
-                          className="sm:col-span-3 rounded-lg bg-slate-900 py-1.5 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-60"
-                        >
-                          {hostBusy ? 'Adding...' : '+ Add Host Login'}
-                        </button>
-                      </form>
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <div className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-100 bg-indigo-50/60 px-2.5 py-1">
+                          <KeyRound className="h-3 w-3 text-indigo-600 shrink-0" />
+                          <span className="font-mono text-xs font-extrabold tracking-wider text-indigo-700">
+                            {mgmt.joinCode}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => copyCode(mgmt.id, mgmt.joinCode)}
+                            className="inline-flex items-center gap-0.5 rounded bg-white px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 border border-indigo-200 hover:bg-indigo-100 cursor-pointer"
+                          >
+                            {copiedId === mgmt.id ? <Check className="h-2.5 w-2.5" /> : <Copy className="h-2.5 w-2.5" />}
+                            {copiedId === mgmt.id ? 'Copied' : 'Copy'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleRegenerateCode(mgmt)}
+                            className="rounded bg-white p-0.5 text-slate-500 border border-slate-200 hover:text-indigo-700 cursor-pointer"
+                            title="Generate new join code"
+                          >
+                            <RefreshCw className="h-3 w-3" />
+                          </button>
+                        </div>
+
+                        <div className="flex items-center gap-2.5 text-xs font-semibold text-slate-600 whitespace-nowrap">
+                          <span className="inline-flex items-center gap-1">
+                            <Users className="h-3.5 w-3.5 text-slate-400" />
+                            {mgmt.memberCount ?? 0} joined
+                          </span>
+                          {(mgmt.oldStatusCount ?? 0) > 0 && (
+                            <span className="text-[11px] text-slate-400 font-normal">({mgmt.oldStatusCount} old)</span>
+                          )}
+                          <span className="inline-flex items-center gap-1">
+                            <ShieldCheck className="h-3.5 w-3.5 text-slate-400" />
+                            {mgmt.hostCount ?? 0} hosts
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (isExpanded) setExpandedHostsId(null);
+                              else {
+                                setExpandedHostsId(mgmt.id);
+                                void loadHosts(mgmt.id);
+                              }
+                            }}
+                            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
+                              isExpanded
+                                ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
+                                : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                            }`}
+                          >
+                            <UserPlus className="h-3 w-3" />
+                            Hosts
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onEnterHostRoom(mgmt)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-indigo-700 cursor-pointer"
+                          >
+                            Host Room
+                            <ArrowRight className="h-3 w-3" />
+                          </button>
+                          {!mgmt.isDefault && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteManagement(mgmt)}
+                              disabled={assignBusyId === mgmt.id}
+                              className="rounded-lg p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-50 cursor-pointer"
+                              title="Delete management"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
                     </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+                    {isExpanded && renderHostsDrawer(mgmt)}
+                  </div>
+                );
+              })}
+            </div>
+          ) : mgmtViewMode === 'compact' ? (
+            <div className="space-y-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5">
+                {filteredManagements.map((mgmt) => {
+                  const isCurrentRoom = activeManagementId === mgmt.id;
+                  return (
+                    <div
+                      key={mgmt.id}
+                      className={`rounded-xl border bg-white p-3 shadow-xs space-y-2 transition ${
+                        isCurrentRoom ? 'border-indigo-400 ring-1 ring-indigo-200' : 'border-slate-200'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-1.5">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <h3 className="text-sm font-bold text-slate-900 truncate">{mgmt.name}</h3>
+                            {isCurrentRoom && (
+                              <span className="h-2 w-2 rounded-full bg-indigo-500 shrink-0" title="Active Room" />
+                            )}
+                          </div>
+                          <div className="text-[11px] font-semibold text-slate-500 flex items-center gap-2 mt-0.5">
+                            <span>{mgmt.memberCount ?? 0} joined</span>
+                            {(mgmt.oldStatusCount ?? 0) > 0 && (
+                              <span className="text-slate-400">({mgmt.oldStatusCount} old)</span>
+                            )}
+                            <span>· {mgmt.hostCount ?? 0} hosts</span>
+                          </div>
+                        </div>
+                        {!mgmt.isDefault && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteManagement(mgmt)}
+                            disabled={assignBusyId === mgmt.id}
+                            className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 cursor-pointer shrink-0"
+                            title="Delete management"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex items-center justify-between gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => copyCode(mgmt.id, mgmt.joinCode)}
+                          className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50/70 px-2 py-0.5 text-[11px] font-mono font-extrabold text-indigo-700 hover:bg-indigo-100 cursor-pointer"
+                          title="Click to copy Join Code"
+                        >
+                          {copiedId === mgmt.id ? <Check className="h-3 w-3" /> : <KeyRound className="h-3 w-3" />}
+                          {copiedId === mgmt.id ? 'Copied' : mgmt.joinCode}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onEnterHostRoom(mgmt)}
+                          className="inline-flex items-center gap-1 rounded-md bg-indigo-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-indigo-700 cursor-pointer"
+                        >
+                          Open
+                          <ArrowRight className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            /* Compact 3-Column Grid View */
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+              {filteredManagements.map((mgmt) => {
+                const isExpanded = expandedHostsId === mgmt.id;
+                const isCurrentRoom = activeManagementId === mgmt.id;
+
+                return (
+                  <div
+                    key={mgmt.id}
+                    className={`rounded-2xl border bg-white p-3.5 shadow-xs space-y-2.5 transition ${
+                      isCurrentRoom ? 'border-indigo-400 ring-1 ring-indigo-200' : 'border-slate-200'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <h3 className="text-sm font-bold text-slate-900">{mgmt.name}</h3>
+                          {mgmt.isDefault && (
+                            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                              Default
+                            </span>
+                          )}
+                          {isCurrentRoom && (
+                            <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
+                              Active Room
+                            </span>
+                          )}
+                        </div>
+                        {mgmt.description && (
+                          <p className="text-[11px] text-slate-500 mt-0.5 line-clamp-1">{mgmt.description}</p>
+                        )}
+                      </div>
+                      {!mgmt.isDefault && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteManagement(mgmt)}
+                          disabled={assignBusyId === mgmt.id}
+                          className="rounded-lg p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 cursor-pointer shrink-0"
+                          title="Delete management"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Join Code Bar */}
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-indigo-100 bg-indigo-50/60 px-2.5 py-1.5">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <KeyRound className="h-3.5 w-3.5 text-indigo-600 shrink-0" />
+                        <span className="text-[11px] font-semibold text-indigo-900">Code:</span>
+                        <span className="font-mono text-xs font-extrabold tracking-wider text-indigo-700 truncate">
+                          {mgmt.joinCode}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => copyCode(mgmt.id, mgmt.joinCode)}
+                          className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-0.5 text-[10px] font-bold text-indigo-700 border border-indigo-200 hover:bg-indigo-100 cursor-pointer"
+                        >
+                          {copiedId === mgmt.id ? <Check className="h-2.5 w-2.5" /> : <Copy className="h-2.5 w-2.5" />}
+                          {copiedId === mgmt.id ? 'Copied' : 'Copy'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRegenerateCode(mgmt)}
+                          className="rounded-md bg-white p-1 text-slate-500 border border-slate-200 hover:text-indigo-700 cursor-pointer"
+                          title="Generate new join code"
+                        >
+                          <RefreshCw className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Stats + Actions */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                      <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-600">
+                        <span className="inline-flex items-center gap-1" title="Joined & linked members">
+                          <Users className="h-3 w-3 text-slate-400" />
+                          {mgmt.memberCount ?? 0} joined
+                        </span>
+                        {(mgmt.oldStatusCount ?? 0) > 0 && (
+                          <span className="text-slate-400 font-normal">({mgmt.oldStatusCount} old)</span>
+                        )}
+                        <span className="inline-flex items-center gap-1">
+                          <ShieldCheck className="h-3 w-3 text-slate-400" />
+                          {mgmt.hostCount ?? 0} hosts
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isExpanded) setExpandedHostsId(null);
+                            else {
+                              setExpandedHostsId(mgmt.id);
+                              void loadHosts(mgmt.id);
+                            }
+                          }}
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
+                            isExpanded
+                              ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
+                              : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          <UserPlus className="h-3 w-3" />
+                          Hosts
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onEnterHostRoom(mgmt)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-indigo-700 cursor-pointer"
+                        >
+                          Host Room
+                          <ArrowRight className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {isExpanded && renderHostsDrawer(mgmt)}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </>
       )}
 
