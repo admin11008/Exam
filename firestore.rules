@@ -130,6 +130,8 @@ rules_version = '2';
 //   - durationSeconds: number (optional, 0..86400)
 //   - clientSubmissionId: string (optional, <= 128)
 //   - isPractice: bool (optional)
+//   - deleted: bool (optional)
+//   - deletedAt: string (optional, <= 64)
 //
 // Collection: notices/{id}
 //   - id: string (optional, <= 128)
@@ -425,7 +427,7 @@ service cloud.firestore {
                'id', 'examId', 'examTitle', 'examDate', 'participantId', 'participantName',
                'zion', 'managementId', 'answers', 'score', 'maxScore', 'percentage',
                'passed', 'correctCount', 'totalQuestions', 'startedAt', 'submittedAt',
-               'durationSeconds', 'clientSubmissionId', 'isPractice'
+               'durationSeconds', 'clientSubmissionId', 'isPractice', 'deleted', 'deletedAt'
              ]) &&
              hasRequiredFields(data, ['examId', 'participantId', 'score', 'maxScore', 'submittedAt']) &&
              isOptionalString(data, 'id', 128) &&
@@ -447,7 +449,9 @@ service cloud.firestore {
              isValidDateOrTimestamp(data.submittedAt) &&
              isOptionalNumber(data, 'durationSeconds', 0, 86400) &&
              isOptionalString(data, 'clientSubmissionId', 128) &&
-             isOptionalBool(data, 'isPractice');
+             isOptionalBool(data, 'isPractice') &&
+             isOptionalBool(data, 'deleted') &&
+             isOptionalString(data, 'deletedAt', 64);
     }
 
     function isValidNotice(data) {
@@ -679,7 +683,13 @@ service cloud.firestore {
     // Submissions: public read (scoreboard & review); public/signed-in create with validation; admin update/delete
     match /submissions/{id} {
       allow read: if true;
-      allow create: if isValidSubmission(request.resource.data);
+      allow create: if isValidSubmission(request.resource.data) && (
+        isAdmin() ||
+        (
+          request.resource.data.get('deleted', false) == false &&
+          request.resource.data.get('deletedAt', '') == ''
+        )
+      );
       allow update: if isAdmin() && isValidSubmission(request.resource.data);
       allow delete: if isAdmin();
     }

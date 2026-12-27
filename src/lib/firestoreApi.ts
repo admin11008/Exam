@@ -189,7 +189,7 @@ const ALLOWED_SUBMISSION_KEYS = [
   'id', 'examId', 'examTitle', 'examDate', 'participantId', 'participantName',
   'zion', 'managementId', 'answers', 'score', 'maxScore', 'percentage',
   'passed', 'correctCount', 'totalQuestions', 'startedAt', 'submittedAt',
-  'durationSeconds', 'clientSubmissionId', 'isPractice',
+  'durationSeconds', 'clientSubmissionId', 'isPractice', 'deleted', 'deletedAt',
 ] as const;
 const ALLOWED_EXAM_KEYS = [
   'id', 'title', 'subtitle', 'note', 'startDateTime', 'endDateTime',
@@ -1784,6 +1784,7 @@ export const firestoreApi = {
     const subCountsByExam = new Map<string, number>();
     if (isAdm) {
       for (const s of submissions) {
+        if (s.deleted) continue;
         subCountsByExam.set(s.examId, (subCountsByExam.get(s.examId) || 0) + 1);
       }
     }
@@ -1913,7 +1914,7 @@ export const firestoreApi = {
     );
     const matching = snap.docs
       .map((d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) }) as Submission)
-      .filter((s) => s.examId === examId)
+      .filter((s) => !s.deleted && s.examId === examId)
       .sort((a, b) => (b.submittedAt || '').localeCompare(a.submittedAt || ''));
     const latest = matching[0] || null;
     return {
@@ -2098,6 +2099,7 @@ export const firestoreApi = {
     }
     return subs
       .filter((s) => {
+        if (s.deleted) return false;
         if (queryParams.examId && queryParams.examId !== 'ALL' && s.examId !== queryParams.examId) return false;
         if (queryParams.participantId && s.participantId !== queryParams.participantId) return false;
         if (queryParams.zion && queryParams.zion !== 'ALL' && s.zion !== queryParams.zion) return false;
@@ -2125,6 +2127,31 @@ export const firestoreApi = {
       resultsLocked: locked,
       ...(exam.resultDateTime ? { resultDateTime: exam.resultDateTime } : {}),
     };
+  },
+
+  getDeletedSubmissions: async (): Promise<Submission[]> => {
+    const subs = await fetchCollection<Submission>('submissions', true);
+    return subs
+      .filter((s) => Boolean(s.deleted))
+      .sort((a, b) => (b.deletedAt || b.submittedAt || '').localeCompare(a.deletedAt || a.submittedAt || ''));
+  },
+
+  archiveSubmission: async (id: string) => {
+    await updateDoc(doc(firestore, 'submissions', id), {
+      deleted: true,
+      deletedAt: new Date().toISOString(),
+    });
+    invalidateCache('submissions', 'exams', 'participants');
+    return { archived: true };
+  },
+
+  restoreSubmission: async (id: string) => {
+    await updateDoc(doc(firestore, 'submissions', id), {
+      deleted: false,
+      deletedAt: '',
+    });
+    invalidateCache('submissions', 'exams', 'participants');
+    return { restored: true };
   },
 
   deleteSubmission: async (id: string) => {
@@ -2176,6 +2203,7 @@ export const firestoreApi = {
 
     const subsByPartAndExam = new Map<string, Submission[]>();
     for (const s of allSubmissions) {
+      if (s.deleted) continue;
       if (!examIdSet.has(s.examId)) continue;
       const key = `${s.participantId}::${s.examId}`;
       const list = subsByPartAndExam.get(key) || [];

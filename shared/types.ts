@@ -205,6 +205,8 @@ export interface Submission {
   startedAt: string;
   submittedAt: string;
   durationSeconds: number;
+  deleted?: boolean;
+  deletedAt?: string;
 }
 
 export interface SubmissionWithDetails extends Submission {

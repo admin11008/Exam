@@ -11,6 +11,7 @@ import {
   Filter,
   LayoutGrid,
   List,
+  RotateCcw,
   Search,
   Table2,
   Trash2,
@@ -25,6 +26,7 @@ import type {
   ReactionTargetType,
   ScoreMatrixResponse,
   ScoreMatrixRow,
+  Submission,
   SubmissionWithDetails,
   UserVoteMap,
   ZionGroup,
@@ -43,6 +45,7 @@ import { ZionBadge } from './Badge';
 import { getLocalDateKey, getTodayKey } from '../lib/dateTracking';
 import { ReactionBar } from './ReactionBar';
 import { RichContent } from './RichContent';
+import { ConfirmDeleteModal } from './TrashConfirmModals';
 
 interface ScoreboardViewProps {
   exams: Exam[];
@@ -140,6 +143,13 @@ export function ScoreboardView({
   const [inspectingSubmission, setInspectingSubmission] = useState<SubmissionWithDetails | null>(null);
   const [inspectLoading, setInspectLoading] = useState(false);
 
+  // Deleted submissions bin (admin trash)
+  const [showDeletedBin, setShowDeletedBin] = useState(false);
+  const [deletedSubs, setDeletedSubs] = useState<Submission[]>([]);
+  const [deletedLoading, setDeletedLoading] = useState(false);
+  const [confirmDeleteSub, setConfirmDeleteSub] = useState<{ sub: { id: string; label: string }; permanent: boolean } | null>(null);
+  const [trashBusy, setTrashBusy] = useState(false);
+
   // Live sync handled above by initialExamId/hasExamOnToday effect
 
   const queryParams: ScoreboardQuery = useMemo(
@@ -231,11 +241,49 @@ export function ScoreboardView({
     }
   }
 
-  async function handleDeleteSubmission(id: string) {
-    if (!window.confirm('Delete this submission record permanently?')) return;
-    await api.deleteSubmission(id);
-    setInspectingSubmission(null);
-    await fetchMatrix();
+  async function refreshDeletedSubs() {
+    if (!isAdmin) return;
+    setDeletedLoading(true);
+    try {
+      const rows = await api.getDeletedSubmissions();
+      setDeletedSubs(rows);
+    } finally {
+      setDeletedLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (isAdmin) {
+      void refreshDeletedSubs();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAdmin]);
+
+  async function handleConfirmDeleteSubmission() {
+    if (!confirmDeleteSub) return;
+    setTrashBusy(true);
+    try {
+      if (confirmDeleteSub.permanent) {
+        await api.deleteSubmission(confirmDeleteSub.sub.id);
+      } else {
+        await api.archiveSubmission(confirmDeleteSub.sub.id);
+        setInspectingSubmission(null);
+      }
+      setConfirmDeleteSub(null);
+      await Promise.all([fetchMatrix(), refreshDeletedSubs()]);
+    } finally {
+      setTrashBusy(false);
+    }
+  }
+
+  async function handleRestoreSubmission(id: string) {
+    setTrashBusy(true);
+    try {
+      await api.restoreSubmission(id);
+      await Promise.all([fetchMatrix(), refreshDeletedSubs()]);
+    } finally {
+      setTrashBusy(false);
+    }
   }
 
   function toggleExpand(participantId: string) {
@@ -397,6 +445,35 @@ export function ScoreboardView({
               <Download className="h-3.5 w-3.5" />
               Export Sheet (.csv)
             </button>
+
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !showDeletedBin;
+                  setShowDeletedBin(next);
+                  if (next) void refreshDeletedSubs();
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold cursor-pointer transition ${
+                  showDeletedBin
+                    ? 'border-rose-400 bg-rose-600 text-white shadow-xs'
+                    : 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
+                }`}
+                title="View deleted submissions"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Deleted
+                {deletedSubs.length > 0 && (
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none font-mono-num ${
+                      showDeletedBin ? 'bg-white text-rose-700' : 'bg-rose-600 text-white'
+                    }`}
+                  >
+                    {deletedSubs.length}
+                  </span>
+                )}
+              </button>
+            )}
           </div>
         </div>
 
@@ -453,7 +530,100 @@ export function ScoreboardView({
       </div>
 
       {/* Main Content */}
-      {loading ? (
+      {showDeletedBin && isAdmin ? (
+        <div className="rounded-2xl border border-rose-200 bg-white p-4 sm:p-5 shadow-xs space-y-3">
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
+            <div className="flex items-center gap-2">
+              <Trash2 className="h-4 w-4 text-rose-600" />
+              <h3 className="text-sm font-bold text-slate-900">
+                Deleted Submissions ({deletedSubs.length})
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowDeletedBin(false)}
+              className="rounded-lg border border-slate-200 px-3 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              Back to Scoreboard
+            </button>
+          </div>
+
+          {deletedLoading ? (
+            <div className="py-12 text-center text-sm text-slate-500">Loading deleted submissions...</div>
+          ) : deletedSubs.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-300 py-12 text-center space-y-2">
+              <Trash2 className="h-9 w-9 text-slate-300 mx-auto" />
+              <div className="text-sm font-semibold text-slate-700">Deleted bin is empty</div>
+              <p className="text-xs text-slate-500">
+                Deleted submissions will appear here so you can restore or permanently delete them.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {deletedSubs.map((sub) => (
+                <div
+                  key={sub.id}
+                  className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold text-sm text-slate-900 truncate">{sub.participantName}</span>
+                      <ZionBadge zion={sub.zion} />
+                      <span className="rounded-md bg-rose-50 border border-rose-200 px-2 py-0.5 text-[10px] font-bold text-rose-700">
+                        Deleted
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                      <span className="font-semibold text-slate-800">{sub.examTitle || sub.examId}</span>
+                      <span>·</span>
+                      <span className="font-mono-num font-bold text-indigo-700">
+                        {sub.score}/{sub.maxScore} ({sub.percentage}%)
+                      </span>
+                      <span>·</span>
+                      <span>Submitted {formatDateTime(sub.submittedAt)}</span>
+                      {sub.deletedAt && (
+                        <>
+                          <span>·</span>
+                          <span className="text-rose-600">Deleted {formatDateTime(sub.deletedAt)}</span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={trashBusy}
+                      onClick={() => void handleRestoreSubmission(sub.id)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      Restore
+                    </button>
+                    <button
+                      type="button"
+                      disabled={trashBusy}
+                      onClick={() =>
+                        setConfirmDeleteSub({
+                          sub: {
+                            id: sub.id,
+                            label: `${sub.participantName} — ${sub.examTitle || 'Exam'} (${sub.score}/${sub.maxScore})`,
+                          },
+                          permanent: true,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Permanent Delete
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : loading ? (
         <div className="rounded-2xl border border-slate-200 bg-white py-16 text-center text-sm text-slate-500">
           Loading score...
         </div>
@@ -1185,7 +1355,15 @@ export function ScoreboardView({
                   {isAdmin ? (
                     <button
                       type="button"
-                      onClick={() => handleDeleteSubmission(inspectingSubmission.id)}
+                      onClick={() =>
+                        setConfirmDeleteSub({
+                          sub: {
+                            id: inspectingSubmission.id,
+                            label: `${inspectingSubmission.participantName} — ${inspectingSubmission.examTitle || 'Exam'} (${inspectingSubmission.score}/${inspectingSubmission.maxScore})`,
+                          },
+                          permanent: false,
+                        })
+                      }
                       className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50 cursor-pointer"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -1207,6 +1385,17 @@ export function ScoreboardView({
           </div>
         </div>
       )}
+      <ConfirmDeleteModal
+        open={Boolean(confirmDeleteSub)}
+        itemLabel="Submission"
+        itemTitle={confirmDeleteSub?.sub.label || ''}
+        permanent={Boolean(confirmDeleteSub?.permanent)}
+        busy={trashBusy}
+        onCancel={() => {
+          if (!trashBusy) setConfirmDeleteSub(null);
+        }}
+        onConfirm={() => void handleConfirmDeleteSubmission()}
+      />
     </div>
   );
 }
