@@ -7,6 +7,7 @@ import {
   Check,
   Clock,
   Copy,
+  Edit3,
   FolderArchive,
   KeyRound,
   LayoutGrid,
@@ -213,6 +214,9 @@ export function ManagementsManager({
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [editingCodeId, setEditingCodeId] = useState<string | null>(null);
+  const [editingCodeVal, setEditingCodeVal] = useState('');
+  const [editingCodeBusy, setEditingCodeBusy] = useState(false);
 
   // Hosts drawer per management
   const [expandedHostsId, setExpandedHostsId] = useState<string | null>(null);
@@ -409,6 +413,135 @@ export function ManagementsManager({
       (m.joinCode || '').toLowerCase().includes(q)
     );
   });
+
+  function startEditJoinCode(mgmt: Management) {
+    setError('');
+    setEditingCodeId(mgmt.id);
+    setEditingCodeVal(mgmt.joinCode || '');
+  }
+
+  function cancelEditJoinCode() {
+    setEditingCodeId(null);
+    setEditingCodeVal('');
+  }
+
+  async function saveEditJoinCode(mgmt: Management) {
+    const cleaned = editingCodeVal.trim().toUpperCase().replace(/\s+/g, '');
+    if (!cleaned || cleaned.length < 3) {
+      setError('Join code must be at least 3 characters (letters/numbers).');
+      return;
+    }
+    if (!/^[A-Z0-9_-]+$/.test(cleaned)) {
+      setError('Join code can only contain letters, numbers, "-" or "_".');
+      return;
+    }
+    if (managements.some((m) => m.id !== mgmt.id && (m.joinCode || '').toUpperCase() === cleaned)) {
+      setError(`Join code "${cleaned}" is already used by another management.`);
+      return;
+    }
+    if (cleaned === (mgmt.joinCode || '').toUpperCase()) {
+      cancelEditJoinCode();
+      return;
+    }
+    setError('');
+    setEditingCodeBusy(true);
+    try {
+      const updated = await api.updateManagement(mgmt.id, { joinCode: cleaned });
+      setSuccess(`Changed join code for "${mgmt.name}" to ${updated.joinCode}`);
+      cancelEditJoinCode();
+      await onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update join code');
+    } finally {
+      setEditingCodeBusy(false);
+    }
+  }
+
+  function renderJoinCodePill(mgmt: Management, showLabel = false) {
+    const isEditing = editingCodeId === mgmt.id;
+    if (isEditing) {
+      return (
+        <div className="inline-flex items-center gap-1 rounded-lg border border-indigo-400 bg-indigo-50/70 px-1.5 py-0.5">
+          <KeyRound className="h-3 w-3 text-indigo-600 shrink-0" />
+          <input
+            type="text"
+            autoFocus
+            value={editingCodeVal}
+            maxLength={20}
+            disabled={editingCodeBusy}
+            onChange={(e) => setEditingCodeVal(e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, ''))}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                void saveEditJoinCode(mgmt);
+              } else if (e.key === 'Escape') {
+                cancelEditJoinCode();
+              }
+            }}
+            placeholder="NEWCODE"
+            className="w-24 rounded border border-indigo-300 bg-white px-1.5 py-0.5 font-mono text-xs font-bold uppercase tracking-wider text-indigo-900 focus:border-indigo-500 focus:outline-none"
+          />
+          <button
+            type="button"
+            disabled={editingCodeBusy}
+            onClick={() => void saveEditJoinCode(mgmt)}
+            className="rounded bg-emerald-600 p-1 text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+            title="Save join code"
+            aria-label="Save join code"
+          >
+            <Check className="h-3 w-3" />
+          </button>
+          <button
+            type="button"
+            disabled={editingCodeBusy}
+            onClick={cancelEditJoinCode}
+            className="rounded bg-white p-1 text-slate-500 border border-slate-200 hover:bg-slate-100 cursor-pointer"
+            title="Cancel"
+            aria-label="Cancel"
+          >
+            <X className="h-3 w-3" />
+          </button>
+        </div>
+      );
+    }
+
+    return (
+      <div className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-100 bg-indigo-50/60 px-2 py-1">
+        <KeyRound className="h-3 w-3 text-indigo-600 shrink-0" />
+        {showLabel && <span className="text-[11px] font-semibold text-indigo-900">Code:</span>}
+        <span className="font-mono text-xs font-extrabold tracking-wider text-indigo-700">
+          {mgmt.joinCode}
+        </span>
+        <button
+          type="button"
+          onClick={() => copyCode(mgmt.id, mgmt.joinCode)}
+          className="rounded bg-white px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 border border-indigo-200 hover:bg-indigo-100 inline-flex items-center gap-0.5 cursor-pointer"
+          title="Copy join code"
+        >
+          {copiedId === mgmt.id ? <Check className="h-2.5 w-2.5" /> : <Copy className="h-2.5 w-2.5" />}
+          {copiedId === mgmt.id ? 'Copied' : 'Copy'}
+        </button>
+        <button
+          type="button"
+          onClick={() => startEditJoinCode(mgmt)}
+          className="rounded bg-white p-0.5 text-slate-500 border border-slate-200 hover:text-indigo-700 cursor-pointer"
+          title="Edit / change join code"
+          aria-label="Edit join code"
+        >
+          <Edit3 className="h-3 w-3" />
+        </button>
+        <button
+          type="button"
+          onClick={() => handleRegenerateCode(mgmt)}
+          className="rounded bg-white p-0.5 text-slate-500 border border-slate-200 hover:text-indigo-700 cursor-pointer"
+          title="Auto generate new join code"
+          aria-label="Auto generate new join code"
+        >
+          <RefreshCw className="h-3 w-3" />
+        </button>
+      </div>
+    );
+  }
 
   function renderHostsDrawer(mgmt: Management) {
     const hosts = hostsByMgmt[mgmt.id] || [];
@@ -719,29 +852,7 @@ export function ManagementsManager({
                               )}
                             </td>
                             <td className="py-2.5 px-3.5 whitespace-nowrap">
-                              <div className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-100 bg-indigo-50/60 px-2 py-1">
-                                <KeyRound className="h-3 w-3 text-indigo-600 shrink-0" />
-                                <span className="font-mono text-xs font-extrabold tracking-wider text-indigo-700">
-                                  {mgmt.joinCode}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => copyCode(mgmt.id, mgmt.joinCode)}
-                                  className="rounded bg-white px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 border border-indigo-200 hover:bg-indigo-100 inline-flex items-center gap-0.5 cursor-pointer"
-                                  title="Copy join code"
-                                >
-                                  {copiedId === mgmt.id ? <Check className="h-2.5 w-2.5" /> : <Copy className="h-2.5 w-2.5" />}
-                                  {copiedId === mgmt.id ? 'Copied' : 'Copy'}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleRegenerateCode(mgmt)}
-                                  className="rounded bg-white p-0.5 text-slate-500 border border-slate-200 hover:text-indigo-700 cursor-pointer"
-                                  title="Generate new join code"
-                                >
-                                  <RefreshCw className="h-3 w-3" />
-                                </button>
-                              </div>
+                              {renderJoinCodePill(mgmt)}
                             </td>
                             <td className="py-2.5 px-3.5 whitespace-nowrap">
                               <div className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
@@ -845,28 +956,7 @@ export function ManagementsManager({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2.5">
-                        <div className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-100 bg-indigo-50/60 px-2.5 py-1">
-                          <KeyRound className="h-3 w-3 text-indigo-600 shrink-0" />
-                          <span className="font-mono text-xs font-extrabold tracking-wider text-indigo-700">
-                            {mgmt.joinCode}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => copyCode(mgmt.id, mgmt.joinCode)}
-                            className="inline-flex items-center gap-0.5 rounded bg-white px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 border border-indigo-200 hover:bg-indigo-100 cursor-pointer"
-                          >
-                            {copiedId === mgmt.id ? <Check className="h-2.5 w-2.5" /> : <Copy className="h-2.5 w-2.5" />}
-                            {copiedId === mgmt.id ? 'Copied' : 'Copy'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleRegenerateCode(mgmt)}
-                            className="rounded bg-white p-0.5 text-slate-500 border border-slate-200 hover:text-indigo-700 cursor-pointer"
-                            title="Generate new join code"
-                          >
-                            <RefreshCw className="h-3 w-3" />
-                          </button>
-                        </div>
+                        {renderJoinCodePill(mgmt)}
 
                         <div className="flex items-center gap-2.5 text-xs font-semibold text-slate-600 whitespace-nowrap">
                           <span className="inline-flex items-center gap-1">
@@ -969,16 +1059,8 @@ export function ManagementsManager({
                         )}
                       </div>
 
-                      <div className="flex items-center justify-between gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => copyCode(mgmt.id, mgmt.joinCode)}
-                          className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50/70 px-2 py-0.5 text-[11px] font-mono font-extrabold text-indigo-700 hover:bg-indigo-100 cursor-pointer"
-                          title="Click to copy Join Code"
-                        >
-                          {copiedId === mgmt.id ? <Check className="h-3 w-3" /> : <KeyRound className="h-3 w-3" />}
-                          {copiedId === mgmt.id ? 'Copied' : mgmt.joinCode}
-                        </button>
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        {renderJoinCodePill(mgmt)}
                         <button
                           type="button"
                           onClick={() => onEnterHostRoom(mgmt)}
@@ -1040,33 +1122,7 @@ export function ManagementsManager({
                     </div>
 
                     {/* Join Code Bar */}
-                    <div className="flex items-center justify-between gap-2 rounded-lg border border-indigo-100 bg-indigo-50/60 px-2.5 py-1.5">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <KeyRound className="h-3.5 w-3.5 text-indigo-600 shrink-0" />
-                        <span className="text-[11px] font-semibold text-indigo-900">Code:</span>
-                        <span className="font-mono text-xs font-extrabold tracking-wider text-indigo-700 truncate">
-                          {mgmt.joinCode}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => copyCode(mgmt.id, mgmt.joinCode)}
-                          className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-0.5 text-[10px] font-bold text-indigo-700 border border-indigo-200 hover:bg-indigo-100 cursor-pointer"
-                        >
-                          {copiedId === mgmt.id ? <Check className="h-2.5 w-2.5" /> : <Copy className="h-2.5 w-2.5" />}
-                          {copiedId === mgmt.id ? 'Copied' : 'Copy'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleRegenerateCode(mgmt)}
-                          className="rounded-md bg-white p-1 text-slate-500 border border-slate-200 hover:text-indigo-700 cursor-pointer"
-                          title="Generate new join code"
-                        >
-                          <RefreshCw className="h-3 w-3" />
-                        </button>
-                      </div>
-                    </div>
+                    <div>{renderJoinCodePill(mgmt, true)}</div>
 
                     {/* Stats + Actions */}
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
