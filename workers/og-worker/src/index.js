@@ -324,6 +324,35 @@ export default {
         });
       }
 
+      // TTS MP3 proxy so browser Referer never triggers HTTP 404 on Google translate_tts
+      if (pathname === '/tts' && (request.method === 'GET' || request.method === 'HEAD')) {
+        const langRaw = (url.searchParams.get('tl') || 'te').toLowerCase();
+        const tl = langRaw === 'en' ? 'en' : 'te';
+        const q = (url.searchParams.get('q') || '').trim().slice(0, 200);
+        if (!q) {
+          return new Response('Missing query text', { status: 400 });
+        }
+        const upstreamUrl = `https://translate.googleapis.com/translate_tts?ie=UTF-8&tl=${tl}&client=tw-ob&q=${encodeURIComponent(q)}`;
+        const upstreamRes = await fetch(upstreamUrl, {
+          headers: {
+            'User-Agent': 'Mozilla/5.0',
+          },
+          cf: { cacheTtl: 604800, cacheEverything: true },
+        });
+        if (!upstreamRes.ok) {
+          return new Response('TTS upstream error', { status: 502 });
+        }
+        return new Response(upstreamRes.body, {
+          status: 200,
+          headers: {
+            'Content-Type': 'audio/mpeg',
+            'Cache-Control': 'public, max-age=604800',
+            'Access-Control-Allow-Origin': '*',
+            'Cross-Origin-Resource-Policy': 'cross-origin',
+          },
+        });
+      }
+
       // Serve rendered Notice OG JPEG: /og/notice/:file
       const ogNoticeMatch = pathname.match(/^\/og\/notice\/([^/]+)$/);
       if (ogNoticeMatch && (request.method === 'GET' || request.method === 'HEAD')) {
