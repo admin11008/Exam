@@ -302,10 +302,12 @@ export function ExamRunner({
     }
   }
 
-  function speakTeluguIdentityCheck(name: string, queue = false) {
+  function speakTeluguIdentityCheck(name: string, includeWelcome = true, queue = false) {
     const cleanName = name.trim();
     if (typeof window === 'undefined' || !cleanName) return;
-    const phrase = `${cleanName} గారూ, మీరేనా ఇది?`;
+    const phrase = includeWelcome
+      ? `పరీక్షకు స్వాగతం. ${cleanName} గారూ, ఇది మీరేనా?`
+      : `${cleanName} గారూ, ఇది మీరేనా?`;
     try {
       if (teluguAudioRef.current) {
         teluguAudioRef.current.pause();
@@ -352,37 +354,7 @@ export function ExamRunner({
     if (!soundEnabled) return;
 
     unlockAudio();
-    let teluguTriggered = false;
-    const runTeluguNow = () => {
-      if (teluguTriggered) return;
-      teluguTriggered = true;
-      speakTeluguIdentityCheck(cleanName, false);
-    };
-
-    try {
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        const synth = window.speechSynthesis;
-        if (synth.speaking || synth.pending) synth.cancel();
-        const welcome = new SpeechSynthesisUtterance('Welcome, All the best');
-        welcome.lang = 'en-US';
-        welcome.rate = 1.0;
-        welcome.volume = 1.0;
-        activeUtterancesRef.current.push(welcome);
-        const safetyTimer = window.setTimeout(runTeluguNow, 2100);
-        const finishWelcome = () => {
-          window.clearTimeout(safetyTimer);
-          activeUtterancesRef.current = activeUtterancesRef.current.filter((u) => u !== welcome);
-          window.setTimeout(runTeluguNow, 180);
-        };
-        welcome.onend = finishWelcome;
-        welcome.onerror = finishWelcome;
-        synth.speak(welcome);
-      } else {
-        runTeluguNow();
-      }
-    } catch {
-      runTeluguNow();
-    }
+    speakTeluguIdentityCheck(cleanName, true, false);
   }
 
   function toggleAutoScroll() {
@@ -1801,7 +1773,7 @@ export function ExamRunner({
                         Confirm Your Name
                       </h3>
                       <p className="text-[11px] text-amber-200/80">
-                        {isPracticeMode ? 'Practice Test · మీరేనా ఇది?' : liveToken ? 'Live Link · మీరేనా ఇది?' : 'మీరేనా ఇది? — Double Check'}
+                        {isPracticeMode ? 'Practice Test · పరీక్షకు స్వాగతం' : liveToken ? 'Live Link · పరీక్షకు స్వాగతం' : 'పరీక్షకు స్వాగతం'}
                       </p>
                     </div>
                   </div>
@@ -1810,7 +1782,7 @@ export function ExamRunner({
                     onClick={() => {
                       unlockAudio();
                       setVoiceBlockedHint(false);
-                      speakTeluguIdentityCheck(identityDisplayName, false);
+                      speakTeluguIdentityCheck(identityDisplayName, true, false);
                     }}
                     className="rounded-xl royal-btn-glass p-2 cursor-pointer"
                     title="Replay Telugu voice confirmation"
@@ -1826,16 +1798,19 @@ export function ExamRunner({
                     if (voiceBlockedHint) {
                       unlockAudio();
                       setVoiceBlockedHint(false);
-                      speakTeluguIdentityCheck(identityDisplayName, false);
+                      speakTeluguIdentityCheck(identityDisplayName, true, false);
                     }
                   }}
                 >
                   <div className="space-y-1">
+                    <p className="text-xs font-bold uppercase tracking-wider text-amber-700">
+                      పరీక్షకు స్వాగతం
+                    </p>
                     <p className="text-lg font-extrabold text-slate-900">
                       {identityDisplayName} గారూ,
                     </p>
                     <p className="text-sm font-bold text-indigo-700">
-                      మీరేనా ఇది?
+                      ఇది మీరేనా?
                     </p>
                     {voiceBlockedHint && (
                       <button
@@ -1844,7 +1819,7 @@ export function ExamRunner({
                           e.stopPropagation();
                           unlockAudio();
                           setVoiceBlockedHint(false);
-                          speakTeluguIdentityCheck(identityDisplayName, false);
+                          speakTeluguIdentityCheck(identityDisplayName, true, false);
                         }}
                         className="mt-1 inline-flex items-center gap-1 rounded-full bg-indigo-50 border border-indigo-200 px-3 py-1 text-[11px] font-bold text-indigo-700 hover:bg-indigo-100 cursor-pointer"
                       >
