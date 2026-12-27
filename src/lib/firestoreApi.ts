@@ -171,6 +171,38 @@ function stripUndefined<T extends Record<string, unknown>>(obj: T): T {
   return out as T;
 }
 
+function pickAllowed<T extends Record<string, unknown>>(obj: T, allowed: readonly string[]): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const k of allowed) {
+    if (k in obj && obj[k] !== undefined) out[k] = obj[k];
+  }
+  return out;
+}
+
+const ALLOWED_MANAGEMENT_KEYS = ['id', 'name', 'description', 'joinCode', 'isDefault', 'createdAt'] as const;
+const ALLOWED_PARTICIPANT_KEYS = [
+  'id', 'fullName', 'zion', 'branch', 'memberCode', 'phone', 'email',
+  'hasGoogle', 'managementId', 'userId', 'active', 'approvalStatus',
+  'appliedViaLink', 'createdAt', 'updatedAt',
+] as const;
+const ALLOWED_SUBMISSION_KEYS = [
+  'id', 'examId', 'examTitle', 'examDate', 'participantId', 'participantName',
+  'zion', 'managementId', 'answers', 'score', 'maxScore', 'percentage',
+  'passed', 'correctCount', 'totalQuestions', 'startedAt', 'submittedAt',
+  'durationSeconds', 'clientSubmissionId', 'isPractice',
+] as const;
+const ALLOWED_EXAM_KEYS = [
+  'id', 'title', 'subtitle', 'note', 'startDateTime', 'endDateTime',
+  'resultDateTime', 'defaultPoints', 'timeLimitMinutes', 'passingPercent',
+  'shuffleQuestions', 'shuffleOptions', 'allowRetake', 'scorePolicy',
+  'showResultImmediately', 'status', 'publishAt', 'questions', 'questionCount',
+  'totalPoints', 'submissionCount', 'createdAt', 'updatedAt',
+] as const;
+const ALLOWED_NOTICE_KEYS = [
+  'id', 'title', 'message', 'examDateTime', 'zion',
+  'priority', 'status', 'publishAt', 'active', 'createdAt', 'updatedAt',
+] as const;
+
 function waitForAuthReady(): Promise<FirebaseUser | null> {
   if (firebaseAuth.currentUser) return Promise.resolve(firebaseAuth.currentUser);
   return new Promise((resolve) => {
@@ -1113,15 +1145,24 @@ export const firestoreApi = {
         continue;
       }
       const newSubId = genId('sub');
+      const maxS = Math.max(0, Number(s.maxScore || 0));
+      const clampedScore = Math.max(0, Math.min(maxS, Number(s.score || 0)));
       batch.set(
         doc(firestore, 'submissions', newSubId),
-        stripUndefined({
-          ...s,
-          id: newSubId,
-          participantId: targetPid,
-          participantName: targetUser.fullName,
-          zion: targetUser.zion || s.zion,
-        } as unknown as Record<string, unknown>)
+        pickAllowed(
+          {
+            ...s,
+            id: newSubId,
+            participantId: targetPid,
+            participantName: targetUser.fullName,
+            zion: targetUser.zion || s.zion,
+            managementId: targetUser.managementId || s.managementId || DEFAULT_MANAGEMENT_ID,
+            score: clampedScore,
+            maxScore: maxS,
+            submittedAt: s.submittedAt || new Date().toISOString(),
+          } as unknown as Record<string, unknown>,
+          ALLOWED_SUBMISSION_KEYS
+        )
       );
       copiedCount += 1;
     }
@@ -1237,19 +1278,17 @@ export const firestoreApi = {
 
   createManagement: async (payload: { name: string; description?: string; joinCode?: string }) => {
     const id = genId('mgmt');
-    const mgmt: Management = {
+    const mgmtDoc = {
       id,
       name: payload.name.trim(),
       description: (payload.description || '').trim(),
       joinCode: (payload.joinCode || generateJoinCode(payload.name)).trim().toUpperCase(),
       isDefault: false,
-      memberCount: 0,
-      hostCount: 0,
       createdAt: new Date().toISOString(),
     };
-    await setDoc(doc(firestore, 'managements', id), stripUndefined(mgmt as unknown as Record<string, unknown>));
+    await setDoc(doc(firestore, 'managements', id), pickAllowed(mgmtDoc, ALLOWED_MANAGEMENT_KEYS));
     invalidateCache('managements');
-    return mgmt;
+    return { ...mgmtDoc, memberCount: 0, oldStatusCount: 0, hostCount: 0 } as Management;
   },
 
   updateManagement: async (
@@ -1353,7 +1392,10 @@ export const firestoreApi = {
       approvalStatus: 'approved',
       createdAt: now,
     };
-    await setDoc(doc(firestore, 'participants', participant.id), stripUndefined(participant as unknown as Record<string, unknown>));
+    await setDoc(
+      doc(firestore, 'participants', participant.id),
+      pickAllowed(participant as unknown as Record<string, unknown>, ALLOWED_PARTICIPANT_KEYS)
+    );
     await updateDoc(doc(firestore, 'users', user.id), {
       managementId,
       participantId: participant.id,
@@ -1587,7 +1629,10 @@ export const firestoreApi = {
       approvalStatus: payload.approvalStatus || 'approved',
       createdAt: new Date().toISOString(),
     };
-    await setDoc(doc(firestore, 'participants', id), stripUndefined(participant as unknown as Record<string, unknown>));
+    await setDoc(
+      doc(firestore, 'participants', id),
+      pickAllowed(participant as unknown as Record<string, unknown>, ALLOWED_PARTICIPANT_KEYS)
+    );
     invalidateCache('participants', 'managements');
     return participant;
   },
@@ -1695,7 +1740,7 @@ export const firestoreApi = {
     const snap = await getDoc(doc(firestore, 'participants', id));
     if (!snap.exists()) throw new Error('Participant not found');
     const cur = { id: snap.id, ...(snap.data() as Record<string, unknown>) } as Participant;
-    const clean = stripUndefined({ ...payload } as Record<string, unknown>);
+    const clean = pickAllowed({ ...payload } as Record<string, unknown>, ALLOWED_PARTICIPANT_KEYS);
     delete clean.id;
     await updateDoc(doc(firestore, 'participants', id), clean);
     invalidateCache('participants', 'managements');
@@ -1795,7 +1840,7 @@ export const firestoreApi = {
       createdAt: now,
       updatedAt: now,
     };
-    await setDoc(doc(firestore, 'exams', id), stripUndefined(exam as unknown as Record<string, unknown>));
+    await setDoc(doc(firestore, 'exams', id), pickAllowed(exam as unknown as Record<string, unknown>, ALLOWED_EXAM_KEYS));
     invalidateCache('exams');
     void syncExamOgToWorker(exam);
     return exam;
@@ -1829,7 +1874,7 @@ export const firestoreApi = {
       totalPoints,
       updatedAt: now,
     };
-    await setDoc(doc(firestore, 'exams', id), stripUndefined(updated as unknown as Record<string, unknown>));
+    await setDoc(doc(firestore, 'exams', id), pickAllowed(updated as unknown as Record<string, unknown>, ALLOWED_EXAM_KEYS));
     invalidateCache('exams');
     void syncExamOgToWorker(updated);
     return updated;
@@ -2293,7 +2338,7 @@ export const firestoreApi = {
       createdAt: now,
       updatedAt: now,
     };
-    await setDoc(doc(firestore, 'notices', id), stripUndefined(notice as unknown as Record<string, unknown>));
+    await setDoc(doc(firestore, 'notices', id), pickAllowed(notice as unknown as Record<string, unknown>, ALLOWED_NOTICE_KEYS));
     invalidateCache('notices');
     const isScheduledFuture =
       Boolean(notice.publishAt) && new Date(notice.publishAt!).getTime() > Date.now();
@@ -2341,7 +2386,7 @@ export const firestoreApi = {
       publishAt: payload.publishAt !== undefined ? payload.publishAt.trim() : cur.publishAt,
       updatedAt: now,
     };
-    await setDoc(doc(firestore, 'notices', id), stripUndefined(updated as unknown as Record<string, unknown>));
+    await setDoc(doc(firestore, 'notices', id), pickAllowed(updated as unknown as Record<string, unknown>, ALLOWED_NOTICE_KEYS));
     invalidateCache('notices');
     void syncNoticeOgToWorker(updated);
     return updated;
