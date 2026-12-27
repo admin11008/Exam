@@ -134,7 +134,9 @@ export function ExamRunner({
   });
   const [identityConfirmed, setIdentityConfirmed] = useState(false);
   const [identityModalOpen, setIdentityModalOpen] = useState(false);
+  const [voiceBlockedHint, setVoiceBlockedHint] = useState(false);
   const audioCtxRef = useRef<AudioContext | null>(null);
+  const teluguAudioRef = useRef<HTMLAudioElement | null>(null);
   const autoScrollTimerRef = useRef<number | null>(null);
   const welcomedParticipantRef = useRef<string>('');
   const lastAlertSecondRef = useRef<number | null>(null);
@@ -254,8 +256,8 @@ export function ExamRunner({
     ]);
   }
 
-  function speakTeluguIdentityCheck(name: string, queue = false) {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window) || !name.trim()) return;
+  function speakTeluguSpeechFallback(phrase: string, queue = false) {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     try {
       const synth = window.speechSynthesis;
       const runSpeak = () => {
@@ -268,11 +270,11 @@ export function ExamRunner({
           voices.find((v) => v.lang.toLowerCase().startsWith('te')) ||
           voices.find((v) => v.lang.toLowerCase() === 'en-in') ||
           null;
-        const utter = new SpeechSynthesisUtterance(`${name.trim()} గారూ, ఇది మీరే కదా?`);
+        const utter = new SpeechSynthesisUtterance(phrase);
         utter.lang = teluguVoice?.lang || 'te-IN';
         if (teluguVoice) utter.voice = teluguVoice;
-        utter.rate = 0.94;
-        utter.pitch = 1.02;
+        utter.rate = 0.92;
+        utter.pitch = 1.0;
         utter.volume = 1.0;
         activeUtterancesRef.current.push(utter);
         const cleanup = () => {
@@ -298,20 +300,85 @@ export function ExamRunner({
     }
   }
 
+  function speakTeluguIdentityCheck(name: string, queue = false) {
+    const cleanName = name.trim();
+    if (typeof window === 'undefined' || !cleanName) return;
+    const phrase = `${cleanName} గారూ, మీరేనా ఇది?`;
+    try {
+      if (teluguAudioRef.current) {
+        teluguAudioRef.current.pause();
+        teluguAudioRef.current = null;
+      }
+      const ttsUrl = `https://translate.googleapis.com/translate_tts?ie=UTF-8&tl=te&client=tw-ob&q=${encodeURIComponent(phrase)}`;
+      const audio = new Audio(ttsUrl);
+      audio.referrerPolicy = 'no-referrer';
+      audio.preload = 'auto';
+      audio.volume = 1.0;
+      teluguAudioRef.current = audio;
+      audio.onended = () => {
+        if (teluguAudioRef.current === audio) teluguAudioRef.current = null;
+      };
+      audio.onerror = () => {
+        if (teluguAudioRef.current === audio) teluguAudioRef.current = null;
+        speakTeluguSpeechFallback(phrase, queue);
+      };
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise
+          .then(() => {
+            setVoiceBlockedHint(false);
+          })
+          .catch(() => {
+            setVoiceBlockedHint(true);
+            speakTeluguSpeechFallback(phrase, queue);
+          });
+      }
+    } catch {
+      speakTeluguSpeechFallback(phrase, queue);
+    }
+  }
+
   function triggerWelcomeAndIdentityPrompt(participant: Participant | null) {
     if (!participant || isPracticeMode) return;
     const key = `${examId}:${participant.id}`;
     if (welcomedParticipantRef.current === key) return;
     welcomedParticipantRef.current = key;
     setIdentityConfirmed(false);
+    setVoiceBlockedHint(false);
     setIdentityModalOpen(true);
-    if (soundEnabled) {
-      unlockAudio();
-      speakCountdown('Welcome, All the best');
-      // After welcome, automatically ask in Telugu with the member's name
-      window.setTimeout(() => {
-        speakTeluguIdentityCheck(participant.fullName, true);
-      }, 650);
+    if (!soundEnabled) return;
+
+    unlockAudio();
+    let teluguTriggered = false;
+    const runTeluguNow = () => {
+      if (teluguTriggered) return;
+      teluguTriggered = true;
+      speakTeluguIdentityCheck(participant.fullName, false);
+    };
+
+    try {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        const synth = window.speechSynthesis;
+        if (synth.speaking || synth.pending) synth.cancel();
+        const welcome = new SpeechSynthesisUtterance('Welcome, All the best');
+        welcome.lang = 'en-US';
+        welcome.rate = 1.0;
+        welcome.volume = 1.0;
+        activeUtterancesRef.current.push(welcome);
+        const safetyTimer = window.setTimeout(runTeluguNow, 2100);
+        const finishWelcome = () => {
+          window.clearTimeout(safetyTimer);
+          activeUtterancesRef.current = activeUtterancesRef.current.filter((u) => u !== welcome);
+          window.setTimeout(runTeluguNow, 180);
+        };
+        welcome.onend = finishWelcome;
+        welcome.onerror = finishWelcome;
+        synth.speak(welcome);
+      } else {
+        runTeluguNow();
+      }
+    } catch {
+      runTeluguNow();
     }
   }
 
@@ -645,6 +712,10 @@ export function ExamRunner({
 
   useEffect(() => {
     return () => {
+      if (teluguAudioRef.current) {
+        teluguAudioRef.current.pause();
+        teluguAudioRef.current = null;
+      }
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         window.speechSynthesis.cancel();
       }
@@ -1718,13 +1789,14 @@ export function ExamRunner({
                       <h3 className="font-royal text-base font-bold text-amber-100 leading-tight">
                         Confirm Your Name
                       </h3>
-                      <p className="text-[11px] text-amber-200/80">ఇది మీరే కదా? — Double Check</p>
+                      <p className="text-[11px] text-amber-200/80">మీరేనా ఇది? — Double Check</p>
                     </div>
                   </div>
                   <button
                     type="button"
                     onClick={() => {
                       unlockAudio();
+                      setVoiceBlockedHint(false);
                       speakTeluguIdentityCheck(selectedParticipant.fullName, false);
                     }}
                     className="rounded-xl royal-btn-glass p-2 cursor-pointer"
@@ -1735,14 +1807,38 @@ export function ExamRunner({
                   </button>
                 </div>
 
-                <div className="p-5 space-y-4 text-center">
+                <div
+                  className="p-5 space-y-4 text-center"
+                  onClick={() => {
+                    if (voiceBlockedHint) {
+                      unlockAudio();
+                      setVoiceBlockedHint(false);
+                      speakTeluguIdentityCheck(selectedParticipant.fullName, false);
+                    }
+                  }}
+                >
                   <div className="space-y-1">
                     <p className="text-lg font-extrabold text-slate-900">
                       {selectedParticipant.fullName} గారూ,
                     </p>
                     <p className="text-sm font-bold text-indigo-700">
-                      ఇది మీరే కదా?
+                      మీరేనా ఇది?
                     </p>
+                    {voiceBlockedHint && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          unlockAudio();
+                          setVoiceBlockedHint(false);
+                          speakTeluguIdentityCheck(selectedParticipant.fullName, false);
+                        }}
+                        className="mt-1 inline-flex items-center gap-1 rounded-full bg-indigo-50 border border-indigo-200 px-3 py-1 text-[11px] font-bold text-indigo-700 hover:bg-indigo-100 cursor-pointer"
+                      >
+                        <Volume2 className="h-3 w-3" />
+                        వినడానికి ఇక్కడ Tap చేయండి
+                      </button>
+                    )}
                   </div>
 
                   <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs text-slate-700 space-y-1 text-left">

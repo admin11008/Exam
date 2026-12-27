@@ -894,7 +894,29 @@ export function App() {
     }
   }
 
+  function primeSpeechOnUserGesture() {
+    try {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        const u = new SpeechSynthesisUtterance(' ');
+        u.volume = 0;
+        window.speechSynthesis.speak(u);
+      }
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (AudioCtx) {
+        if (!globalAudioCtxRef.current) globalAudioCtxRef.current = new AudioCtx();
+        if (globalAudioCtxRef.current.state === 'suspended') {
+          void globalAudioCtxRef.current.resume().catch(() => {});
+        }
+      }
+    } catch {
+      // ignore autoplay priming errors
+    }
+  }
+
   function handleTakeExam(exam: Exam) {
+    primeSpeechOnUserGesture();
     setBuildingExam(null);
     setViewingNoticeId(null);
     setRunningExamPractice(false);
