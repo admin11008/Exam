@@ -1,4 +1,4 @@
-const CACHE_NAME = 'exam-app-shell-v22';
+const CACHE_NAME = 'exam-app-shell-v23';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());

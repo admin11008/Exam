@@ -57,6 +57,7 @@ import { SettingsView } from './components/SettingsView';
 import { PushHeaderButton, PushPermissionBanner } from './components/PushPermissionBanner';
 import { UserAuthModal } from './components/UserAuthModal';
 import { WelcomeLiveModal } from './components/WelcomeLiveModal';
+import { CinematicIntro } from './components/CinematicIntro';
 import { ZionBadge } from './components/Badge';
 
 type ActiveTab = 'notices' | 'exams' | 'scoreboard' | 'participants' | 'managements' | 'settings';
@@ -128,6 +129,20 @@ export function App() {
   });
   const myVotesRef = useRef<UserVoteMap>(myVotes);
   const [welcomePopupOpen, setWelcomePopupOpen] = useState(false);
+  const [showIntro, setShowIntro] = useState<boolean>(() => {
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      if (sp.get('exam') || sp.get('notice') || sp.get('apply')) return false;
+      if (sessionStorage.getItem('exam_intro_seen') === '1') return false;
+      sessionStorage.setItem('exam_intro_seen', '1');
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  const handleIntroFinish = useCallback(() => {
+    setShowIntro(false);
+  }, []);
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     try {
       return localStorage.getItem('exam_theme') === 'dark';
@@ -1065,6 +1080,9 @@ export function App() {
   if (showFullPageAuthGate) {
     return (
       <>
+        {showIntro && (
+          <CinematicIntro title={settings.organizationName} onFinish={handleIntroFinish} />
+        )}
         <UserAuthModal
           open={true}
           fullPage={true}
@@ -1164,6 +1182,9 @@ export function App() {
 
   return (
     <div className="min-h-screen flex flex-col royal-canvas text-slate-900">
+      {showIntro && (
+        <CinematicIntro title={settings.organizationName} onFinish={handleIntroFinish} />
+      )}
       {/* Top Navbar — Royal Imperial Navy & Burnished Gold */}
       <header className="sticky top-0 z-30 royal-header">
         <div className="w-full lg:max-w-[1680px] mx-auto px-3 sm:px-5 lg:px-6 xl:px-8 h-16 flex items-center justify-between gap-2 sm:gap-4">
@@ -2010,7 +2031,8 @@ export function App() {
         )}
 
       {/* Welcome Today & Upcoming Popup on App Open */}
-      {welcomePopupOpen &&
+      {!showIntro &&
+        welcomePopupOpen &&
         !loading &&
         !runningExamId &&
         !viewingNoticeId &&
