@@ -133,11 +133,9 @@ export function App() {
     try {
       const sp = new URLSearchParams(window.location.search);
       if (sp.get('exam') || sp.get('notice') || sp.get('apply')) return false;
-      if (sessionStorage.getItem('exam_intro_seen') === '1') return false;
-      sessionStorage.setItem('exam_intro_seen', '1');
       return true;
     } catch {
-      return false;
+      return true;
     }
   });
   const handleIntroFinish = useCallback(() => {
