@@ -41,6 +41,7 @@ interface ExamRunnerProps {
   fallbackUserName?: string | null;
   completedExamIdsInSession?: string[];
   onContinueNextExam?: (nextExam: Exam, completedExamId: string, participantId: string) => void;
+  onExamSubmitted?: (examId: string, participantId: string) => void;
   onBack: () => void;
   onViewScoreboard: () => void;
   onSwitchAccountLogout?: () => void;
@@ -95,6 +96,7 @@ export function ExamRunner({
   fallbackUserName = null,
   completedExamIdsInSession = [],
   onContinueNextExam,
+  onExamSubmitted,
   onBack,
   onViewScoreboard,
   onSwitchAccountLogout,
@@ -1150,6 +1152,10 @@ export function ExamRunner({
         // ignore storage cleanup error
       }
       setResult(res);
+      if (!res.isPractice && selectedParticipantId) {
+        setParticipantSubmittedIds((prev) => (prev.includes(exam.id) ? prev : [...prev, exam.id]));
+        onExamSubmitted?.(exam.id, selectedParticipantId);
+      }
       if (soundEnabled) {
         // When auto-submitted on Time Up, let the Time up chime & voice finish cleanly before queuing Submitted
         playSubmitChime(auto ? 0.55 : 0);
@@ -1170,7 +1176,19 @@ export function ExamRunner({
         }
       }
     } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : 'Submission failed');
+      const msg = err instanceof Error ? err.message : 'Submission failed';
+      setSubmitError(msg);
+      if (!isPracticeMode && selectedParticipantId && /already completed/i.test(msg)) {
+        api
+          .getParticipantExamStatus(exam.id, selectedParticipantId)
+          .then((st) => {
+            if (st.hasSubmitted && st.latest) {
+              setAlreadySubmitted(st.latest);
+              onExamSubmitted?.(exam.id, selectedParticipantId);
+            }
+          })
+          .catch(() => {});
+      }
     } finally {
       setSubmitting(false);
     }
@@ -1701,7 +1719,43 @@ export function ExamRunner({
         </div>
       )}
 
-      {isBlockedByWindow ? (
+      {alreadySubmitted && !isPracticeMode ? (
+        <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-6 sm:p-8 text-center space-y-4">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-700">
+            <CheckCircle2 className="h-8 w-8" />
+          </div>
+          <div className="space-y-1">
+            <h2 className="text-xl font-extrabold text-emerald-950">Exam Already Completed</h2>
+            <p className="text-sm text-emerald-900">
+              <strong>{selectedParticipant?.fullName}</strong> has already submitted this exam on{' '}
+              {formatDateTime(alreadySubmitted.submittedAt)}.
+            </p>
+            <p className="text-xs text-emerald-800">
+              Recorded Score:{' '}
+              <strong className="font-mono-num">
+                {alreadySubmitted.score} / {alreadySubmitted.maxScore} ({alreadySubmitted.percentage}%)
+              </strong>
+              . Each member can attend this exam only once.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+            <button
+              type="button"
+              onClick={onBack}
+              className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              Back to Exams
+            </button>
+            <button
+              type="button"
+              onClick={onViewScoreboard}
+              className="rounded-xl bg-emerald-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 cursor-pointer"
+            >
+              View Scoreboard
+            </button>
+          </div>
+        </div>
+      ) : isBlockedByWindow ? (
         <div className="rounded-2xl border border-amber-200 bg-amber-50 p-6 text-center space-y-3">
           <ShieldAlert className="h-8 w-8 text-amber-600 mx-auto" />
           <div className="text-sm font-bold text-amber-950">

@@ -1955,9 +1955,25 @@ export const firestoreApi = {
     const exam = { id: examSnap.id, ...(examSnap.data() as Record<string, unknown>) } as Exam;
     const part = { id: partSnap.id, ...(partSnap.data() as Record<string, unknown>) } as Participant;
 
+    const id = payload.clientSubmissionId ? `sub-${payload.clientSubmissionId}` : genId('sub');
+
+    // Server-equivalent duplicate guard: block re-submission when already completed
+    // (allows exact same idempotent clientSubmissionId retry or exams with allowRetake enabled without liveToken)
+    if (!exam.allowRetake || Boolean(payload.liveToken)) {
+      const existingSnap = await getDocs(
+        query(collection(firestore, 'submissions'), where('participantId', '==', part.id))
+      );
+      const alreadyExists = existingSnap.docs.some((d) => {
+        const data = d.data() as Submission;
+        return !data.deleted && data.examId === examId && d.id !== id;
+      });
+      if (alreadyExists) {
+        throw new Error('You have already completed this exam. Multiple attempts are not allowed.');
+      }
+    }
+
     const graded = gradeExam(exam, payload.answers || {});
     const submittedAt = new Date().toISOString();
-    const id = payload.clientSubmissionId ? `sub-${payload.clientSubmissionId}` : genId('sub');
     const sub: Submission & { managementId?: string; clientSubmissionId?: string } = {
       id,
       examId,

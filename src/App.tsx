@@ -197,8 +197,27 @@ export function App() {
   const [runningExamPractice, setRunningExamPractice] = useState<boolean>(false);
   const [runningExamLiveToken, setRunningExamLiveToken] = useState<string | null>(null);
   const [runnerParticipantId, setRunnerParticipantId] = useState<string | null>(null);
+  const COMPLETED_CACHE_KEY = 'exam_completed_ids_by_user';
+
   const [completedSessionExamIds, setCompletedSessionExamIds] = useState<string[]>([]);
   const [userSubmittedExamIds, setUserSubmittedExamIds] = useState<string[]>([]);
+
+  const memberParticipantIds = useMemo(() => {
+    if (isAdmin || !currentUser) return [] as string[];
+    const ids = new Set<string>();
+    if (currentUser.participantId && currentUser.participantId.trim()) {
+      ids.add(currentUser.participantId.trim());
+    }
+    const uid = (currentUser.id || '').trim();
+    const emailLower = (currentUser.email || '').trim().toLowerCase();
+    for (const p of participants) {
+      if (uid && p.userId && p.userId.trim() === uid) ids.add(p.id);
+      else if (emailLower && p.email && p.email.trim().toLowerCase() === emailLower && p.userId) {
+        ids.add(p.id);
+      }
+    }
+    return Array.from(ids);
+  }, [isAdmin, currentUser, participants]);
 
   const completedExamIds = useMemo(() => {
     const set = new Set<string>(completedSessionExamIds);
@@ -206,26 +225,63 @@ export function App() {
     return set;
   }, [completedSessionExamIds, userSubmittedExamIds]);
 
-  const refreshUserCompletedExams = useCallback(async (participantId?: string) => {
-    if (!participantId) {
-      setUserSubmittedExamIds([]);
-      return;
-    }
+  const saveCompletedCache = useCallback((cacheKey: string, examIds: string[]) => {
     try {
-      const subs = await api.getSubmissions({ participantId });
-      setUserSubmittedExamIds(Array.from(new Set(subs.map((s) => s.examId))));
+      const raw = localStorage.getItem(COMPLETED_CACHE_KEY);
+      const map = raw ? (JSON.parse(raw) as Record<string, string[]>) : {};
+      map[cacheKey] = examIds;
+      localStorage.setItem(COMPLETED_CACHE_KEY, JSON.stringify(map));
     } catch {
-      // ignore transient error
+      // ignore storage errors
     }
   }, []);
 
+  const readCompletedCache = useCallback((cacheKey: string): string[] => {
+    try {
+      const raw = localStorage.getItem(COMPLETED_CACHE_KEY);
+      if (!raw) return [];
+      const map = JSON.parse(raw) as Record<string, string[]>;
+      return Array.isArray(map[cacheKey]) ? map[cacheKey] : [];
+    } catch {
+      return [];
+    }
+  }, []);
+
+  const refreshUserCompletedExams = useCallback(
+    async (explicitIds?: string[]) => {
+      const targetIds = explicitIds && explicitIds.length > 0 ? explicitIds : memberParticipantIds;
+      if (isAdmin || targetIds.length === 0) {
+        if (targetIds.length === 0) setUserSubmittedExamIds([]);
+        return;
+      }
+      const cacheKey = targetIds.slice().sort().join('|');
+      try {
+        const results = await Promise.all(
+          targetIds.map((pid) => api.getSubmissions({ participantId: pid }))
+        );
+        const merged = Array.from(new Set(results.flat().map((s) => s.examId)));
+        setUserSubmittedExamIds(merged);
+        saveCompletedCache(cacheKey, merged);
+      } catch {
+        // Keep current list on transient network error (never flash Take Exam back!)
+      }
+    },
+    [isAdmin, memberParticipantIds, saveCompletedCache]
+  );
+
+  // Optimistic instant hydrate from local cache so refresh never flashes "Take Exam"
   useEffect(() => {
-    if (isAdmin || !currentUser?.participantId) {
+    if (isAdmin || memberParticipantIds.length === 0) {
       setUserSubmittedExamIds([]);
       return;
     }
-    void refreshUserCompletedExams(currentUser.participantId);
-  }, [isAdmin, currentUser?.participantId, exams.length, refreshUserCompletedExams]);
+    const cacheKey = memberParticipantIds.slice().sort().join('|');
+    const cached = readCompletedCache(cacheKey);
+    if (cached.length > 0) {
+      setUserSubmittedExamIds((prev) => Array.from(new Set([...prev, ...cached])));
+    }
+    void refreshUserCompletedExams(memberParticipantIds);
+  }, [isAdmin, memberParticipantIds, exams.length, liveRevision, readCompletedCache, refreshUserCompletedExams]);
 
   // Admin pending member approval popup
   const [approvalModalOpen, setApprovalModalOpen] = useState(false);
@@ -1542,8 +1598,24 @@ export function App() {
             preselectedParticipantId={runnerParticipantId || currentUser?.participantId || null}
             fallbackUserName={currentUser?.fullName || (isAdmin ? 'Admin' : null)}
             completedExamIdsInSession={completedSessionExamIds}
+            onExamSubmitted={(submittedExamId, participantId) => {
+              setCompletedSessionExamIds((prev) =>
+                prev.includes(submittedExamId) ? prev : [...prev, submittedExamId]
+              );
+              setUserSubmittedExamIds((prev) => {
+                const next = prev.includes(submittedExamId) ? prev : [...prev, submittedExamId];
+                const ids = Array.from(new Set([...memberParticipantIds, participantId].filter(Boolean)));
+                if (ids.length > 0) {
+                  saveCompletedCache(ids.slice().sort().join('|'), next);
+                }
+                return next;
+              });
+            }}
             onContinueNextExam={(nextExam, completedExamId, participantId) => {
               setCompletedSessionExamIds((prev) =>
+                prev.includes(completedExamId) ? prev : [...prev, completedExamId]
+              );
+              setUserSubmittedExamIds((prev) =>
                 prev.includes(completedExamId) ? prev : [...prev, completedExamId]
               );
               setRunnerParticipantId(participantId || null);
@@ -1554,33 +1626,50 @@ export function App() {
               }
               setRunningExamId(nextExam.id);
               void loadAll();
+              void refreshUserCompletedExams();
             }}
             onBack={async () => {
+              const lastPid = runnerParticipantId;
               setRunningExamId(null);
               setRunningExamPractice(false);
               setRunningExamLiveToken(null);
               setRunnerParticipantId(null);
-              setCompletedSessionExamIds([]);
               if (window.location.search.includes('exam=')) {
                 window.history.replaceState({}, '', '/');
               }
-              await loadAll();
+              await Promise.all([
+                loadAll(),
+                refreshUserCompletedExams(
+                  lastPid && !memberParticipantIds.includes(lastPid)
+                    ? [...memberParticipantIds, lastPid]
+                    : undefined
+                ),
+              ]);
             }}
             onViewScoreboard={async () => {
+              const lastPid = runnerParticipantId;
               setRunningExamId(null);
               setRunningExamPractice(false);
               setRunningExamLiveToken(null);
               setRunnerParticipantId(null);
-              setCompletedSessionExamIds([]);
               if (window.location.search.includes('exam=')) {
                 window.history.replaceState({}, '', '/');
               }
-              await loadAll();
+              await Promise.all([
+                loadAll(),
+                refreshUserCompletedExams(
+                  lastPid && !memberParticipantIds.includes(lastPid)
+                    ? [...memberParticipantIds, lastPid]
+                    : undefined
+                ),
+              ]);
               setTab('scoreboard');
             }}
             onSwitchAccountLogout={() => {
               api.userLogout();
               setCurrentUser(null);
+              setUserSubmittedExamIds([]);
+              setCompletedSessionExamIds([]);
               if (hasAdminSession) {
                 handleAdminLogout();
               }
@@ -1588,7 +1677,6 @@ export function App() {
               setRunningExamPractice(false);
               setRunningExamLiveToken(null);
               setRunnerParticipantId(null);
-              setCompletedSessionExamIds([]);
               if (window.location.search) {
                 window.history.replaceState({}, '', '/');
               }
