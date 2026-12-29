@@ -11,6 +11,34 @@ import {
 
 const DISMISS_KEY = 'exam_push_banner_dismissed';
 
+function isDesktopDevice(): boolean {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  const isMobileUa = /Android|iPhone|iPad|iPod|Mobile|Opera Mini|IEMobile/i.test(ua);
+  const isIpadOs = navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+  return !isMobileUa && !isIpadOs;
+}
+
+function isDismissedOnPc(): boolean {
+  try {
+    return (
+      localStorage.getItem(DISMISS_KEY) === '1' ||
+      sessionStorage.getItem(DISMISS_KEY) === '1'
+    );
+  } catch {
+    return false;
+  }
+}
+
+function markDismissedOnPc() {
+  try {
+    sessionStorage.setItem(DISMISS_KEY, '1');
+    localStorage.setItem(DISMISS_KEY, '1');
+  } catch {
+    // ignore storage errors
+  }
+}
+
 interface PushHeaderButtonProps {
   zion?: string;
 }
@@ -128,8 +156,10 @@ export function PushPermissionBanner({ zion }: PushPermissionBannerProps) {
     if (!isPushSupported()) return;
     let cancelled = false;
     let rePromptTimer: number | null = null;
+    const isPc = isDesktopDevice();
+    let shownOnPcThisMount = false;
 
-    const checkAndShow = async () => {
+    const checkAndShow = async (isInitialCheck = false) => {
       const p = getNotificationPermission();
       if (cancelled) return;
       setPermState(p);
@@ -144,15 +174,24 @@ export function PushPermissionBanner({ zion }: PushPermissionBannerProps) {
           return;
         }
       }
+
+      if (isPc) {
+        if (!isInitialCheck || shownOnPcThisMount || isDismissedOnPc()) {
+          return;
+        }
+        shownOnPcThisMount = true;
+      }
+
       // Show immediately whenever notifications are not yet enabled & subscribed
       setVisible(true);
     };
 
-    void checkAndShow();
+    void checkAndShow(true);
 
     const onVisibility = () => {
+      if (isPc) return;
       if (document.visibilityState === 'visible') {
-        void checkAndShow();
+        void checkAndShow(false);
       }
     };
     const onPushChanged = () => {
@@ -164,12 +203,14 @@ export function PushPermissionBanner({ zion }: PushPermissionBannerProps) {
       })();
     };
 
-    // Re-prompt every 45 seconds if the user dismissed without turning notifications ON
-    rePromptTimer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        void checkAndShow();
-      }
-    }, 45000);
+    // On mobile, re-prompt every 45 seconds if the user dismissed without turning notifications ON
+    if (!isPc) {
+      rePromptTimer = window.setInterval(() => {
+        if (document.visibilityState === 'visible') {
+          void checkAndShow(false);
+        }
+      }, 45000);
+    }
 
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('focus', onVisibility);
@@ -187,6 +228,9 @@ export function PushPermissionBanner({ zion }: PushPermissionBannerProps) {
   if (!visible) return null;
 
   const dismissTemporarily = () => {
+    if (isDesktopDevice()) {
+      markDismissedOnPc();
+    }
     setVisible(false);
   };
 
