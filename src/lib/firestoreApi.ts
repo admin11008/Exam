@@ -530,6 +530,7 @@ function gradeExam(exam: Exam, answers: Record<string, string[]>) {
       selectedOptionIds: selected,
       correctOptionIds: correctIds,
       isCorrect,
+      questionType: q.type,
       explanation: q.explanation || '',
       options: q.options.map((o) => ({ id: o.id, text: o.text, isCorrect: Boolean(o.isCorrect) })),
     });
@@ -2141,6 +2142,61 @@ export const firestoreApi = {
       examTitle: exam.title,
       details: locked ? [] : graded.details,
       resultsLocked: locked,
+      ...(exam.resultDateTime ? { resultDateTime: exam.resultDateTime } : {}),
+    };
+  },
+
+  updateSubmissionAnswers: async (
+    id: string,
+    answers: Record<string, string[]>
+  ): Promise<SubmissionWithDetails> => {
+    const subRef = doc(firestore, 'submissions', id);
+    const snap = await getDoc(subRef);
+    if (!snap.exists()) throw new Error('Submission not found');
+    const sub = { id: snap.id, ...(snap.data() as Record<string, unknown>) } as Submission;
+    const examSnap = await getDoc(doc(firestore, 'exams', sub.examId));
+    if (!examSnap.exists()) throw new Error('Exam not found for this submission');
+    const exam = { id: examSnap.id, ...(examSnap.data() as Record<string, unknown>) } as Exam;
+
+    const cleanAnswers: Record<string, string[]> = {};
+    for (const q of exam.questions || []) {
+      const validIds = new Set((q.options || []).map((o) => o.id));
+      const picked = Array.isArray(answers[q.id])
+        ? answers[q.id].filter((optId) => validIds.has(optId))
+        : [];
+      if (picked.length > 0) cleanAnswers[q.id] = Array.from(new Set(picked));
+    }
+
+    const graded = gradeExam(exam, cleanAnswers);
+    const updatedFields = pickAllowed(
+      {
+        ...sub,
+        answers: cleanAnswers,
+        score: graded.score,
+        maxScore: graded.maxScore,
+        percentage: graded.percentage,
+        passed: graded.passed,
+        correctCount: graded.correctCount,
+        totalQuestions: graded.totalQuestions,
+      } as unknown as Record<string, unknown>,
+      ALLOWED_SUBMISSION_KEYS
+    );
+
+    await updateDoc(subRef, updatedFields);
+    invalidateCache('submissions', 'exams', 'participants');
+
+    return {
+      ...sub,
+      answers: cleanAnswers,
+      score: graded.score,
+      maxScore: graded.maxScore,
+      percentage: graded.percentage,
+      passed: graded.passed,
+      correctCount: graded.correctCount,
+      totalQuestions: graded.totalQuestions,
+      examTitle: exam.title,
+      details: graded.details,
+      resultsLocked: false,
       ...(exam.resultDateTime ? { resultDateTime: exam.resultDateTime } : {}),
     };
   },

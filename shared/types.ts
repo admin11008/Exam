@@ -183,6 +183,7 @@ export interface SubmissionAnswerDetail {
   selectedOptionIds: string[];
   correctOptionIds: string[];
   isCorrect: boolean;
+  questionType?: 'single' | 'multiple' | 'boolean';
   explanation?: string;
   options: { id: string; text: string; isCorrect: boolean }[];
 }

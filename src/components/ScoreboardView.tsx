@@ -7,11 +7,13 @@ import {
   ChevronDown,
   ChevronUp,
   Download,
+  Edit3,
   FileSpreadsheet,
   Filter,
   LayoutGrid,
   List,
   RotateCcw,
+  Save,
   Search,
   Table2,
   Trash2,
@@ -146,6 +148,13 @@ export function ScoreboardView({
   const [inspectingSubmission, setInspectingSubmission] = useState<SubmissionWithDetails | null>(null);
   const [inspectLoading, setInspectLoading] = useState(false);
 
+  // Admin edit submission answers state
+  const [editingAnswers, setEditingAnswers] = useState(false);
+  const [editedAnswers, setEditedAnswers] = useState<Record<string, string[]>>({});
+  const [savingAnswers, setSavingAnswers] = useState(false);
+  const [editError, setEditError] = useState('');
+  const [editSavedMsg, setEditSavedMsg] = useState('');
+
   // Deleted submissions bin (admin trash)
   const [showDeletedBin, setShowDeletedBin] = useState(false);
   const [deletedSubs, setDeletedSubs] = useState<Submission[]>([]);
@@ -258,6 +267,10 @@ export function ScoreboardView({
 
   async function openCellDetail(submissionId: string) {
     setInspectLoading(true);
+    setEditingAnswers(false);
+    setEditedAnswers({});
+    setEditError('');
+    setEditSavedMsg('');
     try {
       const detail = await api.getSubmissionDetails(submissionId);
       setInspectingSubmission(detail);
@@ -265,6 +278,79 @@ export function ScoreboardView({
       window.alert(err instanceof Error ? err.message : 'Unable to open submission details yet.');
     } finally {
       setInspectLoading(false);
+    }
+  }
+
+  function startEditingAnswers() {
+    if (!inspectingSubmission) return;
+    const init: Record<string, string[]> = {};
+    for (const d of inspectingSubmission.details) {
+      init[d.questionId] = [...d.selectedOptionIds];
+    }
+    setEditedAnswers(init);
+    setEditError('');
+    setEditSavedMsg('');
+    setEditingAnswers(true);
+  }
+
+  function toggleEditedOption(questionId: string, optionId: string, isMultiple: boolean) {
+    setEditedAnswers((prev) => {
+      const cur = prev[questionId] || [];
+      if (isMultiple) {
+        return {
+          ...prev,
+          [questionId]: cur.includes(optionId) ? cur.filter((id) => id !== optionId) : [...cur, optionId],
+        };
+      }
+      return {
+        ...prev,
+        [questionId]: cur.length === 1 && cur[0] === optionId ? [] : [optionId],
+      };
+    });
+  }
+
+  const liveEditPreview = useMemo(() => {
+    if (!inspectingSubmission || !editingAnswers) return null;
+    let score = 0;
+    let maxScore = 0;
+    let correctCount = 0;
+    const perQ: Record<string, { isCorrect: boolean; pointsEarned: number; selected: string[]; changed: boolean }> = {};
+    for (const d of inspectingSubmission.details) {
+      maxScore += d.maxPoints;
+      const sel = editedAnswers[d.questionId] || [];
+      const selSet = new Set(sel);
+      const corrSet = new Set(d.correctOptionIds);
+      const isCorrect =
+        corrSet.size > 0 && selSet.size === corrSet.size && Array.from(corrSet).every((id) => selSet.has(id));
+      const pointsEarned = isCorrect ? d.maxPoints : 0;
+      if (isCorrect) {
+        score += d.maxPoints;
+        correctCount += 1;
+      }
+      const origSet = new Set(d.selectedOptionIds);
+      const changed =
+        selSet.size !== origSet.size || Array.from(selSet).some((id) => !origSet.has(id));
+      perQ[d.questionId] = { isCorrect, pointsEarned, selected: sel, changed };
+    }
+    const percentage = maxScore > 0 ? Math.round((score / maxScore) * 100) : 0;
+    return { score, maxScore, percentage, correctCount, perQ };
+  }, [inspectingSubmission, editingAnswers, editedAnswers]);
+
+  async function handleSaveEditedAnswers() {
+    if (!inspectingSubmission) return;
+    setSavingAnswers(true);
+    setEditError('');
+    setEditSavedMsg('');
+    try {
+      const updated = await api.updateSubmissionAnswers(inspectingSubmission.id, editedAnswers);
+      setInspectingSubmission(updated);
+      setEditingAnswers(false);
+      setEditSavedMsg(`Updated! New Score: ${updated.score}/${updated.maxScore} (${updated.percentage}%)`);
+      await fetchMatrix(true);
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : 'Failed to save edited answers');
+    } finally {
+      setSavingAnswers(false);
     }
   }
 
@@ -1303,7 +1389,12 @@ export function ScoreboardView({
                   </div>
                   <button
                     type="button"
-                    onClick={() => setInspectingSubmission(null)}
+                    onClick={() => {
+                      setEditingAnswers(false);
+                      setEditError('');
+                      setEditSavedMsg('');
+                      setInspectingSubmission(null);
+                    }}
                     className="rounded-lg p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700 cursor-pointer"
                   >
                     <X className="h-5 w-5" />
@@ -1311,101 +1402,228 @@ export function ScoreboardView({
                 </div>
 
                 <div className="p-6 overflow-y-auto space-y-4">
+                  {editError && (
+                    <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700">
+                      {editError}
+                    </div>
+                  )}
+                  {editSavedMsg && (
+                    <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-800">
+                      {editSavedMsg}
+                    </div>
+                  )}
+                  {editingAnswers && (
+                    <div className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-medium text-amber-950">
+                      <strong>Edit Answers Mode:</strong> Click any option below to change the member&apos;s answer. Score &amp; Rank recalculate automatically when you click <strong>Save Changes</strong>.
+                    </div>
+                  )}
+
                   <div className="grid grid-cols-3 gap-3 text-center">
                     <div className="rounded-xl bg-indigo-50 p-3 border border-indigo-100">
-                      <div className="text-[11px] font-medium text-indigo-700">Score</div>
+                      <div className="text-[11px] font-medium text-indigo-700">
+                        {editingAnswers ? 'New Score' : 'Score'}
+                      </div>
                       <div className="text-xl font-extrabold text-indigo-950 font-mono-num">
-                        {inspectingSubmission.score}/{inspectingSubmission.maxScore}
+                        {liveEditPreview ? liveEditPreview.score : inspectingSubmission.score}/
+                        {liveEditPreview ? liveEditPreview.maxScore : inspectingSubmission.maxScore}
                       </div>
                     </div>
                     <div className="rounded-xl bg-slate-50 p-3 border border-slate-200">
                       <div className="text-[11px] font-medium text-slate-600">Percentage</div>
                       <div className="text-xl font-extrabold text-slate-900 font-mono-num">
-                        {inspectingSubmission.percentage}%
+                        {liveEditPreview ? liveEditPreview.percentage : inspectingSubmission.percentage}%
                       </div>
                     </div>
                     <div className="rounded-xl bg-slate-50 p-3 border border-slate-200">
                       <div className="text-[11px] font-medium text-slate-600">Correct</div>
                       <div className="text-xl font-extrabold text-slate-900 font-mono-num">
-                        {inspectingSubmission.correctCount}/{inspectingSubmission.totalQuestions}
+                        {liveEditPreview ? liveEditPreview.correctCount : inspectingSubmission.correctCount}/
+                        {inspectingSubmission.totalQuestions}
                       </div>
                     </div>
                   </div>
 
                   <div className="space-y-3">
-                    {inspectingSubmission.details.map((d, idx) => (
-                      <div key={d.questionId} className="rounded-xl border border-slate-200 p-4 space-y-2">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-start gap-2 text-sm font-semibold text-slate-900 flex-1 min-w-0">
-                            {d.isCorrect ? (
-                              <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
-                            ) : (
-                              <XCircle className="h-4 w-4 text-red-500 shrink-0 mt-0.5" />
-                            )}
-                            <div className="min-w-0 flex-1">
-                              <span className="mr-1.5">Q{idx + 1}.</span>
-                              <RichContent html={d.questionText} className="inline-block align-top w-full" />
-                            </div>
-                          </div>
-                          <span className="shrink-0 font-mono-num text-xs font-bold text-slate-700">
-                            +{d.pointsEarned}/{d.maxPoints}
-                          </span>
-                        </div>
-                        <div className="space-y-1 pl-6">
-                          {d.options.map((opt) => {
-                            const sel = d.selectedOptionIds.includes(opt.id);
-                            return (
-                              <div
-                                key={opt.id}
-                                className={`rounded px-2.5 py-1 text-xs flex items-center justify-between ${
-                                  opt.isCorrect
-                                    ? 'bg-emerald-50 text-emerald-900 font-medium'
-                                    : sel
-                                    ? 'bg-red-50 text-red-700'
-                                    : 'text-slate-600'
-                                }`}
-                              >
-                                <span>{opt.text}</span>
-                                <span className="text-[10px] font-semibold">
-                                  {sel && opt.isCorrect ? 'Selected ✓' : opt.isCorrect ? 'Correct' : sel ? 'Selected ✗' : ''}
-                                </span>
+                    {inspectingSubmission.details.map((d, idx) => {
+                      const qPreview = liveEditPreview?.perQ[d.questionId];
+                      const shownCorrect = qPreview ? qPreview.isCorrect : d.isCorrect;
+                      const shownEarned = qPreview ? qPreview.pointsEarned : d.pointsEarned;
+                      const shownSelected = qPreview ? qPreview.selected : d.selectedOptionIds;
+                      const isMultiple = d.questionType === 'multiple' || d.correctOptionIds.length > 1;
+                      return (
+                        <div
+                          key={d.questionId}
+                          className={`rounded-xl border p-4 space-y-2 ${
+                            qPreview?.changed ? 'border-amber-400 ring-1 ring-amber-200' : 'border-slate-200'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-start gap-2 text-sm font-semibold text-slate-900 flex-1 min-w-0">
+                              {shownCorrect ? (
+                                <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
+                              ) : (
+                                <XCircle className="h-4 w-4 text-red-500 shrink-0 mt-0.5" />
+                              )}
+                              <div className="min-w-0 flex-1">
+                                <span className="mr-1.5">Q{idx + 1}.</span>
+                                <RichContent html={d.questionText} className="inline-block align-top w-full" />
+                                {editingAnswers && (
+                                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                                    {isMultiple && (
+                                      <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700">
+                                        Multiple choice
+                                      </span>
+                                    )}
+                                    {qPreview?.changed && (
+                                      <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                                        Changed
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
                               </div>
-                            );
-                          })}
+                            </div>
+                            <span className="shrink-0 font-mono-num text-xs font-bold text-slate-700">
+                              +{shownEarned}/{d.maxPoints}
+                            </span>
+                          </div>
+                          <div className="space-y-1 pl-6">
+                            {d.options.map((opt) => {
+                              const sel = shownSelected.includes(opt.id);
+                              const rowCls = opt.isCorrect
+                                ? sel
+                                  ? 'bg-emerald-100 border-emerald-400 text-emerald-950 font-semibold'
+                                  : 'bg-emerald-50 border-emerald-200 text-emerald-900 font-medium'
+                                : sel
+                                  ? 'bg-red-50 border-red-300 text-red-700 font-medium'
+                                  : 'bg-white border-transparent text-slate-600';
+
+                              if (editingAnswers) {
+                                return (
+                                  <button
+                                    key={opt.id}
+                                    type="button"
+                                    onClick={() => toggleEditedOption(d.questionId, opt.id, isMultiple)}
+                                    className={`w-full text-left rounded-lg border px-2.5 py-1.5 text-xs flex items-center justify-between gap-2 transition cursor-pointer hover:ring-2 hover:ring-indigo-300 ${
+                                      sel ? 'ring-1 ring-indigo-500' : ''
+                                    } ${rowCls}`}
+                                  >
+                                    <span className="flex items-center gap-2 min-w-0">
+                                      <span
+                                        className={`inline-flex h-4 w-4 shrink-0 items-center justify-center border text-[10px] font-bold ${
+                                          isMultiple ? 'rounded' : 'rounded-full'
+                                        } ${
+                                          sel
+                                            ? 'border-indigo-600 bg-indigo-600 text-white'
+                                            : 'border-slate-300 bg-white text-transparent'
+                                        }`}
+                                      >
+                                        ✓
+                                      </span>
+                                      <span className="leading-snug">{opt.text}</span>
+                                    </span>
+                                    <span className="text-[10px] font-semibold shrink-0">
+                                      {sel && opt.isCorrect
+                                        ? 'Selected ✓'
+                                        : opt.isCorrect
+                                          ? 'Correct'
+                                          : sel
+                                            ? 'Selected ✗'
+                                            : ''}
+                                    </span>
+                                  </button>
+                                );
+                              }
+
+                              return (
+                                <div
+                                  key={opt.id}
+                                  className={`rounded border px-2.5 py-1 text-xs flex items-center justify-between ${rowCls}`}
+                                >
+                                  <span>{opt.text}</span>
+                                  <span className="text-[10px] font-semibold">
+                                    {sel && opt.isCorrect ? 'Selected ✓' : opt.isCorrect ? 'Correct' : sel ? 'Selected ✗' : ''}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
 
-                <div className="border-t border-slate-200 px-6 py-3 bg-slate-50 flex items-center justify-between">
-                  {isAdmin ? (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setConfirmDeleteSub({
-                          sub: {
-                            id: inspectingSubmission.id,
-                            label: `${inspectingSubmission.participantName} — ${inspectingSubmission.examTitle || 'Exam'} (${inspectingSubmission.score}/${inspectingSubmission.maxScore})`,
-                          },
-                          permanent: false,
-                        })
-                      }
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50 cursor-pointer"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      Delete Submission
-                    </button>
+                <div className="border-t border-slate-200 px-6 py-3 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+                  {editingAnswers ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled={savingAnswers}
+                        onClick={() => {
+                          setEditingAnswers(false);
+                          setEditError('');
+                        }}
+                        className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingAnswers}
+                        onClick={() => void handleSaveEditedAnswers()}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                      >
+                        <Save className="h-3.5 w-3.5" />
+                        {savingAnswers ? 'Saving...' : 'Save Changes'}
+                      </button>
+                    </>
                   ) : (
-                    <div />
+                    <>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {isAdmin && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={startEditingAnswers}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 cursor-pointer"
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                              Edit Answers
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setConfirmDeleteSub({
+                                  sub: {
+                                    id: inspectingSubmission.id,
+                                    label: `${inspectingSubmission.participantName} — ${inspectingSubmission.examTitle || 'Exam'} (${inspectingSubmission.score}/${inspectingSubmission.maxScore})`,
+                                  },
+                                  permanent: false,
+                                })
+                              }
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50 cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              Delete Submission
+                            </button>
+                          </>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingAnswers(false);
+                          setEditError('');
+                          setEditSavedMsg('');
+                          setInspectingSubmission(null);
+                        }}
+                        className="rounded-lg bg-slate-900 px-4 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
+                      >
+                        Close
+                      </button>
+                    </>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => setInspectingSubmission(null)}
-                    className="rounded-lg bg-slate-900 px-4 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
-                  >
-                    Close
-                  </button>
                 </div>
               </>
             )}
