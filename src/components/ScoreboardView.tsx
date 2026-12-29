@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import type {
   Exam,
+  Management,
   ReactionMap,
   ReactionTargetType,
   ScoreMatrixResponse,
@@ -50,6 +51,7 @@ import { ConfirmDeleteModal } from './TrashConfirmModals';
 interface ScoreboardViewProps {
   exams: Exam[];
   zions: ZionGroup[];
+  managements?: Management[];
   reactions: ReactionMap;
   myVotes: UserVoteMap;
   onReact: (targetType: ReactionTargetType, targetId: string, kind: 'heart' | 'thumbsUp') => void;
@@ -66,6 +68,7 @@ type SortKey = 'rank' | 'name' | 'zion' | 'avg';
 export function ScoreboardView({
   exams,
   zions,
+  managements = [],
   reactions,
   myVotes,
   onReact,
@@ -152,6 +155,11 @@ export function ScoreboardView({
 
   // Live sync handled above by initialExamId/hasExamOnToday effect
 
+  const useMgmtAsZionFilter = managements.length > 0;
+  const scopedManagementId = managementId && managementId !== 'ALL' ? managementId : undefined;
+  const effectiveMgmtIdForQuery =
+    useMgmtAsZionFilter && zionFilter !== 'ALL' ? zionFilter : scopedManagementId;
+
   const queryParams: ScoreboardQuery = useMemo(
     () => ({
       filterMode,
@@ -160,13 +168,26 @@ export function ScoreboardView({
       month: filterMode === 'month' ? monthVal : undefined,
       fromDate: filterMode === 'range' ? fromDate : undefined,
       toDate: filterMode === 'range' ? toDate : undefined,
-      zion: zionFilter,
+      zion: useMgmtAsZionFilter ? 'ALL' : zionFilter,
       examId: examFilter,
-      managementId: managementId && managementId !== 'ALL' ? managementId : undefined,
+      managementId: effectiveMgmtIdForQuery,
       search,
       isAdmin,
     }),
-    [filterMode, dateVal, weekVal, monthVal, fromDate, toDate, zionFilter, examFilter, managementId, search, isAdmin]
+    [
+      filterMode,
+      dateVal,
+      weekVal,
+      monthVal,
+      fromDate,
+      toDate,
+      useMgmtAsZionFilter,
+      zionFilter,
+      examFilter,
+      effectiveMgmtIdForQuery,
+      search,
+      isAdmin,
+    ]
   );
 
   async function fetchMatrix(silent = false) {
@@ -210,24 +231,30 @@ export function ScoreboardView({
     return copy;
   }, [matrix, sortKey]);
 
-  const zionOptions = useMemo(() => {
-    const set = new Set<string>();
-    if (!managementId || managementId === 'ALL') {
-      zions.forEach((z) => {
-        if (z.name && z.name.trim()) set.add(z.name.trim());
-      });
+  const zionOptions = useMemo<Array<{ value: string; label: string }>>(() => {
+    if (useMgmtAsZionFilter) {
+      const list = scopedManagementId
+        ? managements.filter((m) => m.id === scopedManagementId)
+        : managements;
+      return list.map((m) => ({ value: m.id, label: m.name }));
     }
+    const set = new Set<string>();
+    zions.forEach((z) => {
+      if (z.name && z.name.trim()) set.add(z.name.trim());
+    });
     matrix?.rows.forEach((r) => {
       if (r.participant.zion && r.participant.zion.trim()) set.add(r.participant.zion.trim());
     });
-    return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [zions, matrix, managementId]);
+    return Array.from(set)
+      .sort((a, b) => a.localeCompare(b))
+      .map((name) => ({ value: name, label: name }));
+  }, [useMgmtAsZionFilter, managements, scopedManagementId, zions, matrix]);
 
   useEffect(() => {
-    if (zionFilter !== 'ALL' && matrix && !zionOptions.includes(zionFilter)) {
+    if (zionFilter !== 'ALL' && !zionOptions.some((o) => o.value === zionFilter)) {
       setZionFilter('ALL');
     }
-  }, [zionFilter, zionOptions, matrix]);
+  }, [zionFilter, zionOptions]);
 
   async function openCellDetail(submissionId: string) {
     setInspectLoading(true);
@@ -497,8 +524,8 @@ export function ScoreboardView({
           >
             <option value="ALL">All Zions</option>
             {zionOptions.map((z) => (
-              <option key={z} value={z}>
-                {z}
+              <option key={z.value} value={z.value}>
+                {z.label}
               </option>
             ))}
           </select>

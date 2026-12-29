@@ -189,16 +189,25 @@ export function ParticipantsManager({
     [participants, hiddenDeletedIds]
   );
 
-  const zionOptions = useMemo(() => {
+  const useMgmtAsZionFilter = managements.length > 0;
+  const zionOptions = useMemo<Array<{ value: string; label: string }>>(() => {
+    if (useMgmtAsZionFilter) {
+      const list = activeManagementId
+        ? managements.filter((m) => m.id === activeManagementId)
+        : managements;
+      return list.map((m) => ({ value: m.id, label: m.name }));
+    }
     const names = new Set<string>();
     linkedParticipants.forEach((p) => {
       if (p.zion && p.zion.trim()) names.add(p.zion.trim());
     });
-    return Array.from(names).sort((a, b) => a.localeCompare(b));
-  }, [linkedParticipants]);
+    return Array.from(names)
+      .sort((a, b) => a.localeCompare(b))
+      .map((name) => ({ value: name, label: name }));
+  }, [useMgmtAsZionFilter, managements, activeManagementId, linkedParticipants]);
 
   useEffect(() => {
-    if (zionFilter !== 'ALL' && !zionOptions.includes(zionFilter)) {
+    if (zionFilter !== 'ALL' && !zionOptions.some((o) => o.value === zionFilter)) {
       setZionFilter('ALL');
     }
   }, [zionFilter, zionOptions]);
@@ -217,7 +226,13 @@ export function ParticipantsManager({
     const q = search.trim().toLowerCase();
     const list = registeredParticipants.filter((p) => {
       if (!showInactive && !p.active) return false;
-      if (zionFilter !== 'ALL' && p.zion !== zionFilter) return false;
+      if (zionFilter !== 'ALL') {
+        if (useMgmtAsZionFilter) {
+          if ((p.managementId || 'mgmt-default') !== zionFilter) return false;
+        } else if (p.zion !== zionFilter) {
+          return false;
+        }
+      }
       if (
         q &&
         !p.fullName.toLowerCase().includes(q) &&
@@ -790,8 +805,8 @@ export function ParticipantsManager({
               >
                 <option value="ALL">All Zions</option>
                 {zionOptions.map((z) => (
-                  <option key={z} value={z}>
-                    {z}
+                  <option key={z.value} value={z.value}>
+                    {z.label}
                   </option>
                 ))}
               </select>

@@ -17,7 +17,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { Exam, ExamNotice, ReactionMap, ReactionTargetType, ZionGroup } from '../../shared/types';
+import type { Exam, ExamNotice, Management, ReactionMap, ReactionTargetType, ZionGroup } from '../../shared/types';
 import { api } from '../lib/api';
 import { buildNoticeShareUrl, syncNoticeOgToWorker } from '../lib/ogShare';
 import { formatDateTime, formatTargetCountdown, getExamWindowState } from '../lib/format';
@@ -45,6 +45,7 @@ interface ExamNoticesSectionProps {
   exams: Exam[];
   notices: ExamNotice[];
   zions: ZionGroup[];
+  managements?: Management[];
   reactions: ReactionMap;
   onReact: (targetType: ReactionTargetType, targetId: string, kind: 'heart' | 'thumbsUp') => void;
   isAdmin: boolean;
@@ -57,6 +58,7 @@ export function ExamNoticesSection({
   exams,
   notices,
   zions,
+  managements = [],
   reactions,
   onReact,
   isAdmin,
@@ -770,8 +772,11 @@ export function ExamNoticesSection({
                   className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium"
                 >
                   <option value="ALL">All Zions</option>
-                  {zions.map((z) => (
-                    <option key={z.id} value={z.name}>
+                  {(managements.length > 0
+                    ? managements.map((m) => ({ key: m.id, name: m.name }))
+                    : zions.map((z) => ({ key: z.id, name: z.name }))
+                  ).map((z) => (
+                    <option key={z.key} value={z.name}>
                       {z.name}
                     </option>
                   ))}

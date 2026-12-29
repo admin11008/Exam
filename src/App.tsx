@@ -1286,7 +1286,7 @@ export function App() {
                         }`}
                       >
                         <Building2 className="h-4 w-4" />
-                        Managements
+                        Zions
                         {waitingUsers.length + claimRequests.length > 0 && (
                           <span className="rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-bold text-indigo-950 leading-none">
                             {waitingUsers.length + claimRequests.length}
@@ -1448,10 +1448,10 @@ export function App() {
               <Building2 className="h-4 w-4 text-indigo-600" />
               {isHost ? (
                 <span>
-                  Host Room: <span className="text-indigo-700">{staffManagementName || 'My Management'}</span>
+                  Host Room: <span className="text-indigo-700">{staffManagementName || 'My Zion'}</span>
                 </span>
               ) : (
-                <span>Management Scope:</span>
+                <span>Zion Scope:</span>
               )}
             </div>
             {isSuperAdmin ? (
@@ -1461,7 +1461,7 @@ export function App() {
                   onChange={(e) => setActiveManagementId(e.target.value === 'ALL' ? null : e.target.value)}
                   className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-bold text-slate-800 focus:border-indigo-500 focus:outline-none"
                 >
-                  <option value="ALL">All Managements ({managements.length})</option>
+                  <option value="ALL">All Zions ({managements.length})</option>
                   {managements.map((m) => (
                     <option key={m.id} value={m.id}>
                       Host Room: {m.name} ({m.memberCount ?? 0})
@@ -1481,7 +1481,7 @@ export function App() {
               </div>
             ) : (
               <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-[10px] font-bold text-indigo-700">
-                Host Role · Only this Management
+                Host Role · Only this Zion
               </span>
             )}
           </div>
@@ -1629,6 +1629,7 @@ export function App() {
             exams={exams}
             notices={notices}
             zions={zions}
+            managements={managements}
             reactions={reactions}
             onReact={handleReact}
             isAdmin={isAdmin}
@@ -1655,6 +1656,7 @@ export function App() {
           <ScoreboardView
             exams={exams}
             zions={zions}
+            managements={managements}
             reactions={reactions}
             myVotes={myVotes}
             onReact={handleReact}
@@ -1875,8 +1877,8 @@ export function App() {
                           : 'text-amber-50/60'
                       }`}
                     >
-                      <span className="sm:hidden">Mgmt</span>
-                      <span className="hidden sm:inline">Managements</span>
+                      <span className="sm:hidden">Zions</span>
+                      <span className="hidden sm:inline">Zions</span>
                     </span>
                   </button>
 

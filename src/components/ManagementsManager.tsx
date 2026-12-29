@@ -646,7 +646,7 @@ export function ManagementsManager({
             }`}
           >
             <Building2 className="h-3.5 w-3.5" />
-            Managements ({managements.length})
+            Zions ({managements.length})
           </button>
           <button
             type="button"
@@ -714,7 +714,7 @@ export function ManagementsManager({
                   required
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
-                  placeholder="New management name..."
+                  placeholder="New Zion name..."
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-normal focus:border-indigo-500 focus:outline-none"
                 />
               </div>
@@ -805,7 +805,7 @@ export function ManagementsManager({
 
           {filteredManagements.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-300 bg-white py-10 text-center text-xs text-slate-500">
-              No managements match &ldquo;{mgmtSearch}&rdquo;.
+              No Zions match &ldquo;{mgmtSearch}&rdquo;.
             </div>
           ) : mgmtViewMode === 'table' ? (
             <div className="rounded-2xl border border-slate-200 bg-white shadow-xs overflow-hidden">
