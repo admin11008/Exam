@@ -64,11 +64,15 @@ export async function getActivePushSubscription(): Promise<PushSubscription | nu
 async function getSwRegistrationWithTimeout(timeoutMs = 4000): Promise<ServiceWorkerRegistration | undefined> {
   if (!('serviceWorker' in navigator)) return undefined;
   try {
-    const reg = await navigator.serviceWorker.register('/sw.js').catch(() => undefined);
+    const reg = await navigator.serviceWorker
+      .register('/sw.js', { updateViaCache: 'none' })
+      .catch(() => undefined);
     if (reg?.active) return reg;
     const ready = await Promise.race<ServiceWorkerRegistration | undefined>([
       navigator.serviceWorker.ready,
-      new Promise<undefined>((resolve) => window.setTimeout(() => resolve(reg), timeoutMs)),
+      new Promise<ServiceWorkerRegistration | undefined>((resolve) =>
+        window.setTimeout(() => resolve(reg), timeoutMs)
+      ),
     ]);
     return ready ?? reg;
   } catch {

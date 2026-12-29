@@ -195,6 +195,7 @@ export interface Submission {
   participantId: string;
   participantName: string;
   zion: string;
+  managementId?: string;
   answers: Record<string, string[]>;
   score: number;
   maxScore: number;

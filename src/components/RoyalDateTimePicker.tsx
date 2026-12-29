@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Calendar, ChevronLeft, ChevronRight, Clock, X } from 'lucide-react';
 
 interface RoyalDateTimePickerProps {
@@ -94,9 +94,13 @@ export function RoyalDateTimePicker({
   const [activePanel, setActivePanel] = useState<'calendar' | 'clock'>('calendar');
 
   const containerRef = useRef<HTMLDivElement>(null);
+  const prevOpenRef = useRef(false);
 
+  // Sync local draft state ONLY when the picker transitions from closed -> open.
+  // Keeping `value` out of this reset prevents clicking Hour / Minute / AM-PM / Preset
+  // from jumping back to the Calendar tab or resetting the Clock view.
   useEffect(() => {
-    if (open) {
+    if (open && !prevOpenRef.current) {
       const p = parseValue(value, mode);
       setViewYear(p.year);
       setViewMonth(p.month);
@@ -108,6 +112,7 @@ export function RoyalDateTimePicker({
       setClockView('hour');
       setActivePanel('calendar');
     }
+    prevOpenRef.current = open;
   }, [open, value, mode]);
 
   useEffect(() => {
@@ -148,6 +153,7 @@ export function RoyalDateTimePicker({
     if (mode === 'date') {
       setOpen(false);
     } else {
+      setClockView('hour');
       setActivePanel('clock');
     }
   }
@@ -167,7 +173,7 @@ export function RoyalDateTimePicker({
 
   function toggleAmPm(pm: boolean) {
     if (pm === isPM) return;
-    const next24 = pm ? (hour24 + 12) % 24 : (hour24 + 12) % 24;
+    const next24 = pm ? (hour24 % 12) + 12 : hour24 % 12;
     setHour24(next24);
     emit(selYear, selMonth, selDay, next24, minute);
   }
