@@ -61,11 +61,25 @@ export function SettingsView({
     const file = e.target.files?.[0];
     if (!file) return;
     setError('');
+    if (!file.name.toLowerCase().endsWith('.json')) {
+      setError('Invalid file type. Only .json backup files are allowed.');
+      e.target.value = '';
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setError('Backup file exceeds the 10 MB safety limit.');
+      e.target.value = '';
+      return;
+    }
     setImportStatus('Reading backup file...');
     setImporting(true);
     try {
       const text = await file.text();
-      const parsed = JSON.parse(text) as Record<string, unknown>;
+      const parsedRaw = JSON.parse(text) as unknown;
+      if (!parsedRaw || typeof parsedRaw !== 'object' || Array.isArray(parsedRaw)) {
+        throw new Error('Invalid backup JSON structure.');
+      }
+      const parsed = parsedRaw as Record<string, unknown>;
       const res = await api.importBackupJson(parsed, (written, total) => {
         setImportStatus(`Importing ${written}/${total} records into Firestore...`);
       });

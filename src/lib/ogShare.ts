@@ -40,10 +40,9 @@ function roundRectPath(
 
 function stripHtmlPlain(raw?: string): string {
   if (!raw) return '';
-  if (typeof document !== 'undefined') {
-    const div = document.createElement('div');
-    div.innerHTML = raw;
-    return (div.textContent || '').replace(/\s+/g, ' ').trim();
+  if (typeof DOMParser !== 'undefined') {
+    const doc = new DOMParser().parseFromString(raw, 'text/html');
+    return (doc.body.textContent || '').replace(/\s+/g, ' ').trim();
   }
   return raw.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 }
@@ -155,9 +154,9 @@ interface StyledRun {
 }
 
 function parseNoticeHtmlLines(html: string): StyledRun[][] {
-  if (typeof document === 'undefined') return [];
-  const root = document.createElement('div');
-  root.innerHTML = html || '';
+  if (typeof DOMParser === 'undefined') return [];
+  const doc = new DOMParser().parseFromString(html || '', 'text/html');
+  const root = doc.body;
 
   const lines: StyledRun[][] = [];
   let curLine: StyledRun[] = [];

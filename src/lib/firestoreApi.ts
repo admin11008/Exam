@@ -72,8 +72,12 @@ const VISITOR_ID_KEY = 'exam_visitor_id';
 const ADMIN_TOKEN_KEY = 'exam_admin_token';
 const USER_TOKEN_KEY = 'exam_user_token';
 const DEFAULT_MANAGEMENT_ID = 'mgmt-default';
-const ADMIN_EMAILS = new Set(['admin11008@gmail.com']);
-const PUSH_WORKER_URL = 'https://exam-push-worker.admin11008.workers.dev';
+const ADMIN_EMAILS = new Set([
+  String(import.meta.env.VITE_ADMIN_EMAIL || 'admin11008@gmail.com').trim().toLowerCase(),
+]);
+const PUSH_WORKER_URL = String(
+  import.meta.env.VITE_PUSH_WORKER_URL || 'https://exam-push-worker.admin11008.workers.dev'
+).replace(/\/+$/, '');
 
 async function pushWorkerFetch<T>(
   path: string,
@@ -592,8 +596,12 @@ function matchesDateFilter(examDate: string, query: ScoreboardQuery): boolean {
 }
 
 function buildCsvContent(matrix: ScoreMatrixResponse): string {
+  // Defend against CSV/Excel formula injection (OWASP: neutralize leading =, +, -, @, \t, \r)
   const esc = (v: unknown) => {
-    const s = String(v ?? '');
+    let s = String(v ?? '');
+    if (/^[=+\-@\t\r]/.test(s)) {
+      s = `'${s}`;
+    }
     return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   const headers = [
@@ -630,7 +638,39 @@ function buildCsvContent(matrix: ScoreMatrixResponse): string {
   return lines.join('\r\n');
 }
 
+const ALLOWED_UPLOAD_MIME_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/webp',
+  'image/gif',
+  'video/mp4',
+  'video/webm',
+  'video/quicktime',
+]);
+const BLOCKED_UPLOAD_EXT_RE = /\.(svg|svgz|html?|xhtml|js|mjs|cjs|ts|php\d*|phtml|sh|bash|exe|msi|bat|cmd|ps1|jar|py|rb|pl)$/i;
+
+function validateUploadFile(file: File) {
+  const safeName = (file.name || '').replace(/[/\\]/g, '').replace(/\.\./g, '').trim();
+  if (safeName && BLOCKED_UPLOAD_EXT_RE.test(safeName)) {
+    throw new Error('Blocked file type for security reasons. Upload PNG, JPG, WEBP, GIF, MP4, WEBM, or MOV only.');
+  }
+  const mime = (file.type || '').split(';')[0].trim().toLowerCase();
+  if (!ALLOWED_UPLOAD_MIME_TYPES.has(mime)) {
+    throw new Error('Unsupported file type. Upload PNG, JPG, WEBP, GIF, MP4, WEBM, or MOV only.');
+  }
+  const maxBytes = mime.startsWith('image/') ? 5 * 1024 * 1024 : 25 * 1024 * 1024;
+  if (file.size <= 0 || file.size > maxBytes) {
+    throw new Error(
+      mime.startsWith('image/')
+        ? 'Image must be smaller than 5 MB.'
+        : 'Video must be smaller than 25 MB.'
+    );
+  }
+}
+
 async function compressImageToDataUrl(file: File): Promise<string> {
+  validateUploadFile(file);
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Failed to read image file'));
@@ -2719,6 +2759,7 @@ export const firestoreApi = {
   uploadMedia: async (
     file: File
   ): Promise<{ url: string; kind: 'image' | 'video'; mimeType: string; size: number }> => {
+    validateUploadFile(file);
     const url = await compressImageToDataUrl(file);
     return {
       url,

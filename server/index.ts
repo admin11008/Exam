@@ -91,7 +91,67 @@ const MIME_TO_EXT: Record<string, { ext: string; kind: 'image' | 'video' }> = {
 
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
-app.use(cors());
+
+const ALLOWED_SERVER_ORIGINS = new Set(
+  (
+    process.env.ALLOWED_ORIGINS ||
+    'https://exam.sni.org.in,https://exam-sni-app.web.app,https://exam-sni-app.firebaseapp.com,http://localhost:5173,http://localhost:3001'
+  )
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean)
+);
+
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin || ALLOWED_SERVER_ORIGINS.has(origin)) {
+        callback(null, true);
+        return;
+      }
+      callback(new Error('Origin not allowed by CORS'));
+    },
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
+  })
+);
+
+// HTTP Security Headers
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
+  if (process.env.NODE_ENV === 'production') {
+    res.setHeader('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload');
+  }
+  next();
+});
+
+// Simple sliding-window in-memory rate limiter for /api routes
+const apiRateMap = new Map<string, { count: number; resetAt: number }>();
+app.use('/api', (req, res, next) => {
+  const ip = String(req.ip || req.socket.remoteAddress || 'unknown');
+  const isSensitive =
+    /\/(login|signup|upload|google)/i.test(req.path);
+  const maxReqs = isSensitive ? 20 : 180;
+  const bucketKey = `${isSensitive ? 'auth' : 'gen'}:${ip}`;
+  const now = Date.now();
+  const entry = apiRateMap.get(bucketKey);
+  if (!entry || now > entry.resetAt) {
+    if (apiRateMap.size > 10000) apiRateMap.clear();
+    apiRateMap.set(bucketKey, { count: 1, resetAt: now + 60_000 });
+    next();
+    return;
+  }
+  if (entry.count >= maxReqs) {
+    res.status(429).json({ error: 'Too many requests. Please wait a minute and try again.' });
+    return;
+  }
+  entry.count += 1;
+  next();
+});
 app.use(
   compression({
     level: 6,

@@ -35,9 +35,41 @@ function json(data, request, status = 200) {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'no-store',
       ...corsHeaders(request),
     },
   });
+}
+
+// Best-effort per-isolate sliding-window rate limiter
+const rateBuckets = new Map();
+function checkRateLimit(key, maxReqs, windowMs) {
+  const now = Date.now();
+  const entry = rateBuckets.get(key);
+  if (!entry || now > entry.resetAt) {
+    if (rateBuckets.size > 5000) rateBuckets.clear();
+    rateBuckets.set(key, { count: 1, resetAt: now + windowMs });
+    return true;
+  }
+  if (entry.count >= maxReqs) return false;
+  entry.count += 1;
+  return true;
+}
+
+function isAllowedTtsOrigin(request) {
+  const origin = request.headers.get('Origin') || '';
+  if (origin && !ALLOWED_ORIGINS.has(origin)) return false;
+  const referer = request.headers.get('Referer') || '';
+  if (referer) {
+    try {
+      const refOrigin = new URL(referer).origin;
+      if (!ALLOWED_ORIGINS.has(refOrigin)) return false;
+    } catch {
+      return false;
+    }
+  }
+  return true;
 }
 
 function escapeHtml(str) {
@@ -97,7 +129,10 @@ async function verifyAdminFirebaseToken(request, env) {
     const now = Math.floor(Date.now() / 1000);
     if (payload.aud !== env.FIREBASE_PROJECT_ID) return false;
     if (payload.iss !== `https://securetoken.google.com/${env.FIREBASE_PROJECT_ID}`) return false;
+    if (!payload.sub || typeof payload.sub !== 'string') return false;
     if (!payload.exp || payload.exp < now) return false;
+    if (payload.iat && payload.iat > now + 60) return false;
+    if (payload.email_verified !== true) return false;
     const adminEmail = (env.ADMIN_EMAIL || 'admin11008@gmail.com').trim().toLowerCase();
     if ((payload.email || '').trim().toLowerCase() !== adminEmail) return false;
 
@@ -193,7 +228,7 @@ function buildOgHtml({
   <meta name="twitter:image" content="${safeImg}" />
 </head>
 <body style="font-family:system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;background:#f8fafc;color:#1e293b;margin:0;">
-  <script>window.location.replace(${JSON.stringify(targetUrl)});</script>
+  <script>window.location.replace(${JSON.stringify(targetUrl).replace(/</g, '\\u003c')});</script>
   <noscript>
     <div style="text-align:center;padding:24px;">
       <p style="font-size:16px;font-weight:600;margin:0 0 8px;">${safeTitle}</p>
@@ -324,11 +359,18 @@ export default {
         });
       }
 
-      // TTS MP3 proxy so browser Referer never triggers HTTP 404 on Google translate_tts
+      // TTS MP3 proxy restricted to authorized origins + rate-limited
       if (pathname === '/tts' && (request.method === 'GET' || request.method === 'HEAD')) {
+        if (!isAllowedTtsOrigin(request)) {
+          return new Response('Forbidden origin', { status: 403 });
+        }
+        const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+        if (!checkRateLimit(`tts:${ip}`, 40, 60_000)) {
+          return new Response('Too many requests', { status: 429 });
+        }
         const langRaw = (url.searchParams.get('tl') || 'te').toLowerCase();
         const tl = langRaw === 'en' ? 'en' : 'te';
-        const q = (url.searchParams.get('q') || '').trim().slice(0, 200);
+        const q = (url.searchParams.get('q') || '').trim().slice(0, 160);
         if (!q) {
           return new Response('Missing query text', { status: 400 });
         }
@@ -342,12 +384,16 @@ export default {
         if (!upstreamRes.ok) {
           return new Response('TTS upstream error', { status: 502 });
         }
+        const reqOrigin = request.headers.get('Origin') || '';
+        const allowOrigin = ALLOWED_ORIGINS.has(reqOrigin) ? reqOrigin : SITE_ORIGIN;
         return new Response(upstreamRes.body, {
           status: 200,
           headers: {
             'Content-Type': 'audio/mpeg',
             'Cache-Control': 'public, max-age=604800',
-            'Access-Control-Allow-Origin': '*',
+            'Access-Control-Allow-Origin': allowOrigin,
+            'Vary': 'Origin',
+            'X-Content-Type-Options': 'nosniff',
             'Cross-Origin-Resource-Policy': 'cross-origin',
           },
         });
@@ -444,8 +490,8 @@ export default {
       }
 
       return json({ error: 'Not found' }, request, 404);
-    } catch (err) {
-      return json({ error: err instanceof Error ? err.message : 'Internal error' }, request, 500);
+    } catch {
+      return json({ error: 'Internal server error.' }, request, 500);
     }
   },
 };
@@ -495,6 +541,9 @@ async function handleNoticeShare(request, env, workerOrigin, noticeId) {
     headers: {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store, must-revalidate',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+      'Referrer-Policy': 'strict-origin-when-cross-origin',
     },
   });
 }
@@ -557,6 +606,9 @@ async function handleExamShare(request, env, workerOrigin, examId, liveToken, li
     headers: {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store, must-revalidate',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+      'Referrer-Policy': 'strict-origin-when-cross-origin',
     },
   });
 }

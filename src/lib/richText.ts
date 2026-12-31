@@ -220,7 +220,7 @@ export function buildEmbedHtml(info: ParsedEmbedInfo): string {
   }
 
   if (info.embedUrl && (info.kind === 'youtube' || info.kind === 'vimeo' || info.kind === 'gdrive' || info.kind === 'gdocs')) {
-    return `<div class="rt-embed-frame" contenteditable="false"><iframe src="${esc(info.embedUrl)}" title="${esc(info.label)}" loading="lazy" allowfullscreen></iframe></div><p><br /></p>`;
+    return `<div class="rt-embed-frame" contenteditable="false"><iframe src="${esc(info.embedUrl)}" title="${esc(info.label)}" loading="lazy" sandbox="allow-scripts allow-same-origin allow-presentation allow-popups" allowfullscreen></iframe></div><p><br /></p>`;
   }
 
   let cardTitle = info.domain;
@@ -409,6 +409,7 @@ export function sanitizeRichHtml(raw: string): string {
       }
       if (tag === 'iframe') {
         el.setAttribute('loading', 'lazy');
+        el.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-presentation allow-popups');
         el.setAttribute('allowfullscreen', '');
       }
 

@@ -28,9 +28,50 @@ function json(data, request, status = 200) {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'no-store',
       ...corsHeaders(request),
     },
   });
+}
+
+// Strict allowlist of official Web Push service domains to prevent SSRF
+const ALLOWED_PUSH_HOST_PATTERNS = [
+  /^fcm\.googleapis\.com$/i,
+  /^android\.googleapis\.com$/i,
+  /^updates\.push\.services\.mozilla\.com$/i,
+  /\.push\.services\.mozilla\.com$/i,
+  /\.notify\.windows\.com$/i,
+  /^web\.push\.apple\.com$/i,
+  /\.push\.apple\.com$/i,
+  /^jmt17\.google\.com$/i,
+];
+
+function isValidPushEndpoint(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || '').trim());
+    if (u.protocol !== 'https:') return false;
+    if (u.username || u.password) return false;
+    const host = u.hostname.toLowerCase();
+    return ALLOWED_PUSH_HOST_PATTERNS.some((re) => re.test(host));
+  } catch {
+    return false;
+  }
+}
+
+// Best-effort per-isolate rate limiter
+const rateBuckets = new Map();
+function checkRateLimit(key, maxReqs, windowMs) {
+  const now = Date.now();
+  const entry = rateBuckets.get(key);
+  if (!entry || now > entry.resetAt) {
+    if (rateBuckets.size > 5000) rateBuckets.clear();
+    rateBuckets.set(key, { count: 1, resetAt: now + windowMs });
+    return true;
+  }
+  if (entry.count >= maxReqs) return false;
+  entry.count += 1;
+  return true;
 }
 
 // Base64URL helpers
@@ -180,8 +221,8 @@ async function encryptWebPushPayload(p256dhB64, authB64, payloadObj) {
 }
 
 async function sendSinglePush(sub, payloadObj, vapid, subject) {
-  if (!sub.endpoint || !sub.p256dh || !sub.auth || !sub.endpoint.startsWith('http')) {
-    return { ok: false, gone: false, status: 0, error: 'Missing Web Push keys' };
+  if (!sub.endpoint || !sub.p256dh || !sub.auth || !isValidPushEndpoint(sub.endpoint)) {
+    return { ok: false, gone: false, status: 0, error: 'Invalid Web Push endpoint or keys' };
   }
   const body = await encryptWebPushPayload(sub.p256dh, sub.auth, payloadObj);
   const authHeader = await createVapidAuthHeader(sub.endpoint, vapid, subject);
@@ -231,7 +272,10 @@ async function verifyAdminFirebaseToken(request, env) {
     const now = Math.floor(Date.now() / 1000);
     if (payload.aud !== env.FIREBASE_PROJECT_ID) return false;
     if (payload.iss !== `https://securetoken.google.com/${env.FIREBASE_PROJECT_ID}`) return false;
+    if (!payload.sub || typeof payload.sub !== 'string') return false;
     if (!payload.exp || payload.exp < now) return false;
+    if (payload.iat && payload.iat > now + 60) return false;
+    if (payload.email_verified !== true) return false;
     const adminEmail = (env.ADMIN_EMAIL || 'admin11008@gmail.com').trim().toLowerCase();
     if ((payload.email || '').trim().toLowerCase() !== adminEmail) return false;
 
@@ -392,15 +436,22 @@ export default {
         return json({ publicKey: vapid.publicKey, autoSend: Boolean(settings.autoSend) }, request);
       }
 
-      // Public: Subscribe device
+      // Public: Subscribe device (strict push endpoint allowlist + rate limit)
       if (pathname === '/push/subscribe' && request.method === 'POST') {
+        const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+        if (!checkRateLimit(`sub:${ip}`, 20, 60_000)) {
+          return json({ error: 'Too many requests. Please try again later.' }, request, 429);
+        }
         const body = await request.json();
         const sub = body?.subscription || {};
         const endpoint = String(sub.endpoint || '').trim();
         const p256dh = String(sub.keys?.p256dh || '').trim();
         const auth = String(sub.keys?.auth || '').trim();
-        if (!endpoint || !p256dh || !auth) {
+        if (!endpoint || !p256dh || !auth || p256dh.length > 256 || auth.length > 128) {
           return json({ error: 'Valid push subscription with endpoint & keys is required.' }, request, 400);
+        }
+        if (!isValidPushEndpoint(endpoint)) {
+          return json({ error: 'Unsupported push service endpoint.' }, request, 400);
         }
 
         const subs = await getKvJson(env, 'subs', []);
@@ -445,6 +496,10 @@ export default {
 
       // Public: Unsubscribe device
       if (pathname === '/push/unsubscribe' && request.method === 'POST') {
+        const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+        if (!checkRateLimit(`unsub:${ip}`, 20, 60_000)) {
+          return json({ error: 'Too many requests.' }, request, 429);
+        }
         const body = await request.json().catch(() => ({}));
         const endpoint = String(body?.endpoint || '').trim();
         if (!endpoint) return json({ ok: true, removed: false }, request);
@@ -577,8 +632,8 @@ export default {
       }
 
       return json({ error: 'Not found' }, request, 404);
-    } catch (err) {
-      return json({ error: err instanceof Error ? err.message : 'Internal worker error' }, request, 500);
+    } catch {
+      return json({ error: 'Internal server error.' }, request, 500);
     }
   },
 

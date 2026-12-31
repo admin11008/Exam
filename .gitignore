@@ -2,7 +2,15 @@ node_modules/
 dist/
 dist-server/
 data/
+.firebase/
 .env
 .env.*
+!.env.example
 *.log
+*.pem
+*.key
+*serviceAccount*.json
+*service-account*.json
+*firebase-adminsdk*.json
+credentials*.json
 .DS_Store

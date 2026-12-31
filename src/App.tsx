@@ -58,7 +58,9 @@ import { PushHeaderButton, PushPermissionBanner } from './components/PushPermiss
 import { UserAuthModal } from './components/UserAuthModal';
 import { WelcomeLiveModal } from './components/WelcomeLiveModal';
 import { CinematicIntro } from './components/CinematicIntro';
+import { WatermarkOverlay } from './components/WatermarkOverlay';
 import { ZionBadge } from './components/Badge';
+import { firebaseAuth } from './lib/firebase';
 
 type ActiveTab = 'notices' | 'exams' | 'scoreboard' | 'participants' | 'managements' | 'settings';
 
@@ -2232,6 +2234,18 @@ export function App() {
           </div>
         </div>
       )}
+
+      {/* Subtle non-blocking user email watermark on sensitive admin views */}
+      <WatermarkOverlay
+        label={firebaseAuth.currentUser?.email || currentUser?.email || ''}
+        visible={
+          isAdmin &&
+          !runningExamId &&
+          !applyViewOpen &&
+          !viewingNoticeId &&
+          (tab === 'participants' || tab === 'managements' || tab === 'settings' || tab === 'scoreboard')
+        }
+      />
 
       {/* Global Floating Scroll-to-Top Arrow Button (Royal Navy & Gold) */}
       {showScrollTop && (

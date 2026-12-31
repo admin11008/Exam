@@ -1,6 +1,53 @@
 rules_version = '2';
 
 // ===============================================================
+// Security Audit Note — Intentional Spark-Plan Trade-offs
+// ===============================================================
+//
+// This Firebase Spark-plan client app (exam.sni.org.in) performs grading,
+// joins, and public scoreboard rendering directly in the browser without
+// Cloud Functions / server-side API endpoints. The following public-read
+// and client-write rules are INTENTIONALLY retained to avoid breaking the
+// live app (`?notice=`, `?exam=`, `?apply=`, and public Scoreboard views):
+//
+// 1. `participants` (allow read: if true)
+//    - Needed for public Scoreboard, member lookup, and `?apply=` flows.
+//    - Trade-off: Exposes participant PII (`email`, `phone`) if stored on
+//      the document. Fully hiding PII requires splitting into public vs.
+//      private collections or moving reads behind a backend/Functions layer.
+// 2. `exams` (allow read: if isAdmin() || resource.data.status == 'published')
+//    - Needed for `?exam=` and client-side grading (`gradeExam`).
+//    - Trade-off: Published exam docs include `questions[].options[].isCorrect`
+//      and `explanation`, so answer keys are readable by clients. Fully hiding
+//      answer keys requires server-side grading and a separate admin-only
+//      answer-key collection or Cloud Functions / Worker endpoint.
+// 3. `submissions` (allow read: if true; allow create: schema-validated)
+//    - Needed for public Scoreboard/review and client-side exam submission.
+//    - Trade-off: Scores are bounded (`0 <= score <= maxScore`) but not
+//      server-computed; reads expose participant answers and scores. Moving
+//      grading/submission writes to a trusted backend closes both gaps.
+// 4. `managements` (allow read: if true)
+//    - Needed for client-side `joinCode` lookup and display names.
+//    - Trade-off: Exposes `joinCode` values to unauthenticated readers.
+//      Move join-code verification server-side to prevent enumeration.
+// 5. `exam_live_links` (allow read: if true)
+//    - Needed for client-side live exam token validation.
+//    - Trade-off: Active tokens can be enumerated without a backend lookup.
+// 6. `notices` (allow read: if true)
+//    - Needed for public `?notice=` deep links and real-time notice listener.
+//    - Trade-off: Draft/scheduled notices remain readable if queried directly
+//      unless filtered by `status == 'published'` in both rules and client.
+// 7. `reactions` / `reaction_votes` (public read, unauthenticated writes)
+//    - Needed for anonymous reaction buttons without forced sign-in.
+//    - Trade-off: `voterKey` is client-generated (`localStorage`), so strict
+//      per-person uniqueness cannot be guaranteed purely in rules.
+// 8. Verified Email Requirement (`email_verified == true`)
+//    - Both `isAdmin()` and email-based `isOwnUserDoc()` require
+//      `request.auth.token.email_verified == true`. Ensure the admin account
+//      (`admin11008@gmail.com`) has a verified email in Firebase Auth (Google
+//      Sign-In sets this automatically; password sign-in requires verification).
+//
+// ===============================================================
 // Assumed Data Model (Exam Portal — exam-sni-app)
 // ===============================================================
 //
@@ -64,8 +111,8 @@ rules_version = '2';
 //   - zion: string (required, 1..150)
 //   - branch: string (optional, <= 150)
 //   - memberCode: string (optional, <= 64)
-//   - phone: string (optional, <= 40)
-//   - email: string (optional, <= 254)
+//   - phone: string (optional, <= 32)
+//   - email: string (optional, valid email when non-empty, <= 254)
 //   - hasGoogle: bool (optional)
 //   - managementId: string (optional, <= 128)
 //   - userId: string (optional, <= 128, immutable for non-admin)
@@ -201,7 +248,11 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return request.auth != null && request.auth.token.email == 'admin11008@gmail.com';
+      return isAuthenticated() &&
+             'email' in request.auth.token &&
+             'email_verified' in request.auth.token &&
+             request.auth.token.email_verified == true &&
+             request.auth.token.email == 'admin11008@gmail.com';
     }
 
     function isOwner(userId) {
@@ -213,7 +264,14 @@ service cloud.firestore {
         request.auth.uid == userId ||
         (resource != null && (
           ('authUid' in resource.data && resource.data.authUid == request.auth.uid) ||
-          ('email' in resource.data && request.auth.token.email != null && resource.data.email == request.auth.token.email)
+          (
+            'email' in resource.data &&
+            'email' in request.auth.token &&
+            'email_verified' in request.auth.token &&
+            request.auth.token.email_verified == true &&
+            request.auth.token.email != null &&
+            resource.data.email == request.auth.token.email
+          )
         ))
       );
     }
@@ -362,8 +420,8 @@ service cloud.firestore {
              isValidString(data.zion, 1, 150) &&
              isOptionalString(data, 'branch', 150) &&
              isOptionalString(data, 'memberCode', 64) &&
-             isOptionalString(data, 'phone', 40) &&
-             isOptionalString(data, 'email', 254) &&
+             isOptionalString(data, 'phone', 32) &&
+             (!('email' in data) || (data.email is string && (data.email == '' || isValidEmail(data.email)))) &&
              isOptionalBool(data, 'hasGoogle') &&
              isOptionalString(data, 'managementId', 128) &&
              isOptionalString(data, 'userId', 128) &&
