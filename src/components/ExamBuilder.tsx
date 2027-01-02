@@ -68,7 +68,7 @@ export function ExamBuilder({
   const [title, setTitle] = useState(initialExam?.title || '');
   const [subtitle, setSubtitle] = useState(initialExam?.subtitle || '');
   const [note, setNote] = useState(
-    initialExam?.note || 'Select your Full Name from the approved list, confirm your Zion, and answer all questions carefully.'
+    initialExam?.note || 'All the Best! 🌟 Read every question carefully, give it your best, and stay confident. You can do it! 💪 God Bless You! 🙏👑'
   );
   const [startDateTime, setStartDateTime] = useState(initialExam?.startDateTime || toLocalDateTimeInput(now));
   const [endDateTime, setEndDateTime] = useState(initialExam?.endDateTime || toLocalDateTimeInput(defaultEnd));
