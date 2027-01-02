@@ -79,7 +79,7 @@ export function ExamBuilder({
   const [timeLimitMinutes, setTimeLimitMinutes] = useState<string>(
     initialExam?.timeLimitMinutes != null ? String(initialExam.timeLimitMinutes) : ''
   );
-  const [passingPercent, setPassingPercent] = useState<number>(initialExam?.passingPercent ?? 40);
+  const [passingPercent, setPassingPercent] = useState<number>(initialExam?.passingPercent ?? 80);
   const [shuffleQuestions, setShuffleQuestions] = useState<boolean>(initialExam?.shuffleQuestions ?? false);
   const [shuffleOptions, setShuffleOptions] = useState<boolean>(initialExam?.shuffleOptions ?? false);
   const [allowRetake, setAllowRetake] = useState<boolean>(initialExam?.allowRetake ?? false);

@@ -541,7 +541,7 @@ function gradeExam(exam: Exam, answers: Record<string, string[]>) {
   }
 
   const percentage = maxScore > 0 ? Math.round((score / maxScore) * 1000) / 10 : 0;
-  const passed = percentage >= (exam.passingPercent ?? 40);
+  const passed = percentage >= (exam.passingPercent ?? 80);
   return {
     score,
     maxScore,
@@ -1888,7 +1888,7 @@ export const firestoreApi = {
       ...(payload.resultDateTime ? { resultDateTime: payload.resultDateTime } : {}),
       defaultPoints: Number(payload.defaultPoints ?? 5),
       timeLimitMinutes: payload.timeLimitMinutes ?? null,
-      passingPercent: Number(payload.passingPercent ?? 40),
+      passingPercent: Number(payload.passingPercent ?? 80),
       shuffleQuestions: Boolean(payload.shuffleQuestions),
       shuffleOptions: Boolean(payload.shuffleOptions),
       allowRetake: Boolean(payload.allowRetake),
@@ -2920,7 +2920,7 @@ export const firestoreApi = {
           defaultPoints: Number(e.defaultPoints ?? 5),
           timeLimitMinutes:
             e.timeLimitMinutes === null || e.timeLimitMinutes === undefined ? null : Number(e.timeLimitMinutes),
-          passingPercent: Number(e.passingPercent ?? 40),
+          passingPercent: Number(e.passingPercent ?? 80),
           shuffleQuestions: Boolean(e.shuffleQuestions),
           shuffleOptions: Boolean(e.shuffleOptions),
           allowRetake: Boolean(e.allowRetake),
